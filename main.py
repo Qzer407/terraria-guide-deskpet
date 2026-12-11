@@ -235,6 +235,7 @@ class DeskPet:
         self.jz = 0.0            # 离地高度
         self.jv = 0.0            # 竖直速度
         self.attack_until = 0.0
+        self.next_shot = 0.0
         self._jump_queued = False
         self._click = None
         self.hook = input_hook.InputHook(self._on_key, self._on_click)
@@ -318,8 +319,8 @@ class DeskPet:
 
         self.takeover_var = tk.BooleanVar(value=False)
         self.menu.add_checkbutton(
-            label="接管操控（A/D 移动 · 空格跳 · 左键射箭）",
-            variable=self.takeover_var, command=self._toggle_takeover)
+            label="接管", variable=self.takeover_var,
+            command=self._toggle_takeover)
 
         self.menu.add_separator()
         self.follow_var = tk.BooleanVar(value=self.follow)
@@ -499,7 +500,7 @@ class DeskPet:
 
     def _start_jump(self):
         self.jz = 0.0
-        self.jv = 700.0 * self.ui * math.sqrt(max(0.05, self.zoom))
+        self.jv = 1150.0 * self.ui * math.sqrt(max(0.05, self.zoom))
         self.set_mode("jump")
 
     # ---------------- 接管操控 ----------------
@@ -548,9 +549,13 @@ class DeskPet:
 
     def _fire_at(self, tx, ty):
         """朝鼠标射一箭：方向取「手部 → 鼠标」的初始朝向。"""
+        now = self.now()
+        if now < self.next_shot:          # 攻速限速，别一秒钟泼出去一片
+            return
+        self.next_shot = now + 0.42
         w = self._win_size()[0]
         self.dir = 1 if tx > self.x + w / 2 else -1
-        self.attack_until = self.now() + 0.34
+        self.attack_until = now + 0.34
         hx, hy = self.hand_pos()
         self.battle.shoot_at(hx, hy, tx, ty)
 
@@ -562,7 +567,7 @@ class DeskPet:
         if self._jump_queued:
             self._jump_queued = False
             if self.jz <= 0.5 and self.mode != "drag":
-                self.jv = 700.0 * self.ui * math.sqrt(max(0.05, self.zoom))
+                self.jv = 1150.0 * self.ui * math.sqrt(max(0.05, self.zoom))
 
         ax = (1 if (input_hook.VK_D in keys or input_hook.VK_RIGHT in keys) else 0) \
              - (1 if (input_hook.VK_A in keys or input_hook.VK_LEFT in keys) else 0)

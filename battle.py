@@ -117,7 +117,8 @@ def arrow_frame(length: int, right: bool) -> Image.Image:
     if got is not None:
         return got
     im = Image.open(ARROW_PATH).convert("RGBA")
-    im = im.rotate(-90 if right else 90, resample=Image.NEAREST, expand=True)
+    # 原图箭尖在底下（0 行是箭羽，31 行是尖），所以朝右要逆时针转 90°
+    im = im.rotate(90 if right else -90, resample=Image.NEAREST, expand=True)
     k = length / max(1, im.width)
     im = im.resize((length, max(4, int(im.height * k))), Image.NEAREST)
     _ARROWS[key] = im
@@ -130,12 +131,12 @@ _ARROW_ANG: dict[tuple, Image.Image] = {}
 def arrow_frame_aim(length: int, dx: float, dy: float) -> Image.Image:
     """朝屏幕方向 (dx, dy) 飞的箭。
 
-    原图是垂直向上的。屏幕坐标 y 向下，atan2 得到的是顺时针角，
-    而 PIL 的 rotate 是逆时针，所以取负；再减 90 把「向上」的基准掰到「向右」。
+    原图箭尖朝下（屏幕角度 +90°）。要指到 ang，得逆时针补 (ang - 90)，
+    PIL 的 rotate 逆时针为正，所以取它的负数。
     """
     length = max(12, int(length))
     ang = math.degrees(math.atan2(dy, dx))
-    pil = int(round((-(ang + 90.0)) / 6.0)) * 6      # 量化到 6°，别把缓存撑爆
+    pil = int(round((90.0 - ang) / 6.0)) * 6        # 量化到 6°，别把缓存撑爆
     key = (length, pil)
     got = _ARROW_ANG.get(key)
     if got is not None:
