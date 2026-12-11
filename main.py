@@ -157,6 +157,31 @@ def foreground_window():
         return None
 
 
+def window_under_cursor():
+    """鼠标指针底下那个顶层窗口（会被我们自己的窗口挡住，调用方自己排掉）。"""
+    try:
+        import ctypes.wintypes as wt
+        u = ctypes.windll.user32
+        pt = wt.POINT()
+        u.GetCursorPos(ctypes.byref(pt))
+        hwnd = u.WindowFromPoint(pt)
+        if not hwnd:
+            return None
+        GA_ROOT = 2
+        hwnd = u.GetAncestor(hwnd, GA_ROOT) or hwnd
+        if not u.IsWindowVisible(hwnd):
+            return None
+        rect = window_rect(hwnd)
+        if rect is None:
+            return None
+        l, t, r, b = rect
+        if r - l < 320 or b - t < 160:
+            return None
+        return hwnd, rect
+    except Exception:
+        return None
+
+
 def single_instance() -> bool:
     """用命名互斥量保证只跑一个实例。"""
     try:
@@ -521,6 +546,9 @@ class DeskPet:
         self.switch_form(pet_art.FORM_ORDER[(i + 1) % len(pet_art.FORM_ORDER)])
 
     def on_menu(self, event):
+        # 菜单一弹出来，前台窗口可能就变成自己了；先把它记下来，菜单里的
+        # 「跳上窗口」才有目标可站
+        self._fg_before_menu = foreground_window()
         # 菜单往下、往右挪一点，张开时光标不会正好压在第一个菜单项上，
         # 免得“点一下想关掉菜单”反而选中了「配色」「大小」。
         try:
@@ -750,13 +778,32 @@ class DeskPet:
             pass
         return own
 
+    def _perch_target(self):
+        """要站哪个窗口：优先当前前台；右键菜单会把前台抢走，所以再看菜单打开前记下的；
+        最后退一步看鼠标底下那个窗口。"""
+        own = self._own_hwnds()
+        fg = foreground_window()
+        if fg and fg[0] not in own:
+            return fg
+        cached = getattr(self, "_fg_before_menu", None)
+        if cached:
+            rect = window_rect(cached[0])
+            if rect and cached[0] not in own:
+                r = (cached[0], rect)
+                if rect[2] - rect[0] >= 320 and rect[3] - rect[1] >= 160:
+                    return r
+        hit = window_under_cursor()
+        if hit and hit[0] not in own:
+            return hit
+        return None
+
     def perch_on_window(self, announce=False):
         """挑前台窗口的顶边跳上去；够不着或者窗口太小就放弃。"""
         if self.mode in ("drag", "fall", "eat", "roll", "curl", "turn", "attack"):
             return False
         if self.perch or self._hop:
             return False
-        info = foreground_window()
+        info = self._perch_target()
         if not info:
             return False
         hwnd, (l, t, r, b) = info
@@ -798,7 +845,7 @@ class DeskPet:
 
     def _tick_perch(self, t, dt):
         """站在窗口顶边：窗口上下动就跟着动，窗口没了就掉下去。"""
-        if self.takeover or self.follow or self.battle.active:
+        if self.takeover or self.battle.active:
             self._hop_down()
             return
         # 拖拽 / 跳跃 / 下坠期间不抢位置，让物理自己跑，
@@ -1479,7 +1526,7 @@ class DeskPet:
         # 2) 判断距离必须用「夹取之后」的目标 —— 鼠标贴屏幕边时原始目标够不着，
         #    gap 永远大于阈值，就会在 walk / idle 之间每帧来回切，看着就是原地抽；
         # 3) 走 / 跑切换要留迟滞，否则在阈值附近会一帧走一帧跑，腿抽筋。
-        if (self.follow and not self.takeover and not self.dragging
+        if (self.follow and not self.takeover and not self.dragging and not self.perch
                 and not self.battle.active and self.mode in ("idle", "walk", "run")):
             cx, cy = cursor_pos()
             vl, vt, vr, vb = virtual_screen()
