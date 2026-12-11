@@ -653,9 +653,8 @@ class DeskPet:
         self.hunger = min(100.0, self.hunger + 26)
         self.mood = min(100.0, self.mood + 8)
         self.intimacy += 1
-        # 投喂原版苹果（assets/source/apple.png，24x26）：从嘴边外侧送到嘴前，
-        # 第 4 帧张嘴咬下去时苹果消失。位置按「嘴」算，不追手——
-        # 伸手帧的手一会伸一会收，追手反而会看着悬空。
+        # 投喂原版苹果（assets/source/apple.png，24x26）：苹果先从手掌里出现，
+        # 跟着抬起来的手一路送到嘴边，到张嘴那一帧（EAT_BITE）消失。
         apple = pet_art.apple_image(int(52 * self.zoom))
         self._food_photo = ImageTk.PhotoImage(self._to_photo(apple))
         if self.food_item:
@@ -665,7 +664,7 @@ class DeskPet:
         self._sync_food(time.perf_counter())
 
     def _sync_food(self, t):
-        """苹果沿直线靠近嘴边；张嘴那一下（EAT_BITE）就算吃掉。"""
+        """苹果蹲在拳头上，跟着抬手的帧一路升到嘴边，张嘴那一下（EAT_BITE）吃掉。"""
         if not self.food_item or not getattr(self, "_food_photo", None):
             return
         seq, fps, loop, _ = self.CLIPS["eat"]
@@ -675,21 +674,21 @@ class DeskPet:
             self.food_item = None
             return
         mx, my = pet_art.mouth_point()
-        # 立绘朝左，嘴在脸的左前方，苹果从左边递过去；镜像时反过来
+        hx, hy = pet_art.hand_tip(seq[idx])
+        # 立绘朝左（dir<=0）手和嘴都在左边，镜像时整份翻过来
         sign = -1.0
         if self.dir > 0:
-            mx = 1.0 - mx
+            mx, hx = 1.0 - mx, 1.0 - hx
             sign = 1.0
-        aw = self._food_photo.width()
+        aw, ah = self._food_photo.width(), self._food_photo.height()
         w, _h = self._win_size()
-        e = idx / float(self.EAT_BITE)
-        endx = mx * w + sign * aw * 0.46
-        startx = mx * w + sign * aw * 1.7
-        # 停在嘴前一点点，苹果上沿刚够盖住嘴，别糊到眼睛
-        endy = my * w + 0.02 * w + HEADROOM * self.zoom
-        starty = endy + 0.09 * w
-        ax = startx + (endx - startx) * e
-        ay = starty + (endy - starty) * e
+        # 贴在拳头上：往手的外侧让半个苹果，纵向坐在拳面之上，手露在苹果底下
+        ax = hx * w + sign * aw * 0.18
+        ay = hy * w - ah * 0.42 + HEADROOM * self.zoom
+        # 最后一帧往嘴边再靠一点，交代「送到嘴前了」
+        if idx == self.EAT_BITE - 1:
+            ax = mx * w + sign * aw * 0.46
+            ay = my * w + 0.02 * w + HEADROOM * self.zoom
         self.canvas.coords(self.food_item, ax, ay)
 
     def wander(self, run=False):
@@ -873,7 +872,7 @@ class DeskPet:
     # mode: (帧序列, fps, 是否循环, pose 函数)
     # 帧号对应原版精灵表：0-1 站立 / 2-13 行走 / 14-19 挥手 / 20-25 伸手
     # 待机只用帧 0：帧 1 是迈步姿势，混进待机会每 1.6 秒闪一下腿，像原地抽搐
-    EAT_BITE = 4          # eat 序列到这一步张嘴咬下，苹果该消失了
+    EAT_BITE = 3          # eat 序列到这一步（张嘴帧 19）咬下去，苹果该消失了
     CLIPS = {
         "idle":  ([0], 1.0, True, _pose_none),
         "walk":  (list(range(2, 14)), 12.0, True, _pose_none),
@@ -886,9 +885,9 @@ class DeskPet:
         "drag":  ([0, 1] * 4, 8.0, True, _pose_drag),
         "fall":  ([0], 8.0, True, _pose_fall),
         "pet":   ([14, 15, 16, 17, 18, 19], 9.0, False, _pose_none),
-        # 吃：伸手接(20-23) -> 张嘴咬(19) -> 咀嚼(19 张嘴 / 0 闭嘴) -> 停在闭嘴
-        # 原表没有专门的咀嚼帧，但帧 19 是张嘴的，跟帧 0 交替就够像在嚼
-        "eat":   ([20, 21, 22, 23, 19, 0, 19, 0, 19, 0, 0], 9.0, False, _pose_none),
+        # 吃：手从腰侧(24)抬到胸口(23)再到脸侧(22)，苹果跟着手一路上来，
+        # 最后张嘴咬(19)，再用 19/0 交替表示咀嚼、停在闭嘴
+        "eat":   ([24, 23, 22, 19, 0, 19, 0, 19, 0, 0], 9.0, False, _pose_none),
         "attack": ([17, 14, 15, 16], 7.7, False, _pose_none),
         "land":  ([0] * 6, 20.0, False, _pose_land),
         "transform": ([0] * 8, 16.0, False, _pose_transform),

@@ -179,6 +179,39 @@ def apple_image(size: int = 46) -> Image.Image:
     return im
 
 
+_HANDS: dict[int, tuple[float, float]] = {}
+
+
+def hand_tip(frame: int) -> tuple[float, float]:
+    """拳头位置（归一化 0-1，按立绘正方形边长算）。
+
+    按肤色像素找：头发、衣服、袖子都不是肤色，脸是（所以把 y < 0.36 的头
+    截掉），剩下的最靠外的肤色团就是伸出手的那只拳头。
+    伸手帧 24/23/22 分别停在腰侧、胸口、下巴边，正好是一路抬到嘴前。
+    """
+    if frame in _HANDS:
+        return _HANDS[frame]
+    im = render("ash", frame, size=240).convert("RGBA")
+    px = im.load()
+
+    def skin(p):
+        r, g, b = p[0], p[1], p[2]
+        return p[3] > 200 and r > 190 and 90 < g < 170 and 50 < b < 120
+
+    top = int(240 * 0.36)
+    pts = [(x, y) for y in range(top, 240) for x in range(240) if skin(px[x, y])]
+    if not pts:
+        _HANDS[frame] = (0.27, 0.62)
+        return _HANDS[frame]
+    pts.sort()
+    x0, y0 = pts[0]
+    blob = [(x, y) for x, y in pts if abs(x - x0) < 26 and abs(y - y0) < 26]
+    cx = sum(p[0] for p in blob) / len(blob)
+    cy = sum(p[1] for p in blob) / len(blob)
+    _HANDS[frame] = (cx / 240.0, cy / 240.0)
+    return _HANDS[frame]
+
+
 _MOUTH: tuple[float, float] | None = None
 
 
