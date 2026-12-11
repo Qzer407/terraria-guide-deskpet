@@ -477,7 +477,7 @@ class DeskPet:
         act_menu.add_command(label="缩成一团", command=self.curl_up)
         act_menu.add_command(label="打个滚", command=self.roll)
         act_menu.add_command(label="跳一下", command=self.jump)
-        act_menu.add_command(label="跳上窗口", command=self.perch_on_window)
+        act_menu.add_command(label="跳上窗口", command=self.menu_perch)
         act_menu.add_separator()
         act_menu.add_command(label="静立调息", command=self.sleep)
         self.menu.add_cascade(label="动作", menu=act_menu)
@@ -798,20 +798,31 @@ class DeskPet:
         return None
 
     def perch_on_window(self, announce=False):
-        """挑前台窗口的顶边跳上去；够不着或者窗口太小就放弃。"""
+        """挑前台窗口的顶边跳上去；够不着或者窗口太小就放弃，并把原因记在 _perch_reason。"""
+        self._perch_reason = ""
         if self.mode in ("drag", "fall", "eat", "roll", "curl", "turn", "attack"):
+            self._perch_reason = "它这会儿正忙（在拖 / 在跳 / 在吃 / 在打滚），等它站稳再试。"
             return False
         if self.perch or self._hop:
+            self._perch_reason = "它已经站在窗口上了。"
             return False
         info = self._perch_target()
         if not info:
+            self._perch_reason = ("没找到能站的窗口。先点一下目标窗口让它变成前台，"
+                                  "或者把鼠标移到那个窗口上再点「跳上窗口」。")
             return False
         hwnd, (l, t, r, b) = info
         if hwnd in self._own_hwnds():
+            self._perch_reason = "找到的是它自己的窗口，换个窗口试试。"
             return False
         vl, vt, vr, vb = virtual_screen()
         w, h = self._win_size()
-        if t < vt + 40 or t > vb - 120:
+        if t < vt + 40:
+            self._perch_reason = ("这个窗口是最大化的，顶边跑到屏幕外面去了，站不住。\n"
+                                  "双击窗口标题栏把它还原成小窗口，再点一次「跳上窗口」。")
+            return False
+        if t > vb - 120:
+            self._perch_reason = "这个窗口顶边太靠下，没有站的位置。"
             return False
         # 站到窗口顶边的中段，但尽量别离现在站的地方太远
         tx = max(l + 12, min(self.x, r - w - 12))
@@ -824,6 +835,11 @@ class DeskPet:
         self.set_mode("jump")
         self.battle.stop()
         return True
+
+    def menu_perch(self):
+        """菜单入口：站不上去要说清原因，不然看着就是「没反应」。"""
+        if not self.perch_on_window():
+            messagebox.showinfo("跳上窗口", self._perch_reason or "没找到能站的窗口。")
 
     def _hop_down(self):
         self.perch = None
