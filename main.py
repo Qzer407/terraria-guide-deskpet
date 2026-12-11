@@ -413,7 +413,19 @@ class DeskPet:
         return int(self.x), int(self.y)
 
     def _ground_y(self):
+        """默认落脚点：工作区地面。"""
         return self.ground - self._win_size()[1]
+
+    def _stand_y(self):
+        """当前真正站的那条线。站在窗口上时是窗口顶边，否则是地面。
+
+        跳跃、下坠、走路都得用这个，不然一站在窗口上跳一下就会掉到屏幕底下。
+        """
+        if self.perch is not None:
+            rect = window_rect(self.perch["hwnd"])
+            if rect is not None:
+                return float(rect[1] - self._win_size()[1])
+        return float(self._ground_y())
 
     # ------------------------------------------------------------------ #
     # 菜单与事件
@@ -561,6 +573,15 @@ class DeskPet:
             return
         # 甩出去会有一点初速度
         self.vy = 0.0
+        # 拖着它的时候别把它从窗口上摘下来：只要还落在这个窗口上方，就掉回窗口顶边；
+        # 拖远了才当真掉到地面
+        if self.perch is not None:
+            rect = window_rect(self.perch["hwnd"])
+            w, h = self._win_size()
+            feet = self.y + h
+            if not rect or not (rect[0] - 40 <= self.x + w / 2 <= rect[2] + 40) \
+                    or not (rect[1] - 420 <= feet <= rect[1] + 80):
+                self.perch = None
         self.set_mode("fall")
 
     # ------------------------------------------------------------------ #
@@ -777,8 +798,12 @@ class DeskPet:
 
     def _tick_perch(self, t, dt):
         """站在窗口顶边：窗口上下动就跟着动，窗口没了就掉下去。"""
-        if self.takeover or self.follow or self.dragging or self.battle.active:
+        if self.takeover or self.follow or self.battle.active:
             self._hop_down()
+            return
+        # 拖拽 / 跳跃 / 下坠期间不抢位置，让物理自己跑，
+        # 落地线由 _stand_y() 兜着，落回来还是这条窗口顶边
+        if self.dragging or self.mode in ("jump", "fall", "land", "drag"):
             return
         if time.time() > self.perch["until"]:
             self._hop_down()
@@ -789,7 +814,7 @@ class DeskPet:
             return
         l, top, r, b = rect
         w, h = self._win_size()
-        if self.battle.active or r - l < 120:
+        if r - l < 120:
             self._hop_down()
             return
         # 窗口横向跑远了就跟着跳下来，别悬在半空
@@ -1332,7 +1357,7 @@ class DeskPet:
         dt = min(0.1, t - getattr(self, "_last_t", t))
         self._last_t = t
         w, h = self._win_size()
-        ground_y = self._ground_y()
+        ground_y = self._stand_y()
 
         # ---- 眨眼 ----
         if time.time() > self.next_blink:
@@ -1344,25 +1369,23 @@ class DeskPet:
         fighting = self.battle.active
         if self._hop is not None:
             self._tick_hop(t)
-        elif self.perch is not None:
-            self._tick_perch(t, dt)
         elif self.takeover:
             self._tick_takeover(t, dt, ground_y)
         elif m == "idle":
             # 地上有东西就先捡东西，捡完了才轮到自己瞎逛
-            if (self.loot and not self.dragging and not fighting
+            if (self.loot and not self.dragging and not fighting and not self.perch
                     and not self.follow and not self.takeover):
                 self._go_loot()
             # 隔一阵子跳到前台窗口的标题栏上站一会儿
             elif (time.time() > self.next_perch and not self.dragging and not fighting
-                    and not self.follow and not self.takeover):
+                    and not self.perch and not self.follow and not self.takeover):
                 self.next_perch = time.time() + random.uniform(70, 160)
                 if random.random() < 0.6:
                     self.perch_on_window()
             # 跟随鼠标 / 接管时不自己乱逛：否则漫游会偷偷改 target_x、还会插一段转身，
             # 和「去鼠标那儿」抢同一个目标，人就会停在原地一直迈步。
             elif (time.time() > self.next_wander and not self.dragging and not fighting
-                    and not self.follow and not self.takeover):
+                    and not self.perch and not self.follow and not self.takeover):
                 if random.random() < 0.55:
                     self.wander()
                 else:
@@ -1437,6 +1460,10 @@ class DeskPet:
                 if self.food_item and t - self.mode_t0 > 1.5:
                     self.canvas.delete(self.food_item)
                     self.food_item = None
+
+        # ---- 站在窗口上：跟窗口走（跳 / 掉 / 拖期间它自己让开） ----
+        if self.perch is not None and self._hop is None:
+            self._tick_perch(t, dt)
 
         # ---- 随机事件：史莱姆上门 ----
         if (self.battle_on and not self.battle.active and not self.dragging
