@@ -2,6 +2,8 @@
 
 《泰拉瑞亚》的向导（The Guide）住在 Windows 桌面上：无边框透明、置顶悬浮、可拖拽，会自己左右走两步、转身、缩起来打盹，偶尔还会被史莱姆找上门打一架。没有对话气泡，也没有爱心粒子——只在桌面上走路、动、打架。
 
+> 美术素材版权归 **Re-Logic** 所有，本项目仅作个人学习与技术演示，详见文末「版权与免责」。
+
 ![动作](docs/动作预览.png)
 
 ## 随机事件：史莱姆上门
@@ -133,3 +135,10 @@ pyinstaller -F -w -n 向导桌宠 --add-data "assets;assets" main.py
 ```
 
 注意 `pet_art.py` 按 `__file__` 找 `assets`，打包后需用 `sys._MEIPASS` 兜底。
+
+## 版权与免责
+
+- 《泰拉瑞亚》（Terraria）及本项目 `assets/source/` 下的全部美术素材——`guide_official.png`、`blue_slime.png`、`wooden_bow.png`、`wooden_arrow.png`、`Guide.svg`——版权归 **Re-Logic** 所有。
+- 本项目是非商业的个人练手 / 技术演示作品：不附赠游戏本体，不包含任何游戏逻辑的再分发，不用于盈利，也不授权任何形式的二次商用。
+- 代码部分可自由参考；素材部分请勿商用或另行搬运，需要请在正版游戏中获取，并遵守 Re-Logic 的相关条款（<https://www.terraria.org/>）。
+- 若权利方认为本项目存在侵权，请通过仓库 Issues 告知，会立即删除相应素材。
