@@ -778,23 +778,80 @@ class DeskPet:
             pass
         return own
 
+    def _perchable(self, hwnd):
+        """这个窗口能不能站：可见、没最小化、有标题、够大、顶边在屏幕上、标题栏没被盖住。"""
+        if not hwnd:
+            return None
+        try:
+            if hwnd in self._own_hwnds():
+                return None
+            import ctypes.wintypes as wt
+            u = ctypes.windll.user32
+            if not u.IsWindowVisible(hwnd) or u.IsIconic(hwnd):
+                return None
+            if u.GetWindowTextLengthW(hwnd) <= 0:
+                return None
+            GA_ROOT = 2
+            if (u.GetAncestor(hwnd, GA_ROOT) or hwnd) != hwnd:
+                return None
+            cls = ctypes.create_unicode_buffer(128)
+            u.GetClassNameW(hwnd, cls, 128)
+            if cls.value in ("Progman", "WorkerW", "Shell_TrayWnd",
+                             "Windows.UI.Core.CoreWindow"):
+                return None
+            rect = window_rect(hwnd)
+            if rect is None:
+                return None
+            l, t, r, b = rect
+            if r - l < 320 or b - t < 160:
+                return None
+            vl, vt, vr, vb = virtual_screen()
+            # 顶边跑到屏幕上沿以外（最大化）就没有落脚的地方
+            if t < vt + 40 or t > vb - 120:
+                return None
+            return hwnd, rect
+        except Exception:
+            return None
+
+    def _z_order_windows(self):
+        """屏幕上从最前到最后的顶层窗口句柄。"""
+        out = []
+        try:
+            import ctypes.wintypes as wt
+            u = ctypes.windll.user32
+            # 回调得挂住，不然被 gc 掉了枚举会中断
+            self._enum_cb = ctypes.WINFUNCTYPE(ctypes.c_bool, wt.HWND, wt.LPARAM)(
+                lambda h, _l: (out.append(h), True)[1])
+            u.EnumWindows(self._enum_cb, 0)
+        except Exception:
+            pass
+        return out
+
     def _perch_target(self):
-        """要站哪个窗口：优先当前前台；右键菜单会把前台抢走，所以再看菜单打开前记下的；
-        最后退一步看鼠标底下那个窗口。"""
-        own = self._own_hwnds()
+        """要站哪个窗口。
+
+        前台、菜单弹出前记下的、鼠标底下那个先试；都不行就从最上层往下扫一遍，
+        挑第一个能站的。右键菜单会把前台抢到自己身上，而那些全屏 / 最大化的窗口
+        顶边在屏幕外根本站不住——所以这里只认「能站的」，不认「当前前台的」。
+        """
+        cands = []
         fg = foreground_window()
-        if fg and fg[0] not in own:
-            return fg
+        if fg:
+            cands.append(fg[0])
         cached = getattr(self, "_fg_before_menu", None)
         if cached:
-            rect = window_rect(cached[0])
-            if rect and cached[0] not in own:
-                r = (cached[0], rect)
-                if rect[2] - rect[0] >= 320 and rect[3] - rect[1] >= 160:
-                    return r
+            cands.append(cached[0])
         hit = window_under_cursor()
-        if hit and hit[0] not in own:
-            return hit
+        if hit:
+            cands.append(hit[0])
+        for hwnd in cands:
+            got = self._perchable(hwnd)
+            if got:
+                return got
+        for hwnd in self._z_order_windows():
+            got = self._perchable(hwnd)
+            if got:
+                return got
         return None
 
     def perch_on_window(self, announce=False):
@@ -808,23 +865,16 @@ class DeskPet:
             return False
         info = self._perch_target()
         if not info:
-            self._perch_reason = ("没找到能站的窗口。先点一下目标窗口让它变成前台，"
-                                  "或者把鼠标移到那个窗口上再点「跳上窗口」。")
+            self._perch_reason = ("没找到能站的窗口。\n"
+                                  "最大化的窗口顶边在屏幕外，站不住；窗口小于 320×160 也会被跳过。\n"
+                                  "把目标窗口还原成小窗口、露在最前面，再点一次「跳上窗口」。")
             return False
         hwnd, (l, t, r, b) = info
         if hwnd in self._own_hwnds():
             self._perch_reason = "找到的是它自己的窗口，换个窗口试试。"
             return False
-        vl, vt, vr, vb = virtual_screen()
-        w, h = self._win_size()
-        if t < vt + 40:
-            self._perch_reason = ("这个窗口是最大化的，顶边跑到屏幕外面去了，站不住。\n"
-                                  "双击窗口标题栏把它还原成小窗口，再点一次「跳上窗口」。")
-            return False
-        if t > vb - 120:
-            self._perch_reason = "这个窗口顶边太靠下，没有站的位置。"
-            return False
         # 站到窗口顶边的中段，但尽量别离现在站的地方太远
+        w, h = self._win_size()
         tx = max(l + 12, min(self.x, r - w - 12))
         self.perch = {"hwnd": hwnd, "rect": (l, t, r, b),
                       "until": time.time() + random.uniform(25, 55)}
