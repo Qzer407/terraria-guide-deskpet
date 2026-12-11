@@ -211,6 +211,7 @@ class DeskPet:
         self.next_blink = time.time() + random.uniform(2, 5)
         self.next_wander = time.time() + random.uniform(9, 18)
         self.hover = False
+        self.hover_since = 0.0
         self.dragging = False
         self.drag_moved = False
         self.drag_grab = (0, 0)
@@ -379,6 +380,7 @@ class DeskPet:
 
     def on_enter(self, _e=None):
         self.hover = True
+        self.hover_since = time.time()
 
     def on_leave(self, _e=None):
         self.hover = False
@@ -888,7 +890,10 @@ class DeskPet:
         m = self.mode
         if m not in self.CLIPS:
             m = "idle"
-        if self.hover and m == "idle" and not self.dragging:
+        # 悬停要持续一小会儿才算，否则窗口自己移动时鼠标在边缘反复进出，
+        # 帧会在 hover 和 idle 之间来回跳，看着像抽搐
+        if (self.hover and m == "idle" and not self.dragging
+                and time.time() - self.hover_since > 0.15):
             return self._single("hover", self.HOVER_POSE)
         frames, fps, loop = self._clip(m)
         idx = int((t - self.mode_t0) * fps)
@@ -1057,11 +1062,20 @@ class DeskPet:
                 self.next_battle = time.time() + random.uniform(150, 330)
 
         # ---- 跟随鼠标 ----
-        if (self.follow and not self.takeover and self.mode == "idle"
-                and not self.dragging and not self.battle.active):
+        # 关键：不能每帧都 set_mode("walk")。一重置，动画就永远停在第一帧，
+        # 位置却在走，看着就是「原地抽搐却不动」。
+        if (self.follow and not self.takeover and not self.dragging
+                and not self.battle.active and self.mode in ("idle", "walk")):
             cx, cy = cursor_pos()
             target = cx - w / 2
-            if abs(target - self.x) > 60 * self.ui:
+            gap = target - self.x
+            if self.mode == "walk":
+                if abs(gap) < 10 * self.ui:
+                    self.set_mode("idle")
+                else:
+                    self.target_x = max(0, min(target, virtual_screen()[2] - w))
+                    self.dir = 1 if gap > 0 else -1
+            elif abs(gap) > 60 * self.ui:
                 self.target_x = max(0, min(target, virtual_screen()[2] - w))
                 self.dir = 1 if self.target_x > self.x else -1
                 self.set_mode("walk")
