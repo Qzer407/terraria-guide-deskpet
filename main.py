@@ -985,7 +985,10 @@ class DeskPet:
         if self.takeover:
             self._tick_takeover(t, dt, ground_y)
         elif m == "idle":
-            if time.time() > self.next_wander and not self.dragging and not fighting:
+            # 跟随鼠标 / 接管时不自己乱逛：否则漫游会偷偷改 target_x、还会插一段转身，
+            # 和「去鼠标那儿」抢同一个目标，人就会停在原地一直迈步。
+            if (time.time() > self.next_wander and not self.dragging and not fighting
+                    and not self.follow and not self.takeover):
                 if random.random() < 0.55:
                     self.wander()
                 else:
@@ -1005,9 +1008,15 @@ class DeskPet:
                 step = self.dir * speed * dt
                 if abs(step) > abs(dx):
                     step = dx
+                prev_x = self.x
                 self.x += step
                 self.y += (ground_y - self.y) * min(1.0, dt * 12)
                 self._place()
+                # 兜底：顶到屏幕边或被夹住，一步都挪不动时别再原地踏步
+                if abs(self.x - prev_x) < 0.02 and (t - self.mode_t0) > 0.5:
+                    self._fleeing = False
+                    self.set_mode("idle")
+                    self.next_wander = time.time() + random.uniform(6, 16)
         elif m == "turn":
             if t - self.mode_t0 > 0.62:
                 pending = getattr(self, "_pending_dir", None)
@@ -1062,22 +1071,25 @@ class DeskPet:
                 self.next_battle = time.time() + random.uniform(150, 330)
 
         # ---- 跟随鼠标 ----
-        # 关键：不能每帧都 set_mode("walk")。一重置，动画就永远停在第一帧，
-        # 位置却在走，看着就是「原地抽搐却不动」。
+        # 两个坑都在这里：
+        # 1) 不能每帧都 set_mode("walk")，一重置动画就永远停第一帧；
+        # 2) 判断距离必须用「夹取之后」的目标 —— 鼠标贴屏幕边时原始目标够不着，
+        #    gap 永远大于阈值，就会在 walk / idle 之间每帧来回切，看着就是原地抽。
         if (self.follow and not self.takeover and not self.dragging
                 and not self.battle.active and self.mode in ("idle", "walk")):
             cx, cy = cursor_pos()
-            target = cx - w / 2
-            gap = target - self.x
+            vl, vt, vr, vb = virtual_screen()
+            tx = max(0, min(cx - w / 2, vr - w))
+            gap = tx - self.x
             if self.mode == "walk":
                 if abs(gap) < 10 * self.ui:
                     self.set_mode("idle")
                 else:
-                    self.target_x = max(0, min(target, virtual_screen()[2] - w))
+                    self.target_x = tx
                     self.dir = 1 if gap > 0 else -1
             elif abs(gap) > 60 * self.ui:
-                self.target_x = max(0, min(target, virtual_screen()[2] - w))
-                self.dir = 1 if self.target_x > self.x else -1
+                self.target_x = tx
+                self.dir = 1 if gap > 0 else -1
                 self.set_mode("walk")
 
         # ---- 数值衰减 ----
