@@ -451,7 +451,7 @@ class DeskPet:
         w, h = self._win_size()
         body_h = PET_BASE * self.zoom * 0.875
         hx = self.x + w / 2 + (0.21 * body_h if self.dir > 0 else -0.21 * body_h)
-        hy = self.y + h - body_h * 0.54
+        hy = self.y + h - body_h * 0.38
         return hx, hy
 
     def hit_by_slime(self, dx=0.0):

@@ -146,11 +146,11 @@ def render(
 
     if bow:
         # 弓举在身前那只手上，和精灵帧一起镜像
-        bh = max(8, int(img.height * 0.44))
+        bh = max(8, int(img.height * 0.38))
         bim = bow_image(bh, flip)
         sign = 1 if flip else -1
         hx = x + img.width // 2 + sign * int(img.width * 0.29)
-        hy = y + int(img.height * 0.50)
+        hy = y + int(img.height * 0.62)
         bx = hx - bim.width // 2
         by = hy - bim.height // 2
         bx = max(0, min(bx, size - bim.width))
