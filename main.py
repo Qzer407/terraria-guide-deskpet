@@ -833,8 +833,9 @@ class DeskPet:
 
     # mode: (帧序列, fps, 是否循环, pose 函数)
     # 帧号对应原版精灵表：0-1 站立 / 2-13 行走 / 14-19 挥手 / 20-25 伸手
+    # 待机只用帧 0：帧 1 是迈步姿势，混进待机会每 1.6 秒闪一下腿，像原地抽搐
     CLIPS = {
-        "idle":  ([0, 0, 0, 0, 0, 0, 1, 0], 5.0, True, _pose_none),
+        "idle":  ([0], 1.0, True, _pose_none),
         "walk":  (list(range(2, 14)), 12.0, True, _pose_none),
         "run":   (list(range(2, 14)), 20.0, True, _pose_none),
         "turn":  ([0] * 8, 13.0, False, _pose_turn),
