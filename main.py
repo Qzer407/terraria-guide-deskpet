@@ -342,12 +342,15 @@ class DeskPet:
                                       command=lambda n=name: self.set_scale(n))
         self.menu.add_cascade(label="大小", menu=size_menu)
 
+        # 设置：置顶、开机自启这类低频开关收进二级菜单，一级菜单只留常用项
+        set_menu = tk.Menu(self.menu, tearoff=0, font=("Microsoft YaHei UI", 10))
         self.topmost_var = tk.BooleanVar(value=bool(self.state.get("topmost", True)))
-        self.menu.add_checkbutton(label="总在最前", variable=self.topmost_var,
-                                  command=self._toggle_topmost)
+        set_menu.add_checkbutton(label="总在最前", variable=self.topmost_var,
+                                 command=self._toggle_topmost)
         self.autostart_var = tk.BooleanVar(value=os.path.exists(AUTOSTART_VBS))
-        self.menu.add_checkbutton(label="开机自启", variable=self.autostart_var,
-                                  command=self._toggle_autostart)
+        set_menu.add_checkbutton(label="开机自启", variable=self.autostart_var,
+                                 command=self._toggle_autostart)
+        self.menu.add_cascade(label="设置", menu=set_menu)
         self.menu.add_separator()
         self.menu.add_command(label="看看状态", command=self.show_status)
         self.menu.add_command(label="关于", command=self.about)
