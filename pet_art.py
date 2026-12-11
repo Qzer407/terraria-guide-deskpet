@@ -1,0 +1,230 @@
+# -*- coding: utf-8 -*-
+"""桌宠角色：《泰拉瑞亚》向导（The Guide）。
+
+素材是游戏原版精灵表 assets/source/guide_official.png —— 40x56 一帧、竖排 26 帧：
+    0-1    站立
+    2-13   行走循环（左右跑就用这套）
+    14-19  挥手
+    20-25  伸手/动作
+所以移动时是真正的"泰拉瑞亚式"迈步动画，而不是整张图平移。
+
+另外三套配色由原表在 HSV 空间派生。
+"""
+from __future__ import annotations
+
+import math
+import os
+
+from PIL import Image, ImageDraw
+
+BASE = 240.0
+SS = 3
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ASSETS = os.path.join(HERE, "assets")
+SHEET_PATH = os.path.join(ASSETS, "source", "guide_official.png")
+BOW_PATH = os.path.join(ASSETS, "source", "wooden_bow.png")
+
+FW, FH = 40, 56
+N_FRAMES = 26
+
+FORMS = {
+    "ash": dict(name="向导", label="向导"),
+    "snow": dict(name="霜色向导", label="霜色向导"),
+    "peach": dict(name="赤岩向导", label="赤岩向导"),
+}
+FORM_ORDER = ("ash", "snow", "peach")
+LEGACY_FORMS = {"light": "ash", "dark": "ash", "demon": "snow"}
+
+RECOLOR = {
+    "ash": dict(dh=0, ds=1.0, dv=1.0),
+    "snow": dict(dh=0, ds=0.20, dv=1.10),
+    "peach": dict(dh=-8, ds=0.85, dv=1.12),
+}
+
+OUTLINE = (150, 106, 58, 255)
+
+_SHEETS: dict[str, Image.Image] = {}
+
+
+def _recolor(im: Image.Image, dh=0, ds=1.0, dv=1.0) -> Image.Image:
+    alpha = im.split()[3]
+    hsv = im.convert("HSV")
+    px = hsv.load()
+    w, h = hsv.size
+    for y in range(h):
+        for x in range(w):
+            hh, ss, vv = px[x, y]
+            px[x, y] = ((hh + dh) % 256, min(255, int(ss * ds)),
+                        min(255, int(vv * dv)))
+    out = hsv.convert("RGBA")
+    out.putalpha(alpha)
+    return out
+
+
+def sheet(form: str = "ash") -> Image.Image:
+    form = form if form in FORMS else "ash"
+    if form not in _SHEETS:
+        base = Image.open(SHEET_PATH).convert("RGBA")
+        kwargs = RECOLOR[form]
+        _SHEETS[form] = base if form == "ash" else _recolor(base, **kwargs)
+    return _SHEETS[form]
+
+
+def frame(index: int, form: str = "ash") -> Image.Image:
+    index = max(0, min(N_FRAMES - 1, int(index)))
+    return sheet(form).crop((0, index * FH, FW, (index + 1) * FH))
+
+
+_BOWS: dict[tuple, Image.Image] = {}
+
+
+def bow_image(h: int, flip: bool) -> Image.Image:
+    """原版木弓（16x32）。原图弓身凸向右、弦在左，也就是箭朝右射；
+    所以角色朝左时要把弓反过来，朝右时用原图。"""
+    h = max(6, int(h))
+    key = (h, flip)
+    got = _BOWS.get(key)
+    if got is not None:
+        return got
+    im = Image.open(BOW_PATH).convert("RGBA")
+    k = h / float(im.height)
+    im = im.resize((max(3, int(im.width * k)), h), Image.NEAREST)
+    if not flip:
+        im = im.transpose(Image.FLIP_LEFT_RIGHT)
+    _BOWS[key] = im
+    return im
+
+
+def render(
+    form: str = "ash",
+    frame_index: int = 0,
+    size: int = 240,
+    flip: bool = False,
+    squash: float = 1.0,
+    lean: float = 0.0,
+    legs: float = 0.0,
+    curl: float = 0.0,
+    roll: float = 0.0,
+    sx_mul: float = 1.0,
+    hold: bool = False,
+    bow: bool = False,
+    **legacy,
+) -> Image.Image:
+    """把某一帧画成 size x size 的透明立绘（脚底对齐）。"""
+    size = int(max(24, size))
+    src = frame(frame_index, form)
+
+    body_h = size * 0.875          # 人物高度占比（窗口上方留气泡空间）
+    sy = (1.10 if hold else squash) * (1.0 - 0.26 * curl)
+    sy = max(0.55, min(1.35, sy))
+    k = body_h / FH * sy
+
+    w = max(1, int(round(FW * k * sx_mul * (1.0 + 0.14 * curl))))
+    h = max(1, int(round(FH * k)))
+    img = src.resize((w, h), Image.NEAREST)
+
+    if flip:
+        img = img.transpose(Image.FLIP_LEFT_RIGHT)
+
+    if abs(roll) > 0.2:
+        sw, sh = max(1, int(w * 0.75)), max(1, int(h * 0.75))
+        body = img.resize((sw, sh), Image.BOX).rotate(roll, resample=Image.NEAREST)
+        canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        canvas.alpha_composite(body, ((size - body.width) // 2,
+                                      size - body.height - int(4 * size / BASE)))
+        return canvas
+
+    ang = -(lean * 0.9)
+    if abs(ang) > 0.2:
+        img = img.rotate(ang, resample=Image.NEAREST, center=(w / 2, h - 1))
+
+    canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    x = (size - img.width) // 2
+    y = size - img.height - int(abs(legs) * 9 * size / BASE)
+    canvas.alpha_composite(img, (x, y))
+
+    if bow:
+        # 弓举在身前那只手上，和精灵帧一起镜像
+        bh = max(8, int(img.height * 0.44))
+        bim = bow_image(bh, flip)
+        sign = 1 if flip else -1
+        hx = x + img.width // 2 + sign * int(img.width * 0.29)
+        hy = y + int(img.height * 0.50)
+        bx = hx - bim.width // 2
+        by = hy - bim.height // 2
+        bx = max(0, min(bx, size - bim.width))
+        by = max(0, min(by, size - bim.height))
+        canvas.alpha_composite(bim, (bx, by))
+
+    return canvas
+
+
+def render_berry(size: int = 48) -> Image.Image:
+    """一颗莓子，投喂用。"""
+    px = size * SS
+    k = px / 100.0
+    img = Image.new("RGBA", (px, px), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+
+    def E(cx, cy, rx, ry, fill):
+        d.ellipse([(cx - rx) * k, (cy - ry) * k, (cx + rx) * k, (cy + ry) * k], fill=fill)
+
+    E(50, 60, 30, 30, (128, 20, 38, 255))
+    E(50, 58, 27, 27, (198, 40, 60, 255))
+    E(40, 50, 10, 8, (240, 96, 110, 160))
+    for dx in (-14, 0, 14):
+        E(50 + dx, 28, 10, 5, (74, 138, 62, 255))
+    E(50, 26, 5, 4, (96, 166, 76, 255))
+    E(42, 68, 2.4, 2.4, (255, 226, 200, 220))
+    E(58, 66, 2.4, 2.4, (255, 226, 200, 220))
+    E(50, 78, 2.4, 2.4, (255, 226, 200, 220))
+    return img.resize((size, size), Image.LANCZOS)
+
+
+def render_meat(size: int = 48) -> Image.Image:
+    return render_berry(size)
+
+
+def render_fish(size: int = 48) -> Image.Image:
+    return render_berry(size)
+
+
+def render_heart(size: int = 26, color=(255, 122, 138, 255)) -> Image.Image:
+    """平滑的心形：参数方程取轮廓，避免多边形拼出来的硬角。"""
+    px = max(12, size * 4)
+    k = px / 100.0
+
+    def shape(scale):
+        pts = []
+        for i in range(96):
+            t = 2 * math.pi * i / 96
+            hx = 16 * math.sin(t) ** 3
+            hy = (13 * math.cos(t) - 5 * math.cos(2 * t)
+                  - 2 * math.cos(3 * t) - math.cos(4 * t))
+            pts.append(((50 + hx * 2.3 * scale) * k,
+                        (54 - hy * 2.3 * scale) * k))
+        return pts
+
+    img = Image.new("RGBA", (px, px), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    dark = (max(0, color[0] - 70), max(0, color[1] - 66), max(0, color[2] - 58), 255)
+    d.polygon(shape(1.0), fill=dark)
+    d.polygon(shape(0.84), fill=color)
+    d.ellipse([37 * k, 35 * k, 47 * k, 45 * k], fill=(255, 206, 212, 255))
+    return img.resize((size, size), Image.LANCZOS)
+
+
+def render_spark(size: int = 22, color=(255, 226, 140, 255)) -> Image.Image:
+    """切换配色时的光点。"""
+    px = size * SS
+    k = px / 100.0
+    img = Image.new("RGBA", (px, px), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    star = []
+    for i in range(8):
+        ang = i * math.pi / 4
+        rr = 48 if i % 2 == 0 else 14
+        star.append((50 + rr * math.cos(ang), 50 + rr * math.sin(ang)))
+    d.polygon([(x * k, y * k) for x, y in star], fill=color)
+    return img.resize((size, size), Image.LANCZOS)

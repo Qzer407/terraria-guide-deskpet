@@ -1,0 +1,974 @@
+# -*- coding: utf-8 -*-
+"""布丁桌宠 —— 一个住在桌面上的小猫。
+
+功能：
+  · 透明、置顶、可拖拽的窗口，桌面上只有猫本身
+  · 自主散步、呼吸、眨眼、甩尾、发呆、睡觉
+  · 摸头、喂鱼、跟随鼠标、调整大小、开机自启
+  · 饱食度 / 心情 / 亲密度会随时间和互动变化，自动存档
+
+运行：pythonw main.py
+"""
+from __future__ import annotations
+
+import ctypes
+import json
+import math
+import os
+import random
+import sys
+import time
+import tkinter as tk
+from tkinter import messagebox
+
+from PIL import Image, ImageDraw, ImageFont, ImageTk
+
+import battle
+import pet_art
+
+APP_NAME = "向导桌宠"
+CONFIG_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "DeskPet")
+CONFIG_PATH = os.path.join(CONFIG_DIR, "state.json")
+STARTUP_DIR = os.path.join(
+    os.environ.get("APPDATA", ""), r"Microsoft\Windows\Start Menu\Programs\Startup"
+)
+AUTOSTART_VBS = os.path.join(STARTUP_DIR, "DeskPet.vbs")
+
+# 透明色：取一个接近描边色、又不会出现在图案内部的深棕色
+KEY = "#965C38"
+KEY_RGB = (150, 92, 56)
+
+PET_BASE = 240          # 角色绘制基准像素
+HEADROOM = 100          # 角色上方留给粒子和气泡的空间
+TAIL_ROOM = 0           # 底部留白
+
+SIZES = {"芝麻": 0.26, "袖珍": 0.42, "迷你": 0.56, "小": 0.72, "中": 1.0, "大": 1.32}
+
+FONT_CANDIDATES = [
+    r"C:\Windows\Fonts\msyh.ttc",
+    r"C:\Windows\Fonts\msyhbd.ttc",
+    r"C:\Windows\Fonts\simhei.ttf",
+    r"C:\Windows\Fonts\simsun.ttc",
+]
+
+
+# --------------------------------------------------------------------------- #
+# Windows 小工具
+# --------------------------------------------------------------------------- #
+class _RECT(ctypes.Structure):
+    _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long),
+                ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+
+
+def enable_dpi_awareness():
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except Exception:
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
+
+
+def work_area():
+    """主屏工作区（排除任务栏）。"""
+    r = _RECT()
+    try:
+        ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(r), 0)
+        if r.right > 0 and r.bottom > 0:
+            return r.left, r.top, r.right, r.bottom
+    except Exception:
+        pass
+    w = ctypes.windll.user32.GetSystemMetrics(0)
+    h = ctypes.windll.user32.GetSystemMetrics(1)
+    return 0, 0, w, h
+
+
+def virtual_screen():
+    try:
+        g = ctypes.windll.user32.GetSystemMetrics
+        x, y = g(76), g(77)
+        return x, y, x + g(78), y + g(79)
+    except Exception:
+        return 0, 0, 1920, 1080
+
+
+def cursor_pos():
+    import ctypes.wintypes as wt
+
+    pt = wt.POINT()
+    ctypes.windll.user32.GetCursorPos(ctypes.byref(pt))
+    return pt.x, pt.y
+
+
+def single_instance() -> bool:
+    """用命名互斥量保证只跑一个实例。"""
+    try:
+        kernel32 = ctypes.windll.kernel32
+        kernel32.CreateMutexW(None, False, "DeskPetPuddingMutex")
+        return kernel32.GetLastError() != 183
+    except Exception:
+        return True
+
+
+def make_noactivate(hwnd: int):
+    """置为不抢焦点的工具窗口，点击桌宠不会打断正在打字的程序。"""
+    try:
+        GWL_EXSTYLE = -20
+        WS_EX_NOACTIVATE = 0x08000000
+        WS_EX_TOOLWINDOW = 0x00000080
+        u = ctypes.windll.user32
+        style = u.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        u.SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)
+    except Exception:
+        pass
+
+
+# --------------------------------------------------------------------------- #
+# 字体
+# --------------------------------------------------------------------------- #
+def load_font(size: int):
+    for path in FONT_CANDIDATES:
+        if os.path.exists(path):
+            try:
+                return ImageFont.truetype(path, size)
+            except Exception:
+                continue
+    return ImageFont.load_default()
+
+
+def text_width(draw, text, font):
+    box = draw.textbbox((0, 0), text, font=font)
+    return box[2] - box[0]
+
+
+def wrap_text(draw, text, font, max_w):
+    lines, cur = [], ""
+    for ch in text:
+        if ch == "\n":
+            lines.append(cur)
+            cur = ""
+            continue
+        if text_width(draw, cur + ch, font) > max_w and cur:
+            lines.append(cur)
+            cur = ch
+        else:
+            cur += ch
+    if cur:
+        lines.append(cur)
+    return lines or [""]
+
+
+# --------------------------------------------------------------------------- #
+# 桌宠主类
+# --------------------------------------------------------------------------- #
+class DeskPet:
+    def __init__(self, state: dict):
+        self.state = state
+        self.root = tk.Tk()
+        self.root.withdraw()
+        self.ui = max(1.0, self.root.winfo_fpixels("1i") / 96.0)
+
+        self.root.overrideredirect(True)
+        self.root.attributes("-topmost", bool(state.get("topmost", True)))
+        self.root.config(bg=KEY)
+        try:
+            self.root.wm_attributes("-transparentcolor", KEY)
+        except Exception:
+            pass
+
+        self.scale_name = state.get("scale_name", "芝麻")
+        self.zoom = SIZES.get(self.scale_name, 1.0) * self.ui
+
+        W, H = self._win_size()
+        self.canvas = tk.Canvas(self.root, width=W, height=H, bg=KEY,
+                                highlightthickness=0, bd=0, cursor="hand2")
+        self.canvas.pack()
+
+        # 位置
+        vl, vt, vr, vb = virtual_screen()
+        wl, wt, wr, wb = work_area()
+        self.ground = wb - int(6 * self.ui)   # 留一点地面余量，避免脚被屏幕边缘裁掉
+        x = state.get("x")
+        y = state.get("y")
+        if x is None or y is None:
+            x = wr - W - int(150 * self.ui)
+            y = self.ground - H
+        self.x = float(max(vl, min(x, vr - W)))
+        self.y = float(max(vt, min(y, self.ground - H)))
+        self.root.geometry(f"{W}x{H}+{int(self.x)}+{int(self.y)}")
+
+        # 角色状态机
+        self.mode = "idle"          # idle / walk / drag / fall / land / sleep / eat / pet
+        self.mode_t0 = time.perf_counter()
+        self.mode_until = 0.0
+        self.dir = 1
+        self.vx = 0.0
+        self.vy = 0.0
+        self.target_x = self.x
+        self.blink_until = 0.0
+        self.next_blink = time.time() + random.uniform(2, 5)
+        self.next_wander = time.time() + random.uniform(9, 18)
+        self.hover = False
+        self.dragging = False
+        self.drag_moved = False
+        self.drag_grab = (0, 0)
+        self.press_pos = (0, 0)
+        self.follow = bool(state.get("follow", False))
+        form = state.get("form", "ash")
+        self.form = pet_art.LEGACY_FORMS.get(form, form)
+        if self.form not in pet_art.FORMS:
+            self.form = "ash"
+        self.sprite_item = None
+        self.sprite_photo = None
+        self.clips = {}
+        self.particles = []
+        self.fish_item = None
+        self.chew = 0.0
+        self._click_job = None
+        self._fleeing = False
+
+        # 随机事件：史莱姆上门
+        self.battle = battle.BattleScene(self)
+        self.battle_on = bool(state.get("battle_on", True))
+        self.next_battle = time.time() + random.uniform(20, 45)
+
+        # 数值
+        self.hunger = float(state.get("hunger", 80))
+        self.mood = float(state.get("mood", 82))
+        self.intimacy = float(state.get("intimacy", 0))
+        self.last_save = time.time()
+        self.last_decay = time.time()
+
+        self._build_menu()
+        self._bind_events()
+        self.root.deiconify()
+        self.root.update_idletasks()
+        try:
+            for hwnd in (self.root.winfo_id(), int(self.root.frame(), 16)):
+                make_noactivate(hwnd)
+        except Exception:
+            pass
+
+        self.t0 = time.perf_counter()
+        self.next_tick = self.t0
+        self.tick()
+        self.root.after(900, self._prebake)
+
+    # ------------------------------------------------------------------ #
+    # 基础几何
+    # ------------------------------------------------------------------ #
+    def _win_size(self):
+        w = int(PET_BASE * self.zoom)
+        return w, int((PET_BASE + HEADROOM) * self.zoom)
+
+    def _win_xy(self):
+        return int(self.x), int(self.y)
+
+    def _ground_y(self):
+        return self.ground - self._win_size()[1]
+
+    # ------------------------------------------------------------------ #
+    # 菜单与事件
+    # ------------------------------------------------------------------ #
+    def _build_menu(self):
+        self.menu = tk.Menu(self.root, tearoff=0, font=("Microsoft YaHei UI", 10))
+
+        form_menu = tk.Menu(self.menu, tearoff=0, font=("Microsoft YaHei UI", 10))
+        self.form_var = tk.StringVar(value=self.form)
+        for key in pet_art.FORM_ORDER:
+            form_menu.add_radiobutton(
+                label=pet_art.FORMS[key]["label"], value=key,
+                variable=self.form_var, command=lambda k=key: self.switch_form(k))
+        self.menu.add_cascade(label="配色", menu=form_menu)
+        self.menu.add_separator()
+
+        # 动作
+        act_menu = tk.Menu(self.menu, tearoff=0, font=("Microsoft YaHei UI", 10))
+        act_menu.add_command(label="摸摸头", command=self.pet_head)
+        act_menu.add_command(label="喂点吃的", command=self.feed)
+        act_menu.add_separator()
+        act_menu.add_command(label="去散散步", command=self.wander)
+        act_menu.add_command(label="跑两步", command=self.dash)
+        act_menu.add_command(label="缩成一团", command=self.curl_up)
+        act_menu.add_command(label="打个滚", command=self.roll)
+        act_menu.add_separator()
+        act_menu.add_command(label="静立调息", command=self.sleep)
+        self.menu.add_cascade(label="动作", menu=act_menu)
+
+        # 事件
+        evt_menu = tk.Menu(self.menu, tearoff=0, font=("Microsoft YaHei UI", 10))
+        evt_menu.add_command(label="叫一只史莱姆来", command=self.summon_slime)
+        self.battle_var = tk.BooleanVar(value=self.battle_on)
+        evt_menu.add_checkbutton(label="随机刷新史莱姆", variable=self.battle_var,
+                                 command=self._toggle_battle)
+        self.menu.add_cascade(label="事件", menu=evt_menu)
+
+        self.menu.add_separator()
+        self.follow_var = tk.BooleanVar(value=self.follow)
+        self.menu.add_checkbutton(label="跟随鼠标", variable=self.follow_var,
+                                  command=self._toggle_follow)
+
+        size_menu = tk.Menu(self.menu, tearoff=0, font=("Microsoft YaHei UI", 10))
+        self.size_var = tk.StringVar(value=self.scale_name)
+        for name in SIZES:
+            size_menu.add_radiobutton(label=name, value=name, variable=self.size_var,
+                                      command=lambda n=name: self.set_scale(n))
+        self.menu.add_cascade(label="大小", menu=size_menu)
+
+        self.topmost_var = tk.BooleanVar(value=bool(self.state.get("topmost", True)))
+        self.menu.add_checkbutton(label="总在最前", variable=self.topmost_var,
+                                  command=self._toggle_topmost)
+        self.autostart_var = tk.BooleanVar(value=os.path.exists(AUTOSTART_VBS))
+        self.menu.add_checkbutton(label="开机自启", variable=self.autostart_var,
+                                  command=self._toggle_autostart)
+        self.menu.add_separator()
+        self.menu.add_command(label="看看状态", command=self.show_status)
+        self.menu.add_command(label="关于", command=self.about)
+        self.menu.add_command(label="退出", command=self.quit)
+
+    def _bind_events(self):
+        c = self.canvas
+        c.bind("<ButtonPress-1>", self.on_press)
+        c.bind("<B1-Motion>", self.on_drag)
+        c.bind("<ButtonRelease-1>", self.on_release)
+        c.bind("<Double-Button-1>", self.on_double)
+        c.bind("<ButtonRelease-3>", self.on_menu)
+        c.bind("<Enter>", self.on_enter)
+        c.bind("<Leave>", self.on_leave)
+        self.root.protocol("WM_DELETE_WINDOW", self.quit)
+
+    def on_double(self, _e=None):
+        """双击只算一次互动，不再切配色。"""
+        if self._click_job:
+            try:
+                self.root.after_cancel(self._click_job)
+            except Exception:
+                pass
+            self._click_job = None
+
+    def cycle_form(self):
+        i = pet_art.FORM_ORDER.index(self.form)
+        self.switch_form(pet_art.FORM_ORDER[(i + 1) % len(pet_art.FORM_ORDER)])
+
+    def on_menu(self, event):
+        # 菜单往下、往右挪一点，张开时光标不会正好压在第一个菜单项上，
+        # 免得“点一下想关掉菜单”反而选中了「毛色」「大小」。
+        try:
+            self.menu.tk_popup(event.x_root + 6, event.y_root + 18)
+        finally:
+            self.menu.grab_release()
+
+    def on_enter(self, _e=None):
+        self.hover = True
+
+    def on_leave(self, _e=None):
+        self.hover = False
+
+    def on_press(self, event):
+        self.dragging = True
+        self.drag_moved = False
+        self.drag_grab = (event.x_root - self.x, event.y_root - self.y)
+        self.press_pos = (event.x_root, event.y_root)
+        self.vx = self.vy = 0.0
+
+    def on_drag(self, event):
+        if not self.dragging:
+            return
+        nx = event.x_root - self.drag_grab[0]
+        ny = event.y_root - self.drag_grab[1]
+        if abs(event.x_root - self.press_pos[0]) > 4 or abs(event.y_root - self.press_pos[1]) > 4:
+            self.drag_moved = True
+        self.x, self.y = float(nx), float(ny)
+        self._place()
+        if self.mode != "drag" and self.drag_moved:
+            self.set_mode("drag")
+            if self.fish_item:
+                self.canvas.delete(self.fish_item)
+                self.fish_item = None
+
+    def on_release(self, event):
+        was_moved = self.drag_moved
+        self.dragging = False
+        if not was_moved:
+            # 稍等一下再摸头，好让双击有机会取消
+            self._click_job = self.root.after(240, self.pet_head)
+            return
+        # 甩出去会有一点初速度
+        self.vy = 0.0
+        self.set_mode("fall")
+
+    # ------------------------------------------------------------------ #
+    # 模式
+    # ------------------------------------------------------------------ #
+    def set_mode(self, mode, duration=0.0):
+        self.mode = mode
+        self.mode_t0 = time.perf_counter()
+        self.mode_until = self.mode_t0 + duration if duration else 0.0
+
+    def now(self):
+        return time.perf_counter()
+
+    def _speed(self):
+        """像素/秒。乘以 zoom 让不同尺寸下手感一致。"""
+        return 72.0 * self.zoom
+
+    # ---------------- 战斗相关 ---------------- #
+    def face_to(self, x):
+        """转向某个屏幕 x（只在方向真的变了才改，避免反复重烘帧）。"""
+        w = self._win_size()[0]
+        want = 1 if x > self.x + w / 2 else -1
+        if want != self.dir:
+            self.dir = want
+
+    def hand_pos(self):
+        """持弓那只手（也就是弓）在屏幕上的位置。"""
+        w, h = self._win_size()
+        body_h = PET_BASE * self.zoom * 0.875
+        hx = self.x + w / 2 + (0.21 * body_h if self.dir > 0 else -0.21 * body_h)
+        hy = self.y + h - body_h * 0.54
+        return hx, hy
+
+    def hit_by_slime(self, dx=0.0):
+        """被史莱姆扑到，晃一下。"""
+        if self.mode in ("drag", "fall"):
+            return
+        self.set_mode("land", 0.28)
+        self.mood = max(0.0, self.mood - 1.2)
+
+    def flee_to(self, tx):
+        """被史莱姆逼着挪位置：朝目标点小跑过去。"""
+        if self.mode in ("drag", "fall", "eat"):
+            return False
+        w = self._win_size()[0]
+        vl, vt, vr, vb = virtual_screen()
+        tx = max(vl + 8, min(tx, vr - w - 8))
+        if abs(tx - self.x) < 24:
+            return False
+        self.target_x = tx
+        self.dir = 1 if tx > self.x else -1
+        self._fleeing = True
+        self.set_mode("run")
+        return True
+
+    def cheer(self):
+        """打赢了，挥挥手。"""
+        self.mood = min(100.0, self.mood + 6)
+        self.intimacy += 1
+        self.set_mode("pet", 1.1)
+
+    def summon_slime(self):
+        if self.battle.active:
+            return
+        if self.battle.start():
+            self.next_battle = time.time() + random.uniform(140, 320)
+
+    def _toggle_battle(self):
+        self.battle_on = bool(self.battle_var.get())
+
+    def pet_head(self):
+        if self.mode == "drag":
+            return
+        self.mood = min(100.0, self.mood + 4)
+        self.intimacy += 1
+        self.set_mode("pet", 1.1)
+
+    def switch_form(self, key: str, announce: bool = True):
+        """换个配色：向导 / 霜色向导 / 赤岩向导。"""
+        if key == self.form or key not in pet_art.FORMS:
+            return
+        self.form = key
+        self.form_var.set(key)
+        self.clips.clear()
+        self.sprite_item and self.canvas.delete(self.sprite_item)
+        self.sprite_item = None
+        self.state["form"] = key
+        # 换色特效：一圈光点 + 短暂抖动
+        self.set_mode("transform", 0.75)
+        self.spawn_sparks(10)
+        self._prebake()
+
+    def feed(self):
+        if self.mode == "eat":
+            return
+        self.set_mode("eat", 2.4)
+        self.hunger = min(100.0, self.hunger + 26)
+        self.mood = min(100.0, self.mood + 8)
+        self.intimacy += 1
+        w = self._win_size()[0]
+        berry = pet_art.render_berry(int(46 * self.zoom))
+        self._fish_photo = ImageTk.PhotoImage(self._to_photo(berry))
+        if self.fish_item:
+            self.canvas.delete(self.fish_item)
+        self.fish_item = self.canvas.create_image(
+            w * 0.72, (PET_BASE + HEADROOM) * self.zoom * 0.93,
+            image=self._fish_photo, anchor="center")
+
+    def wander(self, run=False):
+        if self.mode in ("drag", "fall", "eat", "curl", "roll", "turn", "attack"):
+            return
+        if self.battle.active:
+            return
+        vl, vt, vr, vb = virtual_screen()
+        w = self._win_size()[0]
+        lo, hi = vl + 10, vr - w - 10
+        if hi <= lo:
+            return
+        self.target_x = random.uniform(lo, hi)
+        new_dir = 1 if self.target_x > self.x else -1
+        mode = "run" if run else "walk"
+        # 目的地多半在身后，先转个身再走，看着自然些
+        if new_dir != self.dir and random.random() < 0.55:
+            # 转身期间保持旧朝向，跳完落地那一刻才翻面
+            self._pending_dir = new_dir
+            self._after_turn = mode
+            self.set_mode("turn", 0.62)
+        else:
+            self.dir = new_dir
+            self.set_mode(mode)
+        self.next_wander = time.time() + random.uniform(20, 40)
+
+    def dash(self):
+        self.wander(run=True)
+
+    def curl_up(self):
+        if self.mode in ("drag", "fall"):
+            return
+        self.set_mode("curl", random.uniform(3.5, 6.5))
+
+    def roll(self):
+        if self.mode in ("drag", "fall"):
+            return
+        self.set_mode("roll", 1.35)
+        self.mood = min(100.0, self.mood + 2)
+
+    def sleep(self, announce=True):
+        self.set_mode("sleep")
+
+    def show_status(self):
+        messagebox.showinfo("状态", f"饱食 {int(self.hunger)} · 心情 {int(self.mood)} · 亲密 {self.intimacy}")
+
+    def about(self):
+        messagebox.showinfo(
+            f"关于{APP_NAME}",
+            f"{APP_NAME} v1.2\n\n"
+            "《泰拉瑞亚》向导像素桌宠，三种配色：向导 / 霜色向导 / 赤岩向导。\n"
+            "右键点它有菜单；左键单击摸头，按住可以把它拎起来，松手会往下掉。\n"
+            "大小有 6 档：芝麻 / 袖珍 / 迷你 / 小 / 中 / 大。\n"
+            "偶尔会有史莱姆从屏幕边上跳过来找它打架，它会抬手射箭还击。\n\n"
+            f"配置文件：{CONFIG_PATH}",
+        )
+
+    # ------------------------------------------------------------------ #
+    # 变换
+    # ------------------------------------------------------------------ #
+    def _place(self):
+        w, h = self._win_size()
+        vl, vt, vr, vb = virtual_screen()
+        self.x = max(vl - w * 0.35, min(self.x, vr - w * 0.65))
+        self.y = max(vt - h * 0.2, min(self.y, self.ground - 8))
+        self.root.geometry(f"{w}x{h}+{int(self.x)}+{int(self.y)}")
+
+    def set_scale(self, name):
+        old_w, old_h = self._win_size()
+        self.scale_name = name
+        self.zoom = SIZES.get(name, 1.0) * self.ui
+        self.clips.clear()
+        self.battle.stop()
+        if self.sprite_item is not None:
+            self.canvas.delete(self.sprite_item)
+            self.sprite_item = None
+        w, h = self._win_size()
+        self.canvas.config(width=w, height=h)
+        # 以脚底和水平中心为基准缩放，别让人在半空中漂着
+        self.x += (old_w - w) / 2
+        self.y = self.y + old_h - h
+        self.y = min(self.y, self.ground - h)
+        self._place()
+        self.state["scale_name"] = name
+        self._prebake()
+
+    def _toggle_follow(self):
+        self.follow = bool(self.follow_var.get())
+
+    def _toggle_topmost(self):
+        val = bool(self.topmost_var.get())
+        self.root.attributes("-topmost", val)
+        self.state["topmost"] = val
+
+    def _toggle_autostart(self):
+        try:
+            if self.autostart_var.get():
+                exe = sys.executable
+                if exe.lower().endswith("python.exe"):
+                    candid = exe[:-10] + "pythonw.exe"
+                    if os.path.exists(candid):
+                        exe = candid
+                script = os.path.abspath(__file__)
+                vbs = (
+                    'Set s = CreateObject("WScript.Shell")\r\n'
+                    f's.CurrentDirectory = "{os.path.dirname(script)}"\r\n'
+                    f's.Run """{exe}"" ""{script}""", 0, False\r\n'
+                )
+                # 用 UTF-16 写，避免路径里带中文时 cscript 解析出错
+                with open(AUTOSTART_VBS, "w", encoding="utf-16") as f:
+                    f.write(vbs)
+            else:
+                if os.path.exists(AUTOSTART_VBS):
+                    os.remove(AUTOSTART_VBS)
+        except Exception as exc:
+            self.autostart_var.set(os.path.exists(AUTOSTART_VBS))
+            messagebox.showwarning("设置失败", f"无法修改开机自启：{exc}")
+
+    # ------------------------------------------------------------------ #
+    # 渲染
+    # ------------------------------------------------------------------ #
+    def _to_photo(self, img: Image.Image) -> Image.Image:
+        base = Image.new("RGBA", img.size, KEY_RGB + (255,))
+        base.alpha_composite(img)
+        return base.convert("RGB")
+
+    # ------------------------------------------------------------------ #
+    # 动画：每个状态预烘焙一组帧，循环播放（稳态零渲染开销）
+    # ------------------------------------------------------------------ #
+    # ------------------------------------------------------------------ #
+    # 动画：直接播放游戏原版精灵帧；少数动作在原帧上叠几何变换
+    # ------------------------------------------------------------------ #
+    @staticmethod
+    def _pose_none(i, n):
+        return {}
+
+    @staticmethod
+    def _pose_sleep(i, n):
+        ph = 2 * math.pi * i / n
+        return dict(squash=0.86 + 0.015 * math.sin(ph))
+
+    @staticmethod
+    def _pose_curl(i, n):
+        ph = 2 * math.pi * i / n
+        return dict(curl=1.0, squash=0.88 + 0.035 * math.sin(2 * ph))
+
+    @staticmethod
+    def _pose_roll(i, n):
+        return dict(roll=360.0 * i / n)
+
+    @staticmethod
+    def _pose_turn(i, n):
+        k = i / max(1, n - 1)
+        jump = math.sin(math.pi * k)
+        return dict(squash=1.0 + 0.05 * jump, legs=3.2 * jump)
+
+    @staticmethod
+    def _pose_drag(i, n):
+        ph = 2 * math.pi * i / n
+        return dict(hold=True, legs=0.7 * abs(math.sin(ph)))
+
+    @staticmethod
+    def _pose_fall(i, n):
+        return dict(squash=1.05)
+
+    @staticmethod
+    def _pose_land(i, n):
+        k = i / max(1, n - 1)
+        return dict(squash=0.84 + 0.16 * k)
+
+    @staticmethod
+    def _pose_transform(i, n):
+        return dict(squash=1 + 0.13 * math.sin(math.pi * i / max(1, n - 1)))
+
+    # mode: (帧序列, fps, 是否循环, pose 函数)
+    # 帧号对应原版精灵表：0-1 站立 / 2-13 行走 / 14-19 挥手 / 20-25 伸手
+    CLIPS = {
+        "idle":  ([0, 0, 0, 0, 0, 0, 1, 0], 5.0, True, _pose_none),
+        "walk":  (list(range(2, 14)), 12.0, True, _pose_none),
+        "run":   (list(range(2, 14)), 20.0, True, _pose_none),
+        "turn":  ([0] * 8, 13.0, False, _pose_turn),
+        "curl":  ([0, 1] * 4, 3.0, True, _pose_curl),
+        "roll":  ([0] * 12, 18.0, True, _pose_roll),
+        "sleep": ([0], 1.5, True, _pose_sleep),
+        "drag":  ([0, 1] * 4, 8.0, True, _pose_drag),
+        "fall":  ([0], 8.0, True, _pose_fall),
+        "pet":   ([14, 15, 16, 17, 18, 19], 9.0, False, _pose_none),
+        "eat":   ([20, 21, 22, 23, 24, 25], 9.0, True, _pose_none),
+        "attack": ([17, 14, 15, 16], 7.7, False, _pose_none),
+        "land":  ([0] * 6, 20.0, False, _pose_land),
+        "transform": ([0] * 8, 16.0, False, _pose_transform),
+    }
+
+    IDLE_POSE = dict(squash=1.0, lean=0.0, legs=0.0)
+    HOVER_POSE = dict(squash=1.02, lean=0.0, legs=0.0)
+
+    def _bake(self, frame_index, pose):
+        size = int(PET_BASE * self.zoom)
+        return ImageTk.PhotoImage(
+            self._to_photo(pet_art.render(form=self.form, frame_index=frame_index,
+                                          size=size, **pose)))
+
+    def _clip(self, mode):
+        right = self.dir > 0          # 原版精灵朝左，向右走时镜像
+        key = ("clip", mode, self.form, round(self.zoom, 3), right)
+        got = self.clips.get(key)
+        if got is None:
+            seq, fps, loop, poser = self.CLIPS[mode]
+            frames = []
+            for i, idx in enumerate(seq):
+                pose = dict(flip=right)
+                pose.update(poser(i, len(seq)))
+                if mode == "attack":
+                    pose["bow"] = True     # 抬手射箭时手上要有弓
+                frames.append(self._bake(idx, pose))
+            got = (frames, fps, loop)
+            self.clips[key] = got
+        return got
+
+    def _single(self, name, pose):
+        key = (name, self.form, round(self.zoom, 3), self.dir > 0)
+        img = self.clips.get(key)
+        if img is None:
+            img = self._bake(0, dict(pose, flip=self.dir > 0))
+            self.clips[key] = img
+        return img
+
+    def _frame_for(self, t):
+        """当前应显示的帧。"""
+        m = self.mode
+        if m not in self.CLIPS:
+            m = "idle"
+        if self.hover and m == "idle" and not self.dragging:
+            return self._single("hover", self.HOVER_POSE)
+        frames, fps, loop = self._clip(m)
+        idx = int((t - self.mode_t0) * fps)
+        idx = idx % len(frames) if loop else min(idx, len(frames) - 1)
+        return frames[idx]
+
+    # ------------------------------------------------------------------ #
+    # 粒子
+    # ------------------------------------------------------------------ #
+    def spawn_sparks(self, n=10):
+        """换配色时从脚下升起的光点。"""
+        colors = [(255, 226, 140, 255), (255, 176, 58, 255), (255, 255, 255, 255)]
+        w, h = self._win_size()
+        for i in range(n):
+            size = int(random.uniform(10, 22) * self.zoom)
+            img = pet_art.render_spark(size, random.choice(colors))
+            photo = ImageTk.PhotoImage(self._to_photo(img))
+            ang = random.uniform(0, math.tau)
+            r = random.uniform(w * 0.05, w * 0.3)
+            x = w * 0.5 + math.cos(ang) * r
+            y = h * 0.78 + math.sin(ang) * r * 0.5
+            item = self.canvas.create_image(x, y, image=photo, anchor="center")
+            self.particles.append({
+                "item": item, "photo": photo, "x": x, "y": y,
+                "vx": math.cos(ang) * 0.8 * self.zoom,
+                "vy": -random.uniform(1.4, 2.6) * self.zoom,
+                "life": random.uniform(0.8, 1.1),
+            })
+
+    def spawn_zzz(self):
+        size = int(14 * self.zoom)
+        w, h = self._win_size()
+        x = w * 0.68 + random.uniform(-4, 4)
+        y = h * 0.42
+        item = self.canvas.create_text(x, y, text="Z", fill="#7a5236",
+                                       font=("Segoe UI", max(8, int(size * 0.9)), "bold"))
+        self.particles.append({"item": item, "photo": None, "x": x, "y": y,
+                               "vx": 0.35 * self.zoom, "vy": -0.9 * self.zoom, "life": 1.0})
+
+    def _step_particles(self, dt):
+        alive = []
+        k = dt * 25.0          # 旧速度是按 40ms 一帧写的
+        for p in self.particles:
+            p["life"] -= dt * 0.55
+            if p["life"] <= 0:
+                self.canvas.delete(p["item"])
+                continue
+            p["x"] += p["vx"] * k
+            p["y"] += p["vy"] * k
+            p["vy"] += 0.30 * self.zoom * k
+            self.canvas.coords(p["item"], p["x"], p["y"])
+            alive.append(p)
+        self.particles = alive
+
+    # ------------------------------------------------------------------ #
+    # 主循环
+    # ------------------------------------------------------------------ #
+    def tick(self):
+        try:
+            self._tick()
+        except tk.TclError:
+            return
+        self.root.after(24, self.tick)
+
+    def _prebake(self, modes=None):
+        """空闲时把其余动画帧烘焙好，避免切换状态时卡一下。"""
+        modes = list(modes if modes is not None else
+                     [m for m in self.CLIPS if ("clip", m, round(self.zoom, 3)) not in self.clips])
+        if not modes:
+            return
+        self._clip(modes[0])
+        self.root.after(120, lambda: self._prebake(modes[1:]))
+
+    def _tick(self):
+        t = time.perf_counter()
+        dt = min(0.1, t - getattr(self, "_last_t", t))
+        self._last_t = t
+        w, h = self._win_size()
+        ground_y = self._ground_y()
+
+        # ---- 眨眼 ----
+        if time.time() > self.next_blink:
+            self.blink_until = t + 0.13
+            self.next_blink = time.time() + random.uniform(2.2, 6.5)
+
+        # ---- 状态机 ----
+        m = self.mode
+        fighting = self.battle.active
+        if m == "idle":
+            if time.time() > self.next_wander and not self.dragging and not fighting:
+                if random.random() < 0.55:
+                    self.wander()
+                else:
+                    self.next_wander = time.time() + random.uniform(10, 22)
+        elif m in ("walk", "run"):
+            boost = 1.9 if m == "run" else 1.0
+            if self._fleeing:
+                boost *= 1.8
+            speed = self._speed() * boost * (1.6 if t - self.mode_t0 < 0.2 else 1.0)
+            dx = self.target_x - self.x
+            if abs(dx) < 3:
+                self._fleeing = False
+                self.set_mode("idle")
+                self.next_wander = time.time() + random.uniform(6, 16)
+            else:
+                self.dir = 1 if dx > 0 else -1
+                step = self.dir * speed * dt
+                if abs(step) > abs(dx):
+                    step = dx
+                self.x += step
+                self.y += (ground_y - self.y) * min(1.0, dt * 12)
+                self._place()
+        elif m == "turn":
+            if t - self.mode_t0 > 0.62:
+                pending = getattr(self, "_pending_dir", None)
+                if pending is not None:
+                    self.dir = pending
+                    self._pending_dir = None
+                nxt = getattr(self, "_after_turn", None)
+                self._after_turn = None
+                self.set_mode(nxt or "idle")
+        elif m == "drag":
+            if not self.dragging and self.mode_until and t > self.mode_until:
+                self.set_mode("fall")
+        elif m == "fall":
+            self.vy += 1.15 * self.ui
+            self.y += self.vy
+            if self.y >= ground_y:
+                self.y = ground_y
+                self.vy = 0
+                self.set_mode("land", 0.26)
+            self._place()
+        elif m == "land":
+            if t - self.mode_t0 > 0.26:
+                self.set_mode("idle")
+                self.next_wander = time.time() + random.uniform(5, 12)
+        elif m in ("sleep", "eat", "pet", "transform", "roll", "curl", "attack"):
+            if self.mode_until and t > self.mode_until:
+                self.set_mode("idle")
+            elif m == "sleep" and random.random() < 0.06:
+                self.spawn_zzz()
+            elif m == "eat":
+                if self.fish_item and t - self.mode_t0 > 1.5:
+                    self.canvas.delete(self.fish_item)
+                    self.fish_item = None
+
+        # ---- 随机事件：史莱姆上门 ----
+        if (self.battle_on and not self.battle.active and not self.dragging
+                and self.mode in ("idle", "walk", "sleep")
+                and time.time() > self.next_battle):
+            if self.battle.start():
+                self.next_battle = time.time() + random.uniform(150, 330)
+
+        # ---- 跟随鼠标 ----
+        if self.follow and self.mode == "idle" and not self.dragging and not self.battle.active:
+            cx, cy = cursor_pos()
+            target = cx - w / 2
+            if abs(target - self.x) > 60 * self.ui:
+                self.target_x = max(0, min(target, virtual_screen()[2] - w))
+                self.dir = 1 if self.target_x > self.x else -1
+                self.set_mode("walk")
+
+        # ---- 数值衰减 ----
+        if time.time() - self.last_decay > 20:
+            self.last_decay = time.time()
+            self.hunger = max(0.0, self.hunger - 0.6)
+            target_mood = 45 + self.hunger * 0.4
+            self.mood += (target_mood - self.mood) * 0.06
+
+        # ---- 绘制 ----
+        photo = self._frame_for(t)
+        if self.sprite_item is None:
+            self.sprite_item = self.canvas.create_image(w / 2, h, image=photo, anchor="s")
+        if photo is not self.sprite_photo:
+            self.canvas.itemconfig(self.sprite_item, image=photo)
+            self.canvas.coords(self.sprite_item, w / 2, h)
+            self.sprite_photo = photo
+
+        if self.particles:
+            self._step_particles(dt)
+
+        # ---- 定期存档 ----
+        if time.time() - self.last_save > 60:
+            self.save()
+
+    # ------------------------------------------------------------------ #
+    def save(self):
+        self.last_save = time.time()
+        data = {
+            "x": int(self.x), "y": int(self.y),
+            "scale_name": self.scale_name,
+            "form": self.form,
+            "follow": self.follow,
+            "topmost": bool(self.root.attributes("-topmost")),
+            "hunger": round(self.hunger, 1),
+            "mood": round(self.mood, 1),
+            "intimacy": self.intimacy,
+            "battle_on": bool(self.battle_on),
+        }
+        try:
+            os.makedirs(CONFIG_DIR, exist_ok=True)
+            with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
+
+    def quit(self):
+        try:
+            self.battle.stop()
+        except Exception:
+            pass
+        self.save()
+        try:
+            self.root.destroy()
+        except Exception:
+            pass
+
+
+def load_state():
+    try:
+        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def main():
+    enable_dpi_awareness()
+    if not single_instance():
+        return
+    state = load_state()
+    pet = DeskPet(state)
+    pet.root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

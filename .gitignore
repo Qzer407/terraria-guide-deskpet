@@ -1,0 +1,21 @@
+__pycache__/
+*.py[cod]
+*.log
+
+# 本地运行产物
+err.log
+out.log
+_z_*.png
+_atk_*.png
+_bow_*.png
+_seq_*.png
+_shot_*.png
+_crop_*.png
+_raw_*.png
+_demo_*.png
+_slime_*.png
+_guide_frames.png
+_arrow_*.png
+
+# 个人存档（不随仓库走）
+state.json

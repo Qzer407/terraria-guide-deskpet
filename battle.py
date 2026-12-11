@@ -1,0 +1,535 @@
+# -*- coding: utf-8 -*-
+"""随机事件：泰拉瑞亚史莱姆上门找向导打架。
+
+素材全部来自游戏原版：
+    assets/source/blue_slime.png    蓝史莱姆身体（32x22）
+    assets/source/wooden_arrow.png  木箭（14x32）
+
+舞台是一层铺满整个虚拟屏幕的透明窗口，鼠标完全穿透，不挡任何操作，
+平时 withdraw，只在开打时出现。
+"""
+from __future__ import annotations
+
+import ctypes
+import math
+import os
+import random
+import time
+import tkinter as tk
+
+from PIL import Image, ImageDraw, ImageTk
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ASSETS = os.path.join(HERE, "assets", "source")
+SLIME_PATH = os.path.join(ASSETS, "blue_slime.png")
+ARROW_PATH = os.path.join(ASSETS, "wooden_arrow.png")
+
+# 战斗层用纯品红做透明键：木箭的棕色和桌宠那层用的咖啡色键太接近，会互相吃掉
+KEY = "#FF00FE"
+KEY_RGB = (255, 0, 254)
+
+SLIME_W, SLIME_H = 32, 22
+
+CYCLE = 0.92          # 一次完整弹跳
+LUNGE = 0.24          # 蓄力（压扁）
+AIR = 0.56            # 腾空
+LAND = 0.12           # 落地回弹
+
+ATTACK_RANGE = 165.0  # 进到这个距离向导开始射
+SLIME_HP = 3
+
+
+# --------------------------------------------------------------------------- #
+# 素材与贴图
+# --------------------------------------------------------------------------- #
+def _click_through(hwnd: int):
+    try:
+        GWL_EXSTYLE = -20
+        WS_EX_LAYERED = 0x00080000
+        WS_EX_TRANSPARENT = 0x00000020
+        WS_EX_NOACTIVATE = 0x08000000
+        WS_EX_TOOLWINDOW = 0x00000080
+        u = ctypes.windll.user32
+        style = u.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        u.SetWindowLongW(
+            hwnd, GWL_EXSTYLE,
+            style | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+        )
+        u.SetWindowPos(hwnd, 0, 0, 0, 0, 0, 0x0027 | 0x0004)
+    except Exception:
+        pass
+
+
+_SLIME_BASE: dict[float, Image.Image] = {}
+
+
+def slime_base(flash: float = 0.0) -> Image.Image:
+    """原版身体 + 原版的墨黑小眼睛；flash>0 时整体发白（受击）。"""
+    key = round(flash, 2)
+    got = _SLIME_BASE.get(key)
+    if got is not None:
+        return got
+    base = Image.open(SLIME_PATH).convert("RGBA")
+    d = ImageDraw.Draw(base)
+    # 泰拉瑞亚史莱姆的五官：两只 2x3 的墨黑眼睛
+    for ex in (11, 17):
+        d.rectangle([ex, 9, ex + 1, 11], fill=(8, 10, 22, 255))
+    if key > 0:
+        alpha = base.split()[3]
+        white = Image.new("RGBA", base.size, (255, 255, 255, 255))
+        # 别闪成全白，留一点蓝色轮廓才看得出是史莱姆
+        white.putalpha(alpha.point(lambda a: int(a * min(0.72, key))))
+        base = Image.alpha_composite(base, white)
+    _SLIME_BASE[key] = base
+    return base
+
+
+_FRAMES: dict[tuple, Image.Image] = {}
+
+
+def slime_frame(w: int, squash: float, flash: float = 0.0) -> Image.Image:
+    w = max(12, int(w))
+    squash = round(max(0.55, min(1.35, squash)) * 25) / 25.0
+    flash = round(max(0.0, min(1.0, flash)) * 5) / 5.0
+    key = (w, squash, flash)
+    got = _FRAMES.get(key)
+    if got is not None:
+        return got
+    base = slime_base(flash)
+    h = int(w * SLIME_H / SLIME_W)
+    im = base.resize((w, h), Image.NEAREST)
+    if squash != 1.0:
+        # 压扁时横向摊开，保持体积感
+        nw = int(w * (1.0 + (1.0 - squash) * 0.60))
+        nh = int(h * squash)
+        im = im.resize((max(8, nw), max(6, nh)), Image.NEAREST)
+    _FRAMES[key] = im
+    return im
+
+
+_ARROWS: dict[tuple, Image.Image] = {}
+
+
+def arrow_frame(length: int, right: bool) -> Image.Image:
+    length = max(16, int(length))
+    key = (length, right)
+    got = _ARROWS.get(key)
+    if got is not None:
+        return got
+    im = Image.open(ARROW_PATH).convert("RGBA")
+    im = im.rotate(-90 if right else 90, resample=Image.NEAREST, expand=True)
+    k = length / max(1, im.width)
+    im = im.resize((length, max(4, int(im.height * k))), Image.NEAREST)
+    _ARROWS[key] = im
+    return im
+
+
+_PHOTOS: dict = {}
+
+
+def photo_of(img: Image.Image, tag):
+    """按 tag 缓存 PhotoImage —— 每帧 new 一张会一直涨内存。"""
+    got = _PHOTOS.get(tag)
+    if got is not None:
+        return got
+    base = Image.new("RGB", img.size, KEY_RGB)
+    base.paste(img, (0, 0), img)
+    got = ImageTk.PhotoImage(base)
+    _PHOTOS[tag] = got
+    return got
+
+
+# --------------------------------------------------------------------------- #
+# 战斗
+# --------------------------------------------------------------------------- #
+class BattleScene:
+    def __init__(self, pet):
+        self.pet = pet
+        self.win = None
+        self.canvas = None
+        self.item = None
+        self.active = False
+        self.slime = None
+        self.arrows = []
+        self.fx = []
+        self.job = None
+        self.finished_at = None
+        self._t = 0.0
+        self.fps = 0.0
+        self._nframes = 0
+        self._fps_t0 = 0.0
+
+        self.vl = 0
+        self.vt = 0
+        self.vw = 1920
+        self.vh = 1080
+
+    # ---------------- 窗口 ---------------- #
+    def _ensure(self):
+        r = self.pet.root
+        self.vl = r.winfo_vrootx()
+        self.vt = r.winfo_vrooty()
+        self.vw = max(400, r.winfo_vrootwidth())
+        self.vh = max(400, r.winfo_vrootheight())
+        if self.win is not None:
+            return
+        self.win = tk.Toplevel(self.pet.root)
+        self.win.overrideredirect(True)
+        self.win.config(bg=KEY)
+        try:
+            self.win.wm_attributes("-transparentcolor", KEY)
+        except Exception:
+            pass
+        self.win.attributes("-topmost", True)
+        self.win.geometry(f"{self.vw}x{self.vh}+{self.vl}+{self.vt}")
+        self.canvas = tk.Canvas(self.win, width=self.vw, height=self.vh,
+                                bg=KEY, highlightthickness=0, bd=0)
+        self.canvas.pack()
+        self.win.update_idletasks()
+        try:
+            hwnd = self.win.winfo_id()
+            parent = ctypes.windll.user32.GetParent(hwnd)
+            _click_through(parent or hwnd)
+        except Exception:
+            pass
+        self.win.withdraw()
+
+    # ---------------- 几何 ---------------- #
+    def _metrics(self):
+        body_h = 240.0 * self.pet.zoom * 0.875
+        sw = max(10, int(body_h * SLIME_W / 56.0))
+        return sw, max(7, int(sw * SLIME_H / SLIME_W))
+
+    def _pet_center(self):
+        w, h = self.pet._win_size()
+        return self.pet.x + w / 2.0, self.pet.y + h
+
+    # ---------------- 开始 / 收场 ---------------- #
+    def start(self) -> bool:
+        if self.active:
+            return False
+        pet = self.pet
+        if pet.mode in ("drag", "fall"):
+            return False
+        self._ensure()
+
+        sw, sh = self._metrics()
+        self.sw, self.sh = sw, sh
+        # 开火距离、出现距离都跟着角色大小走，小档位下才不会显得离着老远就开打
+        self.range = max(56.0, sw * 1.35)
+        far = max(200.0, min(620.0, 620.0 * (sw / 120.0)))
+        cx, ground = self._pet_center()
+
+        side = random.choice((-1, 1))
+        if side < 0:
+            start_x = self.vl - sw * 0.6
+        else:
+            start_x = self.vl + self.vw + sw * 0.6
+        # 太远的话史莱姆要走十几秒，从屏幕边上"跳出来"就够了
+        if abs(start_x - cx) > far:
+            start_x = cx + math.copysign(far, start_x - cx)
+        dist = abs(start_x - cx)
+
+        self.slime = {
+            "x": float(start_x),
+            "y": float(ground),
+            "vmax": max(34.0, min(230.0, min(dist / 3.4, sw * 1.45))),
+            "move": 0.0,
+            "t": 0.0,
+            "air": False,
+            "hop": 0.0,
+            "hp": SLIME_HP,
+            "flash": 0.0,
+            "cool": 0.0,
+            "dead": False,
+        }
+        self.arrows = []
+        self.fx = []
+        self.finished_at = None
+        self.next_shot = 0.0
+        self.kite_cd = 0.0
+        self.pending = None
+
+        self.canvas.delete("all")
+        self.item = self.canvas.create_image(-9999, -9999, anchor="s")
+        self.win.deiconify()
+        self.win.attributes("-topmost", True)
+
+        pet.face_to(start_x)
+        pet.set_mode("idle")
+        self._t = time.perf_counter()
+        self.active = True
+        self.fps = 0.0
+        self._nframes = 0
+        self._fps_t0 = self._t
+        self._loop()
+        return True
+
+    def stop(self):
+        self.active = False
+        if self.job is not None:
+            try:
+                self.pet.root.after_cancel(self.job)
+            except Exception:
+                pass
+            self.job = None
+        if self.canvas is not None:
+            try:
+                self.canvas.delete("all")
+            except Exception:
+                pass
+        if self.win is not None:
+            try:
+                self.win.destroy()
+            except Exception:
+                pass
+            self.win = None
+            self.canvas = None
+        self.slime = None
+        self.arrows = []
+        self.fx = []
+        self.item = None
+        _FRAMES.clear()
+        _PHOTOS.clear()
+
+    # ---------------- 主循环 ---------------- #
+    def _loop(self):
+        if not self.active:
+            return
+        now = time.perf_counter()
+        try:
+            self._step(now)
+        except tk.TclError:
+            self.active = False
+            return
+        self.job = self.pet.root.after(30, self._loop)
+
+    def _step(self, now):
+        s = self.slime
+        if s is None:
+            self.stop()
+            return
+        dt = min(0.06, max(0.001, now - self._t))
+        self._t = now
+        pet = self.pet
+
+        if pet.mode in ("drag", "fall"):
+            self.stop()
+            return
+
+        cx, ground = self._pet_center()
+        w, h = pet._win_size()
+
+        # ---- 弹跳 ----
+        s["t"] += dt
+        if s["t"] > CYCLE:
+            s["t"] -= CYCLE
+            s["air"] = False
+
+        ph = s["t"] / CYCLE
+        squash = 1.0
+        hop = 0.0
+
+        dist = s["x"] - cx
+        gap = abs(dist) - self.sw * 0.35      # 还差多少才贴到身上
+        if gap < self.sw * 0.35:
+            s["move"] = 0.0
+        else:
+            # 朝向导的方向：dist 为正是史莱姆在右，该往左走
+            s["move"] = math.copysign(
+                min(s["vmax"], max(self.sw * 0.5, 14.0, gap * 0.55)), -dist)
+
+        if ph < LUNGE / CYCLE:
+            k = ph / (LUNGE / CYCLE)
+            squash = 1.0 - 0.24 * math.sin(k * math.pi * 0.5)
+        elif ph < (LUNGE + AIR) / CYCLE:
+            k = (ph * CYCLE - LUNGE) / AIR
+            hop = self.sh * 1.30 * math.sin(math.pi * k)
+            squash = 1.05 + 0.10 * math.sin(math.pi * k)
+            if not s["dead"]:
+                s["x"] += s["move"] * dt / AIR
+            s["air"] = True
+        else:
+            k = (ph * CYCLE - LUNGE - AIR) / LAND
+            squash = 0.80 + 0.20 * min(1.0, max(0.0, k))
+
+        s["hop"] = hop
+
+        # 扑到身上：两边都抖一下
+        s["cool"] = max(0.0, s["cool"] - dt)
+        if (s["air"] and not s["dead"] and s["cool"] <= 0
+                and abs(dist) < (self.sw + w * 0.22) * 0.52):
+            s["cool"] = 2.2
+            s["x"] += math.copysign(self.sw * 0.5, dist)
+            pet.hit_by_slime(dist)
+
+        # ---- 贴图 ----
+        s["flash"] = max(0.0, s["flash"] - dt * 3.4)
+        flash = round(s["flash"], 2)
+        base_squash = squash * (0.72 if s["dead"] else 1.0)
+        img = slime_frame(self.sw, base_squash, 0.6 if s["dead"] else flash)
+        photo = photo_of(img, ("slime", self.sw, round(base_squash, 2), 0.6 if s["dead"] else flash))
+        self.canvas.itemconfig(self.item, image=photo)
+        self.canvas.coords(self.item, s["x"] - self.vl, ground - hop - self.vt)
+
+        # ---- 走位 / 还手 ----
+        # 到点就先射一箭，射完还贴脸才往后撤，这样是「射—退—射」的拉扯，不是一路狂奔
+        can_act = pet.mode in ("idle", "attack")
+        if not s["dead"] and can_act and abs(dist) < self.range and now >= self.next_shot:
+            pet.face_to(s["x"])
+            self.next_shot = now + 1.55
+            pet.set_mode("attack", 0.52)
+            self.pending = now + 0.17
+        elif not s["dead"] and can_act and abs(dist) < self.range * 0.78 and now >= self.kite_cd:
+            self._kite(s, cx, now)
+
+        if self.pending and now >= self.pending:
+            self.pending = None
+            self._shoot(s)
+
+        self._step_arrows(dt, s)
+        self._step_fx(dt)
+
+        # ---- 结束 ----
+        if s["dead"]:
+            if self.finished_at is None:
+                self.finished_at = now
+            elif now - self.finished_at > 1.05:
+                pet.set_mode("idle")
+                self.stop()
+                return
+
+        self._nframes += 1
+        if now - self._fps_t0 >= 1.0:
+            self.fps = self._nframes / (now - self._fps_t0)
+            self._nframes = 0
+            self._fps_t0 = now
+
+    # ---------------- 细节 ---------------- #
+    def _kite(self, s, cx, now):
+        """史莱姆贴脸了，往空的一侧挪一段。"""
+        pet = self.pet
+        w = pet._win_size()[0]
+        left = pet.x - self.vl
+        right = (self.vl + self.vw) - (pet.x + w)
+        away = -1.0 if s["x"] >= cx else 1.0
+        if away < 0 and left < self.range:
+            away = 1.0
+        elif away > 0 and right < self.range:
+            away = -1.0
+        if pet.flee_to(pet.x + away * self.range * 1.25):
+            self.kite_cd = now + 0.55
+        else:
+            self.kite_cd = now + 0.35
+
+    def _shoot(self, s):
+        hx, hy = self.pet.hand_pos()
+        tx = s["x"]
+        ty = s["y"] - self.sh * 0.75
+        dx, dy = tx - hx, ty - hy
+        d = math.hypot(dx, dy) or 1.0
+        speed = 1500.0 * max(0.65, self.pet.zoom)
+        vx, vy = dx / d * speed, dy / d * speed
+        length = max(12, int(52 * self.pet.zoom))
+        right = dx >= 0
+        img = arrow_frame(length, right)
+        photo = photo_of(img, ("arrow", length, right))
+        item = self.canvas.create_image(hx - self.vl, hy - self.vt,
+                                        image=photo, anchor="center")
+        self.arrows.append({"x": hx, "y": hy, "vx": vx, "vy": vy,
+                            "item": item, "trav": 0.0})
+
+    def _step_arrows(self, dt, s):
+        keep = []
+        for a in self.arrows:
+            dx = a["vx"] * dt
+            dy = a["vy"] * dt
+            dist = math.hypot(dx, dy)
+            # 箭一帧能走几十像素，比小尺寸的史莱姆还宽，必须拆成小步判，不然会穿过去
+            steps = max(1, int(dist / 6.0))
+            hit = False
+            for _ in range(steps):
+                a["x"] += dx / steps
+                a["y"] += dy / steps
+                if not s["dead"] and self._arrow_hits(a, s):
+                    hit = True
+                    break
+            a["trav"] += dist
+            cx = a["x"] - self.vl
+            cy = a["y"] - self.vt
+            self.canvas.coords(a["item"], cx, cy)
+            if hit:
+                self.canvas.delete(a["item"])
+                self._damage(s, a["x"], a["y"])
+                continue
+            if (a["trav"] > 2600 or a["x"] < self.vl - 200 or a["x"] > self.vl + self.vw + 200
+                    or a["y"] < self.vt - 200 or a["y"] > self.vt + self.vh + 200):
+                self.canvas.delete(a["item"])
+                continue
+            keep.append(a)
+        self.arrows = keep
+
+    def _arrow_hits(self, a, s):
+        sx = s["x"] - self.vl
+        sy = s["y"] - s.get("hop", 0.0) - self.sh * 0.55 - self.vt
+        cx = a["x"] - self.vl
+        cy = a["y"] - self.vt
+        return (abs(cx - sx) < max(6.0, self.sw * 0.55)
+                and abs(cy - sy) < max(5.0, self.sh * 0.95))
+
+    def _damage(self, s, x, y):
+        s["hp"] -= 1
+        s["flash"] = 1.0
+        away = 1.0 if s["x"] >= self._pet_center()[0] else -1.0
+        s["x"] += away * self.sw * 0.55
+        self._flash(x, y)
+        self._burst(x, y, 0.6)
+        if s["hp"] <= 0:
+            s["dead"] = True
+            self.canvas.itemconfig(self.item, state="hidden")
+            self._burst(s["x"], s["y"] - self.sh * 0.55, 1.0)
+            self._burst(s["x"], s["y"] - self.sh * 0.35, 1.0)
+            self._burst(s["x"], s["y"] - self.sh * 0.75, 0.7)
+            self.pet.cheer()
+
+    def _burst(self, x, y, power):
+        n = int(6 + 9 * power)
+        for _ in range(n):
+            ang = random.uniform(0, math.tau)
+            sp = random.uniform(90, 340) * power
+            size = random.uniform(3.0, 6.5) * max(0.6, self.pet.zoom)
+            col = random.choice(("#3d7ae0", "#6ba8f5", "#1d3f86", "#dfe9ff"))
+            item = self.canvas.create_rectangle(
+                x - self.vl, y - self.vt, x - self.vl + size, y - self.vt + size,
+                fill=col, outline="")
+            self.fx.append({"item": item, "x": x, "y": y, "size": size,
+                            "vx": math.cos(ang) * sp, "vy": math.sin(ang) * sp - 80,
+                            "life": random.uniform(0.55, 0.95)})
+
+    def _flash(self, x, y, r=None):
+        r = r or max(4.0, self.sw * 0.24)
+        item = self.canvas.create_oval(x - self.vl - r, y - self.vt - r,
+                                       x - self.vl + r, y - self.vt + r,
+                                       fill="#ffffff", outline="")
+        self.fx.append({"item": item, "x": x, "y": y, "size": 0,
+                        "vx": 0.0, "vy": 0.0, "life": 0.08, "flash": True})
+
+    def _step_fx(self, dt):
+        keep = []
+        for p in self.fx:
+            p["life"] -= dt
+            if p["life"] <= 0:
+                self.canvas.delete(p["item"])
+                continue
+            if p.get("flash"):
+                keep.append(p)
+                continue
+            p["vy"] += 950 * dt
+            p["x"] += p["vx"] * dt
+            p["y"] += p["vy"] * dt
+            x = p["x"] - self.vl
+            y = p["y"] - self.vt
+            sz = p["size"]
+            self.canvas.coords(p["item"], x, y, x + sz, y + sz)
+            keep.append(p)
+        self.fx = keep
