@@ -179,30 +179,32 @@ def apple_image(size: int = 46) -> Image.Image:
     return im
 
 
-_TIPS: dict[int, tuple[float, float]] = {}
+_MOUTH: tuple[float, float] | None = None
 
 
-def reach_tip(frame_index: int) -> tuple[float, float]:
-    """伸手帧手尖的归一化坐标（0-1，按立绘正方形边长算）。
+def mouth_point() -> tuple[float, float]:
+    """嘴的位置（归一化 0-1，按立绘正方形边长算）。
 
-    取最右侧不透明那一列的垂直中段。伸手帧手臂角度在变，手尖每帧都不一样，
-    苹果要按帧跟着走，否则定在一个位置就会悬空。
+    张嘴帧 19 与闭嘴帧 0 只差嘴巴那一小块，把两张图做差分取变化像素的质心，
+    就是嘴。不用「暗红像素质心」——那会把帽檐、围巾一起算进去，偏到眼睛上。
     """
-    got = _TIPS.get(frame_index)
-    if got is not None:
-        return got
-    ref = 240
-    im = render("ash", frame_index, size=ref).convert("RGBA")
-    px = im.load()
-    w, h = im.size
-    got = (0.5, 0.5)
-    for x in range(w - 1, -1, -1):
-        ys = [y for y in range(h) if px[x, y][3] > 24]
-        if ys:
-            got = ((x + 1) / w, ((min(ys) + max(ys)) / 2.0) / h)
-            break
-    _TIPS[frame_index] = got
-    return got
+    global _MOUTH
+    if _MOUTH is None:
+        closed = render("ash", 0, size=240).convert("RGB")
+        opened = render("ash", 19, size=240).convert("RGB")
+        pc, po = closed.load(), opened.load()
+        xs, ys = [], []
+        for y in range(240):
+            for x in range(240):
+                c, o = pc[x, y], po[x, y]
+                if abs(c[0] - o[0]) + abs(c[1] - o[1]) + abs(c[2] - o[2]) > 36:
+                    xs.append(x)
+                    ys.append(y)
+        if xs:
+            _MOUTH = (sum(xs) / len(xs) / 240.0, sum(ys) / len(ys) / 240.0)
+        else:
+            _MOUTH = (0.435, 0.548)
+    return _MOUTH
 
 
 

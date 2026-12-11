@@ -649,36 +649,47 @@ class DeskPet:
     def feed(self):
         if self.mode == "eat":
             return
-        self.set_mode("eat", 2.4)
+        self.set_mode("eat", 1.5)
         self.hunger = min(100.0, self.hunger + 26)
         self.mood = min(100.0, self.mood + 8)
         self.intimacy += 1
-        w = self._win_size()[0]
-        # 投喂原版苹果（assets/source/apple.png，24x26）。
-        # 位置不写死：伸手帧（20-25）手臂一直在动，苹果要按帧贴着手尖走，
-        # 否则定在一点就是悬空。立绘镜像时手伸向左，苹果跟着翻。
+        # 投喂原版苹果（assets/source/apple.png，24x26）：从嘴边外侧送到嘴前，
+        # 第 4 帧张嘴咬下去时苹果消失。位置按「嘴」算，不追手——
+        # 伸手帧的手一会伸一会收，追手反而会看着悬空。
         apple = pet_art.apple_image(int(52 * self.zoom))
         self._food_photo = ImageTk.PhotoImage(self._to_photo(apple))
         if self.food_item:
             self.canvas.delete(self.food_item)
         self.food_item = self.canvas.create_image(
-            w * 0.758, (150 + HEADROOM) * self.zoom,
-            image=self._food_photo, anchor="center")
-        self._sync_food(time.time())
+            0, 0, image=self._food_photo, anchor="center")
+        self._sync_food(time.perf_counter())
 
     def _sync_food(self, t):
-        """把苹果挪到当前帧的手尖上。"""
+        """苹果沿直线靠近嘴边；张嘴那一下（EAT_BITE）就算吃掉。"""
         if not self.food_item or not getattr(self, "_food_photo", None):
             return
         seq, fps, loop, _ = self.CLIPS["eat"]
-        idx = int((t - self.mode_t0) * fps) % len(seq)
-        nx, ny = pet_art.reach_tip(seq[idx])
+        idx = min(len(seq) - 1, int((t - self.mode_t0) * fps))
+        if idx >= self.EAT_BITE:
+            self.canvas.delete(self.food_item)
+            self.food_item = None
+            return
+        mx, my = pet_art.mouth_point()
+        # 立绘朝左，嘴在脸的左前方，苹果从左边递过去；镜像时反过来
+        sign = -1.0
+        if self.dir > 0:
+            mx = 1.0 - mx
+            sign = 1.0
         aw = self._food_photo.width()
         w, _h = self._win_size()
-        # 苹果中心离手尖半个苹果，再压进去一点，看着像捏着而不是托着
-        dx = aw * 0.5 - aw * 0.18
-        ax = (1.0 - nx) * w - dx if self.dir > 0 else nx * w + dx
-        ay = ny * w + HEADROOM * self.zoom
+        e = idx / float(self.EAT_BITE)
+        endx = mx * w + sign * aw * 0.46
+        startx = mx * w + sign * aw * 1.7
+        # 停在嘴前一点点，苹果上沿刚够盖住嘴，别糊到眼睛
+        endy = my * w + 0.02 * w + HEADROOM * self.zoom
+        starty = endy + 0.09 * w
+        ax = startx + (endx - startx) * e
+        ay = starty + (endy - starty) * e
         self.canvas.coords(self.food_item, ax, ay)
 
     def wander(self, run=False):
@@ -862,6 +873,7 @@ class DeskPet:
     # mode: (帧序列, fps, 是否循环, pose 函数)
     # 帧号对应原版精灵表：0-1 站立 / 2-13 行走 / 14-19 挥手 / 20-25 伸手
     # 待机只用帧 0：帧 1 是迈步姿势，混进待机会每 1.6 秒闪一下腿，像原地抽搐
+    EAT_BITE = 4          # eat 序列到这一步张嘴咬下，苹果该消失了
     CLIPS = {
         "idle":  ([0], 1.0, True, _pose_none),
         "walk":  (list(range(2, 14)), 12.0, True, _pose_none),
@@ -874,7 +886,9 @@ class DeskPet:
         "drag":  ([0, 1] * 4, 8.0, True, _pose_drag),
         "fall":  ([0], 8.0, True, _pose_fall),
         "pet":   ([14, 15, 16, 17, 18, 19], 9.0, False, _pose_none),
-        "eat":   ([20, 21, 22, 23, 24, 25], 9.0, True, _pose_none),
+        # 吃：伸手接(20-23) -> 张嘴咬(19) -> 咀嚼(19 张嘴 / 0 闭嘴) -> 停在闭嘴
+        # 原表没有专门的咀嚼帧，但帧 19 是张嘴的，跟帧 0 交替就够像在嚼
+        "eat":   ([20, 21, 22, 23, 19, 0, 19, 0, 19, 0, 0], 9.0, False, _pose_none),
         "attack": ([17, 14, 15, 16], 7.7, False, _pose_none),
         "land":  ([0] * 6, 20.0, False, _pose_land),
         "transform": ([0] * 8, 16.0, False, _pose_transform),
@@ -1133,10 +1147,15 @@ class DeskPet:
         photo = self._frame_for(t)
         if self.sprite_item is None:
             self.sprite_item = self.canvas.create_image(w / 2, h, image=photo, anchor="s")
+            # 立绘是后建的就会盖住先建的苹果，必须把苹果重新提到最上层
+            if self.food_item:
+                self.canvas.tag_raise(self.food_item)
         if photo is not self.sprite_photo:
             self.canvas.itemconfig(self.sprite_item, image=photo)
             self.canvas.coords(self.sprite_item, w / 2, h)
             self.sprite_photo = photo
+            if self.food_item:
+                self.canvas.tag_raise(self.food_item)
 
         if self.particles:
             self._step_particles(dt)
