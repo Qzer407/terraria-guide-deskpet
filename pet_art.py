@@ -25,6 +25,9 @@ ASSETS = os.path.join(HERE, "assets")
 SHEET_PATH = os.path.join(ASSETS, "source", "guide_official.png")
 BOW_PATH = os.path.join(ASSETS, "source", "wooden_bow.png")
 APPLE_PATH = os.path.join(ASSETS, "source", "apple.png")
+LOOT_PATHS = {
+    "coin": os.path.join(ASSETS, "source", "copper_coin.png"),
+}
 
 FW, FH = 40, 56
 N_FRAMES = 26
@@ -179,6 +182,25 @@ def apple_image(size: int = 46) -> Image.Image:
     return im
 
 
+_LOOT: dict[tuple[str, int], Image.Image] = {}
+
+
+def loot_image(kind: str, size: int) -> Image.Image:
+    """掉落物图标：铜币 / 凝胶，都是原版素材，最近邻缩放。"""
+    size = max(8, int(size))
+    key = (kind, size)
+    got = _LOOT.get(key)
+    if got is not None:
+        return got
+    im = Image.open(LOOT_PATHS.get(kind, LOOT_PATHS["coin"])).convert("RGBA")
+    k = size / float(max(im.width, im.height))
+    w = max(2, int(round(im.width * k)))
+    h = max(2, int(round(im.height * k)))
+    im = im.resize((w, h), Image.NEAREST)
+    _LOOT[key] = im
+    return im
+
+
 _HANDS: dict[int, tuple[float, float]] = {}
 
 
@@ -213,7 +235,6 @@ def hand_tip(frame: int) -> tuple[float, float]:
 
 
 _MOUTH: tuple[float, float] | None = None
-
 
 def mouth_point() -> tuple[float, float]:
     """嘴的位置（归一化 0-1，按立绘正方形边长算）。

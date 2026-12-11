@@ -567,6 +567,11 @@ class BattleScene:
             self._burst(s["x"], s["y"] - self.sh * 0.55, 1.0)
             self._burst(s["x"], s["y"] - self.sh * 0.35, 1.0)
             self._burst(s["x"], s["y"] - self.sh * 0.75, 0.7)
+            # 掉一件战利品在它倒下的地方，等向导自己走过去捡
+            try:
+                self.pet.drop_loot(s["x"], s["y"])
+            except Exception:
+                pass
             self.pet.cheer()
 
     def _burst(self, x, y, power):

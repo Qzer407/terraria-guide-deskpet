@@ -52,6 +52,14 @@ SIZES = {"芝麻": 0.26, "袖珍": 0.42, "迷你": 0.56, "小": 0.72, "中": 1.0
 BATTLE_FIRST = (10.0, 25.0)     # 刚启动多久来第一只
 BATTLE_GAP = (40.0, 100.0)      # 之后每两只之间
 
+# 跟随鼠标时的步态门限（屏幕像素）：太远就跑，够近了走回去，中间留迟滞
+FOLLOW_RUN_GAP = 300.0
+FOLLOW_WALK_GAP = 200.0
+
+# 掉落物：最多留几件、多久没人捡就消失
+LOOT_MAX = 6
+LOOT_LIFE = 120.0
+
 FONT_CANDIDATES = [
     r"C:\Windows\Fonts\msyh.ttc",
     r"C:\Windows\Fonts\msyhbd.ttc",
@@ -109,6 +117,46 @@ def cursor_pos():
     return pt.x, pt.y
 
 
+def window_rect(hwnd: int):
+    """窗口的真实可见矩形（DWM 扩展边框，去掉 Win10 那圈透明边）。"""
+    r = _RECT()
+    try:
+        # DWMWA_EXTENDED_FRAME_BOUNDS = 9
+        if ctypes.windll.dwmapi.DwmGetWindowAttribute(
+                hwnd, 9, ctypes.byref(r), ctypes.sizeof(r)) == 0 and r.right > r.left:
+            return r.left, r.top, r.right, r.bottom
+    except Exception:
+        pass
+    try:
+        if ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(r)):
+            return r.left, r.top, r.right, r.bottom
+    except Exception:
+        pass
+    return None
+
+
+def foreground_window():
+    """当前前台窗口：返回 (hwnd, (l, t, r, b))，拿不到就 None。"""
+    try:
+        u = ctypes.windll.user32
+        hwnd = u.GetForegroundWindow()
+        if not hwnd:
+            return None
+        if u.IsIconic(hwnd) or not u.IsWindowVisible(hwnd):
+            return None
+        if u.GetWindowTextLengthW(hwnd) <= 0:
+            return None
+        rect = window_rect(hwnd)
+        if rect is None:
+            return None
+        l, t, r, b = rect
+        if r - l < 320 or b - t < 160:
+            return None
+        return hwnd, rect
+    except Exception:
+        return None
+
+
 def single_instance() -> bool:
     """用命名互斥量保证只跑一个实例。"""
     try:
@@ -130,6 +178,74 @@ def make_noactivate(hwnd: int):
         u.SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)
     except Exception:
         pass
+
+
+def make_click_through(hwnd: int, key_rgb=KEY_RGB):
+    """掉落物窗口不吃鼠标：透传点击，且不进任务栏、不抢焦点。
+
+    坑：改完扩展样式必须把透明色键重新设一遍。SetWindowLong 动过样式之后，
+    原来 Tk 设的 SetLayeredWindowAttributes 会失效，窗口直接变成一块黑方块。
+    """
+    try:
+        GWL_EXSTYLE = -20
+        WS_EX_LAYERED = 0x00080000
+        WS_EX_TRANSPARENT = 0x00000020
+        WS_EX_TOOLWINDOW = 0x00000080
+        WS_EX_NOACTIVATE = 0x08000000
+        LWA_COLORKEY = 0x00000001
+        u = ctypes.windll.user32
+        style = u.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        u.SetWindowLongW(hwnd, GWL_EXSTYLE,
+                         style | WS_EX_LAYERED | WS_EX_TRANSPARENT
+                         | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+        colorref = key_rgb[0] | (key_rgb[1] << 8) | (key_rgb[2] << 16)
+        u.SetLayeredWindowAttributes(hwnd, colorref, 0, LWA_COLORKEY)
+    except Exception:
+        pass
+
+
+# --------------------------------------------------------------------------- #
+# 掉落物：每件掉落在自己的一小块透明窗口里，落在桌面地上
+# --------------------------------------------------------------------------- #
+class LootDot:
+    """桌面上一件掉落物。窗口只有图标那么大，用透明色键抠掉底色。"""
+
+    def __init__(self, root, kind, x, y, size, photo):
+        self.kind = kind
+        self.size = size
+        self.photo = photo          # 必须留引用，不然 PhotoImage 会被回收
+        self.x = float(x)
+        self.y = float(y)
+        self.base_y = float(y)
+        self.born = time.time()
+        self.win = tk.Toplevel(root)
+        self.win.overrideredirect(True)
+        self.win.attributes("-topmost", True)
+        self.win.config(bg=KEY)
+        try:
+            self.win.wm_attributes("-transparentcolor", KEY)
+        except Exception:
+            pass
+        cv = tk.Canvas(self.win, width=size, height=size, bg=KEY,
+                       highlightthickness=0, bd=0)
+        cv.pack()
+        cv.create_image(size / 2, size / 2, image=photo)
+        self.win.geometry(f"{size}x{size}+{int(self.x)}+{int(self.y)}")
+        self.win.update_idletasks()
+        try:
+            make_click_through(self.win.winfo_id())
+        except Exception:
+            pass
+
+    def move_to(self, x, y):
+        self.x, self.y = float(x), float(y)
+        self.win.geometry(f"{self.size}x{self.size}+{int(self.x)}+{int(self.y)}")
+
+    def destroy(self):
+        try:
+            self.win.destroy()
+        except Exception:
+            pass
 
 
 # --------------------------------------------------------------------------- #
@@ -236,6 +352,18 @@ class DeskPet:
         self._click_job = None
         self._fleeing = False
 
+        # 掉落物：史莱姆死后掉在地上的铜币 / 凝胶，向导会自己走过去捡
+        self.loot = []
+        self.loot_target = None
+        self.next_loot_at = 0.0
+        self._loot_tick = 0.0
+        self.coins = int(state.get("coins", 0))
+
+        # 站到窗口标题栏上：perch 是当前站着的窗口，_hop 是一次跳跃的插值
+        self.perch = None
+        self._hop = None
+        self.next_perch = time.time() + random.uniform(35, 80)
+
         # 接管操控：A/D 移动 · 空格跳 · 左键朝鼠标射箭
         self.takeover = False
         self.keys = set()
@@ -312,6 +440,7 @@ class DeskPet:
         act_menu.add_command(label="缩成一团", command=self.curl_up)
         act_menu.add_command(label="打个滚", command=self.roll)
         act_menu.add_command(label="跳一下", command=self.jump)
+        act_menu.add_command(label="跳上窗口", command=self.perch_on_window)
         act_menu.add_separator()
         act_menu.add_command(label="静立调息", command=self.sleep)
         self.menu.add_cascade(label="动作", menu=act_menu)
@@ -492,6 +621,185 @@ class DeskPet:
         self.mood = min(100.0, self.mood + 6)
         self.intimacy += 1
         self.set_mode("pet", 1.1)
+
+    # ---------------- 掉落物 ---------------- #
+    def drop_loot(self, sx, sy):
+        """史莱姆倒下的位置掉一枚原版铜币，等向导自己走过去捡。"""
+        kind = "coin"
+        size = int(max(14, 22 * self.zoom))
+        photo = ImageTk.PhotoImage(pet_art.loot_image(kind, size))
+        vl, vt, vr, vb = virtual_screen()
+        x = max(vl + 6, min(sx - size / 2, vr - size - 6))
+        y = self.ground - size
+        dot = LootDot(self.root, kind, x, y, size, photo)
+        self.loot.append(dot)
+        # 掉太多就收走最早那件，别把桌面铺满
+        while len(self.loot) > LOOT_MAX:
+            old = self.loot.pop(0)
+            old.destroy()
+        self.next_loot_at = min(self.next_loot_at, time.time() + 0.8)
+        return dot
+
+    def _tick_loot(self, t):
+        """掉落物的呼吸式上下浮动，超时没捡就消失。"""
+        if not self.loot:
+            return
+        if t - self._loot_tick < 0.1:
+            return
+        self._loot_tick = t
+        alive = []
+        for dot in self.loot:
+            if time.time() - dot.born > LOOT_LIFE:
+                dot.destroy()
+                if dot is self.loot_target:
+                    self.loot_target = None
+                continue
+            bob = abs(math.sin(t * 2.6 + dot.x * 0.02)) * 3.0 * self.ui
+            dot.move_to(dot.x, dot.base_y - bob)
+            alive.append(dot)
+        self.loot = alive
+
+    def _pickup(self, dot):
+        """走过去捡起来：加数量、冒一下光点、心情涨一点。"""
+        if dot not in self.loot:
+            return
+        self.loot.remove(dot)
+        dot.destroy()
+        if dot is self.loot_target:
+            self.loot_target = None
+        if dot.kind == "coin":
+            self.coins += 1
+        self.mood = min(100.0, self.mood + 0.8)
+        self.spawn_sparks(5)
+
+    def _nearest_loot(self):
+        w, _h = self._win_size()
+        cx = self.x + w / 2
+        best, bestd = None, 1e9
+        for dot in self.loot:
+            d = abs(dot.x + dot.size / 2 - cx)
+            if d < bestd:
+                best, bestd = dot, d
+        return best, bestd
+
+    def _check_pickup(self):
+        w, h = self._win_size()
+        cx = self.x + w / 2
+        for dot in list(self.loot):
+            if abs(dot.x + dot.size / 2 - cx) < max(16 * self.ui, w * 0.2):
+                self._pickup(dot)
+
+    def _go_loot(self):
+        """挑最近的一件掉落物走过去；走不到（贴边）就隔几秒再试。"""
+        if time.time() < self.next_loot_at:
+            return
+        dot, _dist = self._nearest_loot()
+        if dot is None:
+            return
+        w, _h = self._win_size()
+        vl, vt, vr, vb = virtual_screen()
+        tx = max(vl + 6, min(dot.x + dot.size / 2 - w / 2, vr - w - 6))
+        if abs(tx - self.x) < 4:
+            self._pickup(dot)
+            return
+        self.loot_target = dot
+        self.target_x = tx
+        self.dir = 1 if tx > self.x else -1
+        self.set_mode("run" if abs(tx - self.x) > 220 * self.ui else "walk")
+        self.next_loot_at = time.time() + 3.0
+
+    # ---------------- 站到窗口标题栏 ----------------
+    def _own_hwnds(self):
+        """自己和掉落物、战斗层的窗口句柄，判断前台窗口时要排掉。"""
+        own = set()
+        try:
+            own.add(int(self.root.winfo_id()))
+            own.add(int(self.root.frame(), 16))
+        except Exception:
+            pass
+        for dot in self.loot:
+            try:
+                own.add(dot.win.winfo_id())
+            except Exception:
+                pass
+        try:
+            if getattr(self.battle, "win", None) is not None:
+                own.add(self.battle.win.winfo_id())
+        except Exception:
+            pass
+        return own
+
+    def perch_on_window(self, announce=False):
+        """挑前台窗口的顶边跳上去；够不着或者窗口太小就放弃。"""
+        if self.mode in ("drag", "fall", "eat", "roll", "curl", "turn", "attack"):
+            return False
+        if self.perch or self._hop:
+            return False
+        info = foreground_window()
+        if not info:
+            return False
+        hwnd, (l, t, r, b) = info
+        if hwnd in self._own_hwnds():
+            return False
+        vl, vt, vr, vb = virtual_screen()
+        w, h = self._win_size()
+        if t < vt + 40 or t > vb - 120:
+            return False
+        # 站到窗口顶边的中段，但尽量别离现在站的地方太远
+        tx = max(l + 12, min(self.x, r - w - 12))
+        self.perch = {"hwnd": hwnd, "rect": (l, t, r, b),
+                      "until": time.time() + random.uniform(25, 55)}
+        self._hop = {"t0": time.perf_counter(), "dur": 0.5,
+                     "x0": self.x, "x1": tx,
+                     "y0": self.y, "y1": t - h}
+        self.dir = 1 if tx >= self.x else -1
+        self.set_mode("jump")
+        self.battle.stop()
+        return True
+
+    def _hop_down(self):
+        self.perch = None
+        self._hop = None
+        if self.mode not in ("drag", "fall"):
+            self.vy = 0.0
+            self.set_mode("fall")
+
+    def _tick_hop(self, t):
+        hop = self._hop
+        p = min(1.0, (t - hop["t0"]) / hop["dur"])
+        e = 1.0 - (1.0 - p) ** 3           # 起跳快、落地稳
+        self.x = hop["x0"] + (hop["x1"] - hop["x0"]) * e
+        self.y = hop["y0"] + (hop["y1"] - hop["y0"]) * e
+        self._place()
+        if p >= 1.0:
+            self._hop = None
+            self.set_mode("idle")
+
+    def _tick_perch(self, t, dt):
+        """站在窗口顶边：窗口上下动就跟着动，窗口没了就掉下去。"""
+        if self.takeover or self.follow or self.dragging or self.battle.active:
+            self._hop_down()
+            return
+        if time.time() > self.perch["until"]:
+            self._hop_down()
+            return
+        rect = window_rect(self.perch["hwnd"])
+        if rect is None:
+            self._hop_down()
+            return
+        l, top, r, b = rect
+        w, h = self._win_size()
+        if self.battle.active or r - l < 120:
+            self._hop_down()
+            return
+        # 窗口横向跑远了就跟着跳下来，别悬在半空
+        if self.x + w < l - 40 or self.x > r + 40:
+            self._hop_down()
+            return
+        target_y = float(top - h)
+        self.y += (target_y - self.y) * min(1.0, dt * 14)
+        self._place()
+        self.perch["rect"] = rect
 
     def summon_slime(self):
         if self.battle.active:
@@ -733,7 +1041,10 @@ class DeskPet:
         self.set_mode("sleep")
 
     def show_status(self):
-        messagebox.showinfo("状态", f"饱食 {int(self.hunger)} · 心情 {int(self.mood)} · 亲密 {self.intimacy}")
+        messagebox.showinfo(
+            "状态",
+            f"饱食 {int(self.hunger)} · 心情 {int(self.mood)} · 亲密 {self.intimacy}\n"
+            f"铜币 {self.coins} 枚")
 
     def about(self):
         messagebox.showinfo(
@@ -741,9 +1052,11 @@ class DeskPet:
             f"{APP_NAME} v1.2\n\n"
             "《泰拉瑞亚》向导像素桌宠，三种配色：向导 / 霜色向导 / 赤岩向导。\n"
             "右键点它有菜单；左键单击摸头，按住可以把它拎起来，松手会往下掉。\n"
-            "菜单里勾「接管操控」后：A/D 左右跑、空格跳、左键朝鼠标射箭。\n"
+            "菜单里勾「接管」后：A/D 左右跑、空格跳、左键朝鼠标射箭。\n"
             "大小有 6 档：芝麻 / 袖珍 / 迷你 / 小 / 中 / 大。\n"
-            "偶尔会有史莱姆从屏幕边上跳过来找它打架，它会抬手射箭还击。\n\n"
+            "偶尔会有史莱姆从屏幕边上跳过来找它打架，它会抬手射箭还击；\n"
+            "打赢了掉铜币，它会自己走过去捡。\n"
+            "它还会跳到你正在用的窗口顶边站着，窗口动了也跟着晃。\n\n"
             f"配置文件：{CONFIG_PATH}",
         )
 
@@ -754,7 +1067,12 @@ class DeskPet:
         w, h = self._win_size()
         vl, vt, vr, vb = virtual_screen()
         self.x = max(vl - w * 0.35, min(self.x, vr - w * 0.65))
-        self.y = max(vt - h * 0.2, min(self.y, self.ground - 8))
+        # 站在窗口顶边时窗口可能靠近屏幕顶端，这时候允许整块向上探出去，
+        # 只保住角色本体不被裁掉（HEADROOM 那块空白是可以出屏的）
+        low = vt - h * 0.2
+        if self.perch is not None or self._hop is not None:
+            low = vt - HEADROOM * self.zoom
+        self.y = max(low, min(self.y, self.ground - 8))
         self.root.geometry(f"{w}x{h}+{int(self.x)}+{int(self.y)}")
 
     def set_scale(self, name):
@@ -1024,12 +1342,26 @@ class DeskPet:
         # ---- 状态机 ----
         m = self.mode
         fighting = self.battle.active
-        if self.takeover:
+        if self._hop is not None:
+            self._tick_hop(t)
+        elif self.perch is not None:
+            self._tick_perch(t, dt)
+        elif self.takeover:
             self._tick_takeover(t, dt, ground_y)
         elif m == "idle":
+            # 地上有东西就先捡东西，捡完了才轮到自己瞎逛
+            if (self.loot and not self.dragging and not fighting
+                    and not self.follow and not self.takeover):
+                self._go_loot()
+            # 隔一阵子跳到前台窗口的标题栏上站一会儿
+            elif (time.time() > self.next_perch and not self.dragging and not fighting
+                    and not self.follow and not self.takeover):
+                self.next_perch = time.time() + random.uniform(70, 160)
+                if random.random() < 0.6:
+                    self.perch_on_window()
             # 跟随鼠标 / 接管时不自己乱逛：否则漫游会偷偷改 target_x、还会插一段转身，
             # 和「去鼠标那儿」抢同一个目标，人就会停在原地一直迈步。
-            if (time.time() > self.next_wander and not self.dragging and not fighting
+            elif (time.time() > self.next_wander and not self.dragging and not fighting
                     and not self.follow and not self.takeover):
                 if random.random() < 0.55:
                     self.wander()
@@ -1043,6 +1375,7 @@ class DeskPet:
             dx = self.target_x - self.x
             if abs(dx) < 3:
                 self._fleeing = False
+                self.loot_target = None
                 self.set_mode("idle")
                 self.next_wander = time.time() + random.uniform(6, 16)
             else:
@@ -1107,33 +1440,45 @@ class DeskPet:
 
         # ---- 随机事件：史莱姆上门 ----
         if (self.battle_on and not self.battle.active and not self.dragging
-                and not self.takeover
+                and not self.takeover and not self.perch and not self._hop
                 and self.mode in ("idle", "walk", "sleep")
                 and time.time() > self.next_battle):
             if self.battle.start():
                 self.next_battle = time.time() + random.uniform(*BATTLE_GAP)
 
         # ---- 跟随鼠标 ----
-        # 两个坑都在这里：
-        # 1) 不能每帧都 set_mode("walk")，一重置动画就永远停第一帧；
+        # 三个坑都在这里：
+        # 1) 不能每帧都 set_mode，一重置动画就永远停第一帧；
         # 2) 判断距离必须用「夹取之后」的目标 —— 鼠标贴屏幕边时原始目标够不着，
-        #    gap 永远大于阈值，就会在 walk / idle 之间每帧来回切，看着就是原地抽。
+        #    gap 永远大于阈值，就会在 walk / idle 之间每帧来回切，看着就是原地抽；
+        # 3) 走 / 跑切换要留迟滞，否则在阈值附近会一帧走一帧跑，腿抽筋。
         if (self.follow and not self.takeover and not self.dragging
-                and not self.battle.active and self.mode in ("idle", "walk")):
+                and not self.battle.active and self.mode in ("idle", "walk", "run")):
             cx, cy = cursor_pos()
             vl, vt, vr, vb = virtual_screen()
             tx = max(0, min(cx - w / 2, vr - w))
-            gap = tx - self.x
-            if self.mode == "walk":
-                if abs(gap) < 10 * self.ui:
+            gap = abs(tx - self.x)
+            # 起步门槛 / 停步门槛 / 走跑切换门槛，三档都乘 ui
+            if gap < 10 * self.ui:
+                if self.mode != "idle":
                     self.set_mode("idle")
+            elif gap > 60 * self.ui:
+                if gap > FOLLOW_RUN_GAP * self.ui:
+                    want = "run"
+                elif gap < FOLLOW_WALK_GAP * self.ui:
+                    want = "walk"
                 else:
-                    self.target_x = tx
-                    self.dir = 1 if gap > 0 else -1
-            elif abs(gap) > 60 * self.ui:
+                    # 迟滞带：维持当前步态，别在阈值上反复切
+                    want = self.mode if self.mode in ("walk", "run") else "walk"
+                if self.mode != want:
+                    self.set_mode(want)
                 self.target_x = tx
-                self.dir = 1 if gap > 0 else -1
-                self.set_mode("walk")
+                self.dir = 1 if tx - self.x > 0 else -1
+
+        # ---- 掉落物：浮动、超时清理、顺手捡 ----
+        self._tick_loot(t)
+        if self.loot and not self.dragging and self.mode in ("idle", "walk", "run", "land"):
+            self._check_pickup()
 
         # ---- 数值衰减 ----
         if time.time() - self.last_decay > 20:
@@ -1176,6 +1521,7 @@ class DeskPet:
             "mood": round(self.mood, 1),
             "intimacy": self.intimacy,
             "battle_on": bool(self.battle_on),
+            "coins": int(self.coins),
         }
         try:
             os.makedirs(CONFIG_DIR, exist_ok=True)
