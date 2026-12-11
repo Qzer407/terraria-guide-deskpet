@@ -124,6 +124,30 @@ def arrow_frame(length: int, right: bool) -> Image.Image:
     return im
 
 
+_ARROW_ANG: dict[tuple, Image.Image] = {}
+
+
+def arrow_frame_aim(length: int, dx: float, dy: float) -> Image.Image:
+    """朝屏幕方向 (dx, dy) 飞的箭。
+
+    原图是垂直向上的。屏幕坐标 y 向下，atan2 得到的是顺时针角，
+    而 PIL 的 rotate 是逆时针，所以取负；再减 90 把「向上」的基准掰到「向右」。
+    """
+    length = max(12, int(length))
+    ang = math.degrees(math.atan2(dy, dx))
+    pil = int(round((-(ang + 90.0)) / 6.0)) * 6      # 量化到 6°，别把缓存撑爆
+    key = (length, pil)
+    got = _ARROW_ANG.get(key)
+    if got is not None:
+        return got
+    im = Image.open(ARROW_PATH).convert("RGBA")
+    k = length / float(im.height)
+    im = im.resize((max(3, int(im.width * k)), length), Image.NEAREST)
+    im = im.rotate(pil, resample=Image.NEAREST, expand=True)
+    _ARROW_ANG[key] = im
+    return im
+
+
 _PHOTOS: dict = {}
 
 
@@ -292,25 +316,75 @@ class BattleScene:
         _FRAMES.clear()
         _PHOTOS.clear()
 
+    # ---------------- 接管操控：射箭 ---------------- #
+    def _reveal(self) -> bool:
+        """确保全屏层存在并显示（没有史莱姆时也能单独放箭）。"""
+        self._ensure()
+        if self.win is None:
+            return False
+        try:
+            if self.win.state() == "withdrawn":
+                self.win.deiconify()
+                self.win.attributes("-topmost", True)
+        except Exception:
+            return False
+        return True
+
+    def shoot_at(self, hx, hy, tx, ty):
+        """从手部 (hx, hy) 朝鼠标 (tx, ty) 射一箭。
+
+        方向就是出手那一刻的朝向：箭沿直线飞、不带重力，所以重点是
+        「从哪儿指向哪儿」，而不是鼠标最终落在哪个点上。
+        """
+        if not self._reveal():
+            return
+        dx, dy = tx - hx, ty - hy
+        d = math.hypot(dx, dy)
+        if d < 1e-3:
+            dx, dy, d = float(1 if self.pet.dir >= 0 else -1), 0.0, 1.0
+        speed = 1450.0 * max(0.65, self.pet.zoom)
+        length = max(12, int(56 * self.pet.zoom))
+        img = arrow_frame_aim(length, dx, dy)
+        ang = int(round(math.degrees(math.atan2(dy, dx)) / 6.0)) * 6
+        photo = photo_of(img, ("aim", length, ang))
+        item = self.canvas.create_image(hx - self.vl, hy - self.vt,
+                                        image=photo, anchor="center")
+        self.arrows.append({"x": hx, "y": hy,
+                            "vx": dx / d * speed, "vy": dy / d * speed,
+                            "item": item, "trav": 0.0})
+        if self.job is None:
+            self._t = time.perf_counter()
+            self._loop()
+
     # ---------------- 主循环 ---------------- #
     def _loop(self):
-        if not self.active:
+        # 没开战、也没有在飞的箭，循环就停下、把这层收起来
+        if not self.active and not self.arrows and not self.fx:
+            self.job = None
+            if self.win is not None and self.slime is None:
+                try:
+                    self.win.withdraw()
+                except Exception:
+                    pass
             return
         now = time.perf_counter()
         try:
             self._step(now)
         except tk.TclError:
             self.active = False
+            self.job = None
             return
         self.job = self.pet.root.after(30, self._loop)
 
     def _step(self, now):
-        s = self.slime
-        if s is None:
-            self.stop()
-            return
         dt = min(0.06, max(0.001, now - self._t))
         self._t = now
+        s = self.slime
+        if s is None:
+            # 没有史莱姆：只是接管操控射出去的箭还在飞
+            self._step_arrows(dt, None)
+            self._step_fx(dt)
+            return
         pet = self.pet
 
         if pet.mode in ("drag", "fall"):
@@ -451,7 +525,7 @@ class BattleScene:
             for _ in range(steps):
                 a["x"] += dx / steps
                 a["y"] += dy / steps
-                if not s["dead"] and self._arrow_hits(a, s):
+                if s is not None and not s["dead"] and self._arrow_hits(a, s):
                     hit = True
                     break
             a["trav"] += dist
@@ -470,6 +544,8 @@ class BattleScene:
         self.arrows = keep
 
     def _arrow_hits(self, a, s):
+        if s is None:
+            return False
         sx = s["x"] - self.vl
         sy = s["y"] - s.get("hop", 0.0) - self.sh * 0.55 - self.vt
         cx = a["x"] - self.vl

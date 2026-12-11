@@ -24,6 +24,7 @@ from tkinter import messagebox
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 
 import battle
+import input_hook
 import pet_art
 
 APP_NAME = "向导桌宠"
@@ -228,6 +229,16 @@ class DeskPet:
         self._click_job = None
         self._fleeing = False
 
+        # 接管操控：A/D 移动 · 空格跳 · 左键朝鼠标射箭
+        self.takeover = False
+        self.keys = set()
+        self.jz = 0.0            # 离地高度
+        self.jv = 0.0            # 竖直速度
+        self.attack_until = 0.0
+        self._jump_queued = False
+        self._click = None
+        self.hook = input_hook.InputHook(self._on_key, self._on_click)
+
         # 随机事件：史莱姆上门
         self.battle = battle.BattleScene(self)
         self.battle_on = bool(state.get("battle_on", True))
@@ -292,6 +303,7 @@ class DeskPet:
         act_menu.add_command(label="跑两步", command=self.dash)
         act_menu.add_command(label="缩成一团", command=self.curl_up)
         act_menu.add_command(label="打个滚", command=self.roll)
+        act_menu.add_command(label="跳一下", command=self.jump)
         act_menu.add_separator()
         act_menu.add_command(label="静立调息", command=self.sleep)
         self.menu.add_cascade(label="动作", menu=act_menu)
@@ -303,6 +315,11 @@ class DeskPet:
         evt_menu.add_checkbutton(label="随机刷新史莱姆", variable=self.battle_var,
                                  command=self._toggle_battle)
         self.menu.add_cascade(label="事件", menu=evt_menu)
+
+        self.takeover_var = tk.BooleanVar(value=False)
+        self.menu.add_checkbutton(
+            label="接管操控（A/D 移动 · 空格跳 · 左键射箭）",
+            variable=self.takeover_var, command=self._toggle_takeover)
 
         self.menu.add_separator()
         self.follow_var = tk.BooleanVar(value=self.follow)
@@ -366,14 +383,18 @@ class DeskPet:
         self.hover = False
 
     def on_press(self, event):
+        if self.takeover:
+            return
         self.dragging = True
         self.drag_moved = False
+        self.jz = 0.0
+        self.jv = 0.0
         self.drag_grab = (event.x_root - self.x, event.y_root - self.y)
         self.press_pos = (event.x_root, event.y_root)
         self.vx = self.vy = 0.0
 
     def on_drag(self, event):
-        if not self.dragging:
+        if self.takeover or not self.dragging:
             return
         nx = event.x_root - self.drag_grab[0]
         ny = event.y_root - self.drag_grab[1]
@@ -388,6 +409,9 @@ class DeskPet:
                 self.fish_item = None
 
     def on_release(self, event):
+        if self.takeover:
+            self.dragging = False
+            return
         was_moved = self.drag_moved
         self.dragging = False
         if not was_moved:
@@ -465,6 +489,124 @@ class DeskPet:
 
     def _toggle_battle(self):
         self.battle_on = bool(self.battle_var.get())
+
+    # ---------------- 跳跃 ----------------
+    def jump(self):
+        """原地蹦一下。"""
+        if self.mode in ("drag", "fall", "jump"):
+            return
+        self._start_jump()
+
+    def _start_jump(self):
+        self.jz = 0.0
+        self.jv = 700.0 * self.ui * math.sqrt(max(0.05, self.zoom))
+        self.set_mode("jump")
+
+    # ---------------- 接管操控 ----------------
+    def _toggle_takeover(self):
+        want = bool(self.takeover_var.get())
+        if want == self.takeover:
+            return
+        self.takeover = want
+        self.keys.clear()
+        self._click = None
+        self._jump_queued = False
+        if want:
+            if not self.hook.install():
+                self.takeover = False
+                self.takeover_var.set(False)
+                messagebox.showwarning(
+                    "接管失败", "没能装上键盘 / 鼠标钩子，接管操控没打开。")
+                return
+            self.next_wander = time.time() + 86400
+        else:
+            self.hook.uninstall()
+            self.next_wander = time.time() + random.uniform(6, 14)
+        self.jz = 0.0
+        self.jv = 0.0
+        self.y = self._ground_y()
+        self._place()
+        self.set_mode("idle")
+
+    def _on_key(self, msg, vk):
+        """钩子回调：只管记状态，判断和位移一律交给主循环。"""
+        if not self.takeover:
+            return
+        if vk not in (input_hook.VK_A, input_hook.VK_D, input_hook.VK_LEFT,
+                      input_hook.VK_RIGHT, input_hook.VK_SPACE):
+            return
+        if msg in (input_hook.WM_KEYDOWN, input_hook.WM_SYSKEYDOWN):
+            if vk == input_hook.VK_SPACE and vk not in self.keys:
+                self._jump_queued = True
+            self.keys.add(vk)
+        else:
+            self.keys.discard(vk)
+
+    def _on_click(self, x, y):
+        if self.takeover:
+            self._click = (x, y)
+
+    def _fire_at(self, tx, ty):
+        """朝鼠标射一箭：方向取「手部 → 鼠标」的初始朝向。"""
+        w = self._win_size()[0]
+        self.dir = 1 if tx > self.x + w / 2 else -1
+        self.attack_until = self.now() + 0.34
+        hx, hy = self.hand_pos()
+        self.battle.shoot_at(hx, hy, tx, ty)
+
+    def _tick_takeover(self, t, dt, ground_y):
+        w, h = self._win_size()
+        vl, vt, vr, vb = virtual_screen()
+        keys = self.keys
+
+        if self._jump_queued:
+            self._jump_queued = False
+            if self.jz <= 0.5 and self.mode != "drag":
+                self.jv = 700.0 * self.ui * math.sqrt(max(0.05, self.zoom))
+
+        ax = (1 if (input_hook.VK_D in keys or input_hook.VK_RIGHT in keys) else 0) \
+             - (1 if (input_hook.VK_A in keys or input_hook.VK_LEFT in keys) else 0)
+        if ax:
+            self.dir = ax
+            self.x += ax * 250.0 * self.zoom * dt
+
+        # 竖直：v -= g·dt；落回地面时压一下
+        if self.jz > 0.0 or self.jv != 0.0:
+            self.jv -= 1900.0 * self.ui * dt
+            self.jz += self.jv * dt
+            if self.jz <= 0.0:
+                self.jz = 0.0
+                self.jv = 0.0
+                self.set_mode("land", 0.18)
+
+        if self._click is not None:
+            cx, cy = self._click
+            self._click = None
+            self._fire_at(cx, cy)
+
+        if t < self.attack_until:
+            want = "attack"
+        elif self.jz > 0.5:
+            want = "jump"
+        elif self.mode == "land" and t - self.mode_t0 < 0.18:
+            want = "land"
+        elif ax:
+            want = "walk"
+        else:
+            want = "idle"
+
+        if want != self.mode:
+            if want == "attack":
+                self.set_mode("attack", 0.34)
+            elif want == "land":
+                self.set_mode("land", 0.18)
+            else:
+                self.set_mode(want)
+
+        # 跳跃要能顶出屏幕上方，所以这里不走 _place 的 y 夹取
+        self.x = max(vl - w * 0.25, min(self.x, vr - w * 0.75))
+        self.y = ground_y - self.jz
+        self.root.geometry(f"{w}x{h}+{int(self.x)}+{int(self.y)}")
 
     def pet_head(self):
         if self.mode == "drag":
@@ -554,6 +696,7 @@ class DeskPet:
             f"{APP_NAME} v1.2\n\n"
             "《泰拉瑞亚》向导像素桌宠，三种配色：向导 / 霜色向导 / 赤岩向导。\n"
             "右键点它有菜单；左键单击摸头，按住可以把它拎起来，松手会往下掉。\n"
+            "菜单里勾「接管操控」后：A/D 左右跑、空格跳、左键朝鼠标射箭。\n"
             "大小有 6 档：芝麻 / 袖珍 / 迷你 / 小 / 中 / 大。\n"
             "偶尔会有史莱姆从屏幕边上跳过来找它打架，它会抬手射箭还击。\n\n"
             f"配置文件：{CONFIG_PATH}",
@@ -659,6 +802,11 @@ class DeskPet:
         return dict(squash=1.0 + 0.05 * jump, legs=3.2 * jump)
 
     @staticmethod
+    def _pose_jump(i, n):
+        # 腾空时人拉长一点，落地压缩交给 land
+        return dict(squash=1.07, legs=0.0)
+
+    @staticmethod
     def _pose_drag(i, n):
         ph = 2 * math.pi * i / n
         return dict(hold=True, legs=0.7 * abs(math.sin(ph)))
@@ -683,6 +831,7 @@ class DeskPet:
         "walk":  (list(range(2, 14)), 12.0, True, _pose_none),
         "run":   (list(range(2, 14)), 20.0, True, _pose_none),
         "turn":  ([0] * 8, 13.0, False, _pose_turn),
+        "jump":  ([0], 8.0, True, _pose_jump),
         "curl":  ([0, 1] * 4, 3.0, True, _pose_curl),
         "roll":  ([0] * 12, 18.0, True, _pose_roll),
         "sleep": ([0], 1.5, True, _pose_sleep),
@@ -823,7 +972,9 @@ class DeskPet:
         # ---- 状态机 ----
         m = self.mode
         fighting = self.battle.active
-        if m == "idle":
+        if self.takeover:
+            self._tick_takeover(t, dt, ground_y)
+        elif m == "idle":
             if time.time() > self.next_wander and not self.dragging and not fighting:
                 if random.random() < 0.55:
                     self.wander()
@@ -867,6 +1018,17 @@ class DeskPet:
                 self.vy = 0
                 self.set_mode("land", 0.26)
             self._place()
+        elif m == "jump":
+            self.jv -= 1900.0 * self.ui * dt
+            self.jz += self.jv * dt
+            if self.jz <= 0.0:
+                self.jz = 0.0
+                self.jv = 0.0
+                self.y = ground_y
+                self.set_mode("land", 0.2)
+            else:
+                self.y = ground_y - self.jz
+            self._place()
         elif m == "land":
             if t - self.mode_t0 > 0.26:
                 self.set_mode("idle")
@@ -883,13 +1045,15 @@ class DeskPet:
 
         # ---- 随机事件：史莱姆上门 ----
         if (self.battle_on and not self.battle.active and not self.dragging
+                and not self.takeover
                 and self.mode in ("idle", "walk", "sleep")
                 and time.time() > self.next_battle):
             if self.battle.start():
                 self.next_battle = time.time() + random.uniform(150, 330)
 
         # ---- 跟随鼠标 ----
-        if self.follow and self.mode == "idle" and not self.dragging and not self.battle.active:
+        if (self.follow and not self.takeover and self.mode == "idle"
+                and not self.dragging and not self.battle.active):
             cx, cy = cursor_pos()
             target = cx - w / 2
             if abs(target - self.x) > 60 * self.ui:
@@ -944,6 +1108,10 @@ class DeskPet:
     def quit(self):
         try:
             self.battle.stop()
+        except Exception:
+            pass
+        try:
+            self.hook.uninstall()
         except Exception:
             pass
         self.save()
