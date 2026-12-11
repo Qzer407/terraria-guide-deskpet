@@ -45,6 +45,10 @@ TAIL_ROOM = 0           # 底部留白
 
 SIZES = {"芝麻": 0.26, "袖珍": 0.42, "迷你": 0.56, "小": 0.72, "中": 1.0, "大": 1.32}
 
+# 随机事件（史莱姆上门）的间隔，单位秒
+BATTLE_FIRST = (10.0, 25.0)     # 刚启动多久来第一只
+BATTLE_GAP = (40.0, 100.0)      # 之后每两只之间
+
 FONT_CANDIDATES = [
     r"C:\Windows\Fonts\msyh.ttc",
     r"C:\Windows\Fonts\msyhbd.ttc",
@@ -244,7 +248,7 @@ class DeskPet:
         # 随机事件：史莱姆上门
         self.battle = battle.BattleScene(self)
         self.battle_on = bool(state.get("battle_on", True))
-        self.next_battle = time.time() + random.uniform(20, 45)
+        self.next_battle = time.time() + random.uniform(*BATTLE_FIRST)
 
         # 数值
         self.hunger = float(state.get("hunger", 80))
@@ -488,7 +492,7 @@ class DeskPet:
         if self.battle.active:
             return
         if self.battle.start():
-            self.next_battle = time.time() + random.uniform(140, 320)
+            self.next_battle = time.time() + random.uniform(*BATTLE_GAP)
 
     def _toggle_battle(self):
         self.battle_on = bool(self.battle_var.get())
@@ -1069,7 +1073,7 @@ class DeskPet:
                 and self.mode in ("idle", "walk", "sleep")
                 and time.time() > self.next_battle):
             if self.battle.start():
-                self.next_battle = time.time() + random.uniform(150, 330)
+                self.next_battle = time.time() + random.uniform(*BATTLE_GAP)
 
         # ---- 跟随鼠标 ----
         # 两个坑都在这里：
