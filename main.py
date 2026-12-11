@@ -655,15 +655,31 @@ class DeskPet:
         self.intimacy += 1
         w = self._win_size()[0]
         # 投喂原版苹果（assets/source/apple.png，24x26）。
-        # 位置贴着伸手帧（20-25）的手尖：立绘内手尖约在 (164, 150)，
-        # 立绘是 size×size 且底边贴画布底，所以画布坐标要再加回 HEADROOM。
-        apple = pet_art.apple_image(int(36 * self.zoom))
+        # 位置不写死：伸手帧（20-25）手臂一直在动，苹果要按帧贴着手尖走，
+        # 否则定在一点就是悬空。立绘镜像时手伸向左，苹果跟着翻。
+        apple = pet_art.apple_image(int(52 * self.zoom))
         self._food_photo = ImageTk.PhotoImage(self._to_photo(apple))
         if self.food_item:
             self.canvas.delete(self.food_item)
         self.food_item = self.canvas.create_image(
-            w * 0.72, (150 + HEADROOM) * self.zoom,
+            w * 0.758, (150 + HEADROOM) * self.zoom,
             image=self._food_photo, anchor="center")
+        self._sync_food(time.time())
+
+    def _sync_food(self, t):
+        """把苹果挪到当前帧的手尖上。"""
+        if not self.food_item or not getattr(self, "_food_photo", None):
+            return
+        seq, fps, loop, _ = self.CLIPS["eat"]
+        idx = int((t - self.mode_t0) * fps) % len(seq)
+        nx, ny = pet_art.reach_tip(seq[idx])
+        aw = self._food_photo.width()
+        w, _h = self._win_size()
+        # 苹果中心离手尖半个苹果，再压进去一点，看着像捏着而不是托着
+        dx = aw * 0.5 - aw * 0.18
+        ax = (1.0 - nx) * w - dx if self.dir > 0 else nx * w + dx
+        ay = ny * w + HEADROOM * self.zoom
+        self.canvas.coords(self.food_item, ax, ay)
 
     def wander(self, run=False):
         if self.mode in ("drag", "fall", "eat", "curl", "roll", "turn", "attack"):
@@ -1071,6 +1087,7 @@ class DeskPet:
             elif m == "sleep" and random.random() < 0.06:
                 self.spawn_zzz()
             elif m == "eat":
+                self._sync_food(t)
                 if self.food_item and t - self.mode_t0 > 1.5:
                     self.canvas.delete(self.food_item)
                     self.food_item = None

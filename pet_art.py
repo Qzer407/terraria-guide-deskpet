@@ -179,6 +179,32 @@ def apple_image(size: int = 46) -> Image.Image:
     return im
 
 
+_TIPS: dict[int, tuple[float, float]] = {}
+
+
+def reach_tip(frame_index: int) -> tuple[float, float]:
+    """伸手帧手尖的归一化坐标（0-1，按立绘正方形边长算）。
+
+    取最右侧不透明那一列的垂直中段。伸手帧手臂角度在变，手尖每帧都不一样，
+    苹果要按帧跟着走，否则定在一个位置就会悬空。
+    """
+    got = _TIPS.get(frame_index)
+    if got is not None:
+        return got
+    ref = 240
+    im = render("ash", frame_index, size=ref).convert("RGBA")
+    px = im.load()
+    w, h = im.size
+    got = (0.5, 0.5)
+    for x in range(w - 1, -1, -1):
+        ys = [y for y in range(h) if px[x, y][3] > 24]
+        if ys:
+            got = ((x + 1) / w, ((min(ys) + max(ys)) / 2.0) / h)
+            break
+    _TIPS[frame_index] = got
+    return got
+
+
 
 def render_heart(size: int = 26, color=(255, 122, 138, 255)) -> Image.Image:
     """平滑的心形：参数方程取轮廓，避免多边形拼出来的硬角。"""
