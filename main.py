@@ -1,11 +1,13 @@
 # -*- coding: utf-8 -*-
-"""布丁桌宠 —— 一个住在桌面上的小猫。
+"""向导桌宠 —— 《泰拉瑞亚》的向导住在 Windows 桌面上。
 
 功能：
-  · 透明、置顶、可拖拽的窗口，桌面上只有猫本身
-  · 自主散步、呼吸、眨眼、甩尾、发呆、睡觉
-  · 摸头、喂鱼、跟随鼠标、调整大小、开机自启
-  · 饱食度 / 心情 / 亲密度会随时间和互动变化，自动存档
+  · 无边框、透明、置顶、可拖拽的窗口，桌面上只有角色本身
+  · 自主散步、转身、缩成一团、打滚、跳跃、睡觉
+  · 三套配色、六档大小、跟随鼠标、开机自启
+  · 接管操控：A/D 移动 · 空格跳 · 左键朝鼠标射箭
+  · 随机事件：蓝史莱姆上门，向导射箭还击
+  · 饱食度 / 心情 / 亲密度随时间变化，自动存档
 
 运行：pythonw main.py
 """
@@ -28,6 +30,7 @@ import input_hook
 import pet_art
 
 APP_NAME = "向导桌宠"
+# 沿用旧目录名：改了会读不到已有存档（尺寸档、配色、亲密度都在里面）
 CONFIG_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "DeskPet")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "state.json")
 STARTUP_DIR = os.path.join(
@@ -110,7 +113,7 @@ def single_instance() -> bool:
     """用命名互斥量保证只跑一个实例。"""
     try:
         kernel32 = ctypes.windll.kernel32
-        kernel32.CreateMutexW(None, False, "DeskPetPuddingMutex")
+        kernel32.CreateMutexW(None, False, "TerrariaGuideDeskPetMutex")
         return kernel32.GetLastError() != 183
     except Exception:
         return True
@@ -376,7 +379,7 @@ class DeskPet:
 
     def on_menu(self, event):
         # 菜单往下、往右挪一点，张开时光标不会正好压在第一个菜单项上，
-        # 免得“点一下想关掉菜单”反而选中了「毛色」「大小」。
+        # 免得“点一下想关掉菜单”反而选中了「配色」「大小」。
         try:
             self.menu.tk_popup(event.x_root + 6, event.y_root + 18)
         finally:
