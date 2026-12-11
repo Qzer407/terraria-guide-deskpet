@@ -99,10 +99,11 @@
 desktoppet/
 ├─ main.py                     窗口 / 状态机 / 菜单 / 粒子 / 存档
 ├─ battle.py                   史莱姆战斗事件（全屏透明战斗层）
-├─ pet_art.py                  精灵帧渲染（镜像/挤压/旋转）+ 莓子/光点
+├─ pet_art.py                  精灵帧渲染（镜像/挤压/旋转）+ 苹果/光点
 ├─ input_hook.py               接管操控用的全局键盘 / 鼠标旁听
 ├─ assets/source/guide_official.png   原版精灵表（40×56 × 26 帧）
 ├─ assets/source/blue_slime.png       原版蓝史莱姆身体（32×22）
+├─ assets/source/apple.png            原版苹果图标（24×26，投喂用）
 ├─ assets/source/wooden_arrow.png     原版木箭（14×32）
 ├─ assets/source/Guide.svg     官方矢量版（备用，可任意放大）
 ├─ docs/                       预览图：动作 / 尺寸 / 配色 / 战斗演示 / 走跑挥手动图
@@ -121,7 +122,7 @@ desktoppet/
 
 ## 关于「矢量」
 
-光点和莓子是数学曲线画的，4 倍超采样后缩小，效果等同 SVG；不用真 SVG 是因为 tkinter 不认，得引 cairosvg 再转回位图。
+光点、Z 和星星是数学曲线画的，4 倍超采样后缩小，效果等同 SVG；不用真 SVG 是因为 tkinter 不认，得引 cairosvg 再转回位图。投喂的苹果不画，直接用原版图标 `assets/source/apple.png`，最近邻缩放，跟立绘一个路数。
 
 边缘发毛的根因不是画法，是 Windows 的 `-transparentcolor` 抠洞：半透明像素必须和抠洞色混合。要根治得换 `UpdateLayeredWindow` 逐像素透明。
 

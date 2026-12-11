@@ -232,8 +232,7 @@ class DeskPet:
         self.sprite_photo = None
         self.clips = {}
         self.particles = []
-        self.fish_item = None
-        self.chew = 0.0
+        self.food_item = None
         self._click_job = None
         self._fleeing = False
 
@@ -417,9 +416,9 @@ class DeskPet:
         self._place()
         if self.mode != "drag" and self.drag_moved:
             self.set_mode("drag")
-            if self.fish_item:
-                self.canvas.delete(self.fish_item)
-                self.fish_item = None
+            if self.food_item:
+                self.canvas.delete(self.food_item)
+                self.food_item = None
 
     def on_release(self, event):
         if self.takeover:
@@ -655,13 +654,16 @@ class DeskPet:
         self.mood = min(100.0, self.mood + 8)
         self.intimacy += 1
         w = self._win_size()[0]
-        berry = pet_art.render_berry(int(46 * self.zoom))
-        self._fish_photo = ImageTk.PhotoImage(self._to_photo(berry))
-        if self.fish_item:
-            self.canvas.delete(self.fish_item)
-        self.fish_item = self.canvas.create_image(
-            w * 0.72, (PET_BASE + HEADROOM) * self.zoom * 0.93,
-            image=self._fish_photo, anchor="center")
+        # 投喂原版苹果（assets/source/apple.png，24x26）。
+        # 位置贴着伸手帧（20-25）的手尖：立绘内手尖约在 (164, 150)，
+        # 立绘是 size×size 且底边贴画布底，所以画布坐标要再加回 HEADROOM。
+        apple = pet_art.apple_image(int(36 * self.zoom))
+        self._food_photo = ImageTk.PhotoImage(self._to_photo(apple))
+        if self.food_item:
+            self.canvas.delete(self.food_item)
+        self.food_item = self.canvas.create_image(
+            w * 0.72, (150 + HEADROOM) * self.zoom,
+            image=self._food_photo, anchor="center")
 
     def wander(self, run=False):
         if self.mode in ("drag", "fall", "eat", "curl", "roll", "turn", "attack"):
@@ -1069,9 +1071,9 @@ class DeskPet:
             elif m == "sleep" and random.random() < 0.06:
                 self.spawn_zzz()
             elif m == "eat":
-                if self.fish_item and t - self.mode_t0 > 1.5:
-                    self.canvas.delete(self.fish_item)
-                    self.fish_item = None
+                if self.food_item and t - self.mode_t0 > 1.5:
+                    self.canvas.delete(self.food_item)
+                    self.food_item = None
 
         # ---- 随机事件：史莱姆上门 ----
         if (self.battle_on and not self.battle.active and not self.dragging

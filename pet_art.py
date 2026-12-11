@@ -24,6 +24,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ASSETS = os.path.join(HERE, "assets")
 SHEET_PATH = os.path.join(ASSETS, "source", "guide_official.png")
 BOW_PATH = os.path.join(ASSETS, "source", "wooden_bow.png")
+APPLE_PATH = os.path.join(ASSETS, "source", "apple.png")
 
 FW, FH = 40, 56
 N_FRAMES = 26
@@ -160,34 +161,23 @@ def render(
     return canvas
 
 
-def render_berry(size: int = 48) -> Image.Image:
-    """一颗莓子，投喂用。"""
-    px = size * SS
-    k = px / 100.0
-    img = Image.new("RGBA", (px, px), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-
-    def E(cx, cy, rx, ry, fill):
-        d.ellipse([(cx - rx) * k, (cy - ry) * k, (cx + rx) * k, (cy + ry) * k], fill=fill)
-
-    E(50, 60, 30, 30, (128, 20, 38, 255))
-    E(50, 58, 27, 27, (198, 40, 60, 255))
-    E(40, 50, 10, 8, (240, 96, 110, 160))
-    for dx in (-14, 0, 14):
-        E(50 + dx, 28, 10, 5, (74, 138, 62, 255))
-    E(50, 26, 5, 4, (96, 166, 76, 255))
-    E(42, 68, 2.4, 2.4, (255, 226, 200, 220))
-    E(58, 66, 2.4, 2.4, (255, 226, 200, 220))
-    E(50, 78, 2.4, 2.4, (255, 226, 200, 220))
-    return img.resize((size, size), Image.LANCZOS)
+_APPLES: dict[int, Image.Image] = {}
 
 
-def render_meat(size: int = 48) -> Image.Image:
-    return render_berry(size)
+def apple_image(size: int = 46) -> Image.Image:
+    """投喂用的苹果：原版图标 assets/source/apple.png（24x26）。
+    按最近邻缩放，跟角色立绘一个路数，不做插值以免糊掉像素边。"""
+    size = max(6, int(size))
+    got = _APPLES.get(size)
+    if got is not None:
+        return got
+    im = Image.open(APPLE_PATH).convert("RGBA")
+    k = size / float(im.height)
+    w = max(2, int(round(im.width * k)))
+    im = im.resize((w, size), Image.NEAREST)
+    _APPLES[size] = im
+    return im
 
-
-def render_fish(size: int = 48) -> Image.Image:
-    return render_berry(size)
 
 
 def render_heart(size: int = 26, color=(255, 122, 138, 255)) -> Image.Image:
