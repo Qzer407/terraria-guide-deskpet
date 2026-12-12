@@ -88,11 +88,12 @@ def main():
     check_true("把史莱姆打死", len(hits) > 0 and dead, "剩血 %s" % (b.mob.hp if b.mob else "已收场"))
     check("战斗总时长", 4.9, total, 2.6, "s", "4 箭 + 倒下 1 秒")
 
-    # 走位：贴脸就往一侧挪 0.55 个身位，散步速度（0.6 秒走完）。
+    # 走位：贴到极近才侧移躲一下（0.55 身位、散步速度），
+    # 主要位移来自「拉扯」——每射一箭退开 0.75 身位。
     # 位移量会被「被撞到」打断，不稳定，所以按调用次数判。
     w = p._win_size()[0]
     check_true("战斗中会走位", len(kites) >= 1, "%d 次，一步 %.0f px" % (len(kites), w * 0.55))
-    check_true("走位没跑远", drift <= w * 2.2, "位移 %.1f px" % drift)
+    check_true("走位没跑远", drift <= w * 4.0, "位移 %.1f px" % drift)
     info("被撞", "%d 次" % len(slaps))
 
     close(p)

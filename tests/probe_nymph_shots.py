@@ -21,9 +21,9 @@ sys.path.insert(0, ROOT)
 from PIL import Image, ImageGrab  # noqa: E402
 
 SHOT_DIR = os.path.join(ROOT, "docs", "live")
-W, H = 640, 300            # 每格抓多大
+W, H = 900, 320            # 每格抓多大（拉扯会走出画面，得给宽一点）
 PER_SHEET = 6
-GAP = 0.05                 # 采样间隔：要看清走路，得比动画一帧（1/15 秒）密一点
+GAP = 0.10                 # 采样间隔（看拉扯节奏，1 秒看 10 格够了）
 LIMIT = 36                 # 最多抓几张
 
 
@@ -49,6 +49,8 @@ def main():
     last = -1.0
     shots = []
     marks = []
+    # 固定取景框：拉扯靠的是「谁在动」，镜头跟着向导走就什么也看不出来
+    fix = p.x + 380.0
     while time.perf_counter() - t0 < 9.0:
         p.root.update()
         time.sleep(0.004)
@@ -56,9 +58,7 @@ def main():
         if age - last < GAP:
             continue
         last = age
-        cx = ev.x if ev.mob is None else ev.mob.x
-        # 以向导为基准，右半边留给走过来的女孩 / 宁芙
-        cx = p.x + 180.0
+        cx = fix
         try:
             shots.append(grab(cx, ev.ground))
         except Exception as e:      # 抓屏失败就跳过这一帧

@@ -179,6 +179,7 @@ assets/<用途>/<系列?>/<物件>/<物件>.<png>
 - **改动作帧位**：`main.py` 的 `CLIPS`，每项是 `(帧序列, fps, 是否循环, pose 函数)`；帧号即原版精灵表的帧号。
 - **调幅度**：各 `_pose_*` 函数里的 `squash`（挤压）、`legs`（跳起）、`curl`（蜷缩）、`roll`（翻滚）、`flip`（镜像）。
 - **改战斗**：跳跃节奏、起跳速度、血量、掉落全在 `mobs.SPECS["slime"]`（`params.pace` 只压「站着攒劲」的时间，0.35 = 站 0.7 秒，跳高跳距保持原版）；事件间隔改 `main.py` 顶部的 `BATTLE_FIRST`（首次 10~25 秒）和 `BATTLE_GAP`（之后 40~100 秒）。
+- **改拉扯**：`guide_ai.GuideFighter` 的 `retreat_step`（每射完一箭退几个身位，默认 0.7）、`retreat_dur`（这一步最多走几秒，默认 0.55）、`kite_step`/`kite_at`（被贴到极近时的侧移，默认 0.55 身位 / 射程的 15%）。走的一律是 `walk_to`，也就是散步速度。退得太远会自动折返，不会一路溜到屏幕边。
 - **改拾取**：`main.py` 顶部 `PICKUP_REACH`（走到几个身位才吸，默认 0.55）、`PICKUP_FLY`（飞行时长 0.12~0.28 秒）、`PICKUP_HOLD`（到手攥多久，0.1 秒）。
 - **改宁芙**：`nymph.py` 顶部 `TRIGGER`（变身线 250×ui，向导走进去就变）、`SHOOT_GAP`（0.9 秒一箭）；宁芙本身的血量、速度、命中盒、掉落全在 `mobs.SPECS["nymph"]`。还手射程和走位幅度在 `guide_ai`（`max(150, w*1.9)`、`w*0.55`）。
 - **加新怪**：`mobs.py` 末尾 `SPECS` 加一条 `MobSpec`（素材 + 参数），再写个出场剧本。完整 checklist 见 `docs/怪物接入指南.md`，跑 `tests\test_mobs.py` 验通。
