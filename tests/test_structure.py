@@ -53,8 +53,8 @@ def main():
     # 精灵表第 19 帧是唯一一张张嘴的。挥手 / 庆祝 / 摸头一旦停在这一帧，
     # 看着就是「嘴里在嚼、手上却没东西」——用户已经报过三次。
     mouth = petapp.DeskPet.MOUTH_FRAME
-    bad_mouth = ["%s:%s" % (k, f) for k, (seq, _fps, _loop, _pose) in petapp.DeskPet.CLIPS.items()
-                 if k != "eat" and mouth in seq]
+    bad_mouth = ["%s:%s" % (k, mouth) for k, (seq, _fps, _loop, _pose)
+                 in petapp.DeskPet.CLIPS.items() if k != "eat" and mouth in seq]
     check_true("只有 eat 能用张嘴帧", not bad_mouth, str(bad_mouth))
     check_true("打赢之后不额外播动作",
                "cheer" not in petapp.DeskPet.CLIPS,

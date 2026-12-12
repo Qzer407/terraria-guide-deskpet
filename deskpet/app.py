@@ -23,7 +23,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox
 
-from PIL import Image, ImageDraw, ImageFont, ImageTk
+from PIL import Image, ImageFont, ImageTk
 
 import deskpet.config as og
 import deskpet.input_hook as input_hook
@@ -1200,7 +1200,6 @@ class DeskPet:
         try:
             if hwnd in self._own_hwnds():
                 return None
-            import ctypes.wintypes as wt
             u = ctypes.windll.user32
             if not u.IsWindowVisible(hwnd) or u.IsIconic(hwnd):
                 return None

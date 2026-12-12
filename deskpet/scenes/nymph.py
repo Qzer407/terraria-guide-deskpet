@@ -155,7 +155,6 @@ class NymphEvent:
         """由桌宠主循环每帧调用，别自己再起 after 循环。"""
         if not self.active:
             return
-        pet = self.pet
         try:
             # 人被拎起来 / 在下坠，跟这一场戏没关系：以前这里直接 stop()，
             # 一拖动迷失女孩就整场消失。她自己该抖就抖、该追就追，
