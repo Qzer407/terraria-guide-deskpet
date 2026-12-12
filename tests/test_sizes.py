@@ -12,8 +12,8 @@ from harness import ROOT, check, check_true, finish, info  # noqa: E402
 
 sys.path.insert(0, ROOT)
 
-import original as og  # noqa: E402
-import pet_art  # noqa: E402
+from deskpet import config as og  # noqa: E402
+from deskpet import art as pet_art  # noqa: E402
 
 UI = 1.2512          # 本机 DPI（harness 里已 DPI-aware）
 FRAME = pet_art.ATTACK_FRAME   # 射箭用的持弓帧
@@ -46,6 +46,6 @@ for scale, s in (("芝麻", 0.26), ("中", 1.0), ("大", 1.32)):
 
 # 箭从弓心射出：main.hand_pos 用的锚点必须就是弓的锚点
 check_true("hand_pos 复用 hand_tip",
-           "hand_tip" in open(ROOT + r"\main.py", encoding="utf-8").read())
+           "hand_tip" in open(ROOT + r"\deskpet\app.py", encoding="utf-8").read())
 
 sys.exit(finish())

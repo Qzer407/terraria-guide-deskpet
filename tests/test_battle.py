@@ -13,8 +13,8 @@ from harness import ROOT, check, check_true, close, finish, info, pet, pump  # n
 
 sys.path.insert(0, ROOT)
 
-import mobs  # noqa: E402
-import projectile  # noqa: E402
+from deskpet import mobs  # noqa: E402
+from deskpet.combat import projectile  # noqa: E402
 
 
 def main():
@@ -42,10 +42,10 @@ def main():
         slaps.append(time.perf_counter())
         return orig_slap(dist)
 
-    orig_slap = p.hit_by_slime
+    orig_slap = p.hit_by_mob
     projectile.Arrows.shoot_at = spy_shoot
     mobs.Mob.on_hit = spy_hit
-    p.hit_by_slime = spy_slap
+    p.hit_by_mob = spy_slap
 
     # 走位：位移量会被「被撞到」打断，不稳定，所以直接数 walk_to 成功调用了几次
     # （走位、凑近都走 walk_to；这一场里只有走位会调它）
@@ -71,7 +71,7 @@ def main():
 
     projectile.Arrows.shoot_at = orig_shoot
     mobs.Mob.on_hit = orig_hit
-    p.hit_by_slime = orig_slap
+    p.hit_by_mob = orig_slap
     p.walk_to = orig_walk
 
     info("出场距离", "%.0f px（射程 %.0f）" % (dist0, b.ai.range))
@@ -91,9 +91,11 @@ def main():
     # 走位：贴到极近才侧移躲一下（0.55 身位、散步速度），
     # 主要位移来自「拉扯」——每射一箭退开 0.75 身位。
     # 位移量会被「被撞到」打断，不稳定，所以按调用次数判。
+    # 7 箭 × 0.7 身位（retreat_step）= 4.9 身位，所以 4.0 本来就不够；
+    # 这条断言的真意是「不会一路退到天边」，不是「不许动」。留到 8 身位。
     w = p._win_size()[0]
     check_true("战斗中会走位", len(kites) >= 1, "%d 次，一步 %.0f px" % (len(kites), w * 0.55))
-    check_true("走位没跑远", drift <= w * 4.0, "位移 %.1f px" % drift)
+    check_true("走位没跑远", drift <= w * 8.0, "位移 %.1f px" % drift)
     info("被撞", "%d 次" % len(slaps))
 
     close(p)

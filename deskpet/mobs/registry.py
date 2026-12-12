@@ -1,0 +1,64 @@
+# -*- coding: utf-8 -*-
+"""怪物名册：加一只新怪 = 在这里加一条。
+
+    "green_slime": MobSpec(
+        key="green_slime",
+        sprite=Sprite(paths.GREEN_SLIME, 32, 22, n=1, eyes=((11, 9, 2, 3), (17, 9, 2, 3))),
+        hp=3, w_ratio=32 / 56,
+        motion="hop",
+        params=dict(jump_v=5.0, jump_vx=1.6, rest=1.2),
+        drops=(("coin", 1, 2, 1.0),),
+    )
+
+一行运动、一行行为都不用写 —— 那些在 motion.py / abilities.py 里，所有怪共用。
+"""
+from __future__ import annotations
+
+import deskpet.config as og
+import deskpet.paths as paths
+
+from .spec import MobSpec
+from .sprite import Sprite
+
+SPECS: dict[str, MobSpec] = {
+    # 蓝史莱姆：一跳一跳靠近，扑到身上才算撞人（原版 AI_001_Slimes）
+    "slime": MobSpec(
+        key="slime",
+        sprite=Sprite(paths.BLUE_SLIME, 32, 22, n=1,
+                      eyes=((11, 9, 2, 3), (17, 9, 2, 3)), squash_spread=0.60),
+        hp=4,                          # 原版 14 HP、木弓 5 伤 ≈ 3 箭；桌面按 4 箭配
+        w_ratio=32 / 56,
+        motion="hop",
+        params=dict(pace=0.35),        # 只压等待时间，跳高跳距保持原版
+        behaviors=("contact", "drops", "gore"),
+        hit_w=0.55, hit_h=0.95, hit_dy=0.55, aim_dy=0.75,
+        contact_w=0.52, contact_pet=0.114, contact_air_only=True, hit_cool=2.2,
+        die_flash=0.0, die_drop=0.0, die_total=1.05,
+        gore_cols=4, gore_rows=5,
+        drops=(("coin", 1, 1, 1.00),),
+        burst_cols=("#3d7ae0", "#6ba8f5", "#1d3f86", "#dfe9ff"),
+    ),
+    # 宁芙：贴地走过来撞人（原版 AI_003_Fighters，type 196）
+    # 原版满速 2 px/tick（NPC.cs:58131 那张 type 表里就有 196，上限写死 2f）。
+    # 桌面按 1.5 跑：桌宠一屏只站得下原版 1/3 的格数，照搬 2 px/tick 会像飞奔。
+    "nymph": MobSpec(
+        key="nymph",
+        sprite=Sprite(paths.NYMPH_SHEET, 38, 56, n=14, foot_pad=2),
+        hp=5,                          # 原版 300 HP 要 60 箭，桌面按 5 箭配
+        w_ratio=38 / 56,
+        motion="chase",
+        params=dict(vmax=1.5, accel=og.FIGHT_ACCEL, stride=2.9, frames=14),
+        behaviors=("contact", "drops", "gore"),
+        hit_w=0.30, hit_h=0.58, hit_dy=0.48, aim_dy=0.53,
+        contact_w=0.0, contact_pet=0.30, contact_pad=20.0, hit_cool=1.3,
+        die_flash=0.10, die_drop=0.45, die_total=1.15,
+        gore_cols=4, gore_rows=5,
+        drops=(("coin", 1, 3, 1.00), ("coin_silver", 1, 1, 0.12),
+               ("coin_gold", 1, 1, 0.03)),
+        burst_cols=("#b9ad9c", "#9a8f80", "#cfc4b2"),
+    ),
+}
+
+
+def get(key: str) -> MobSpec:
+    return SPECS[key]

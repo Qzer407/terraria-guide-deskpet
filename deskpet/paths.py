@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import os
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # 包在 deskpet/ 下，上跳一级
 ASSETS = os.path.join(HERE, "assets")
 
 CHARACTERS = os.path.join(ASSETS, "characters")

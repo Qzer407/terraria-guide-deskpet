@@ -11,6 +11,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CASES = [
+    ("项目结构", "test_structure.py"),
     ("素材目录", "test_assets.py"),
     ("尺寸与挂点", "test_sizes.py"),
     ("持弓几何", "test_aim.py"),

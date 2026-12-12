@@ -1,0 +1,183 @@
+# -*- coding: utf-8 -*-
+"""一只在场上的怪：位置、血量、闪白、死亡计时。
+
+**它本身不会撞人、不会掉东西、也不会碎** —— 那些在 `abilities.py` 里，
+按 `MobSpec.behaviors` 挂成一串。这个类只负责三件事：
+
+    1. 跟着 motion 挪，维持命中盒 / 接触范围这些几何量
+    2. 挨打（on_hit）、掉血、死、什么时候算彻底收场
+    3. 每帧把 `step` / `on_shatter` / `on_death` 三个钩子转发给挂上来的行为
+"""
+from __future__ import annotations
+
+import math
+import random
+
+from .abilities import BEHAVIORS
+from .motion import MOTIONS
+from .spec import MobSpec
+
+
+class Mob:
+    """一只怪。长什么样、多硬在 spec；怎么动在 motion；会做什么在 behaviors。"""
+
+    #: 阵营。处在这边的目标会被 `team="mob"` 的箭打（远程怪射向导用）
+    team = "mob"
+
+    def __init__(self, spec: MobSpec, pet, stage, particles, x, ground,
+                 dir_=-1, cool=None, arrows=None):
+        self.spec = spec
+        self.pet = pet
+        self.stage = stage
+        self.particles = particles
+        self.arrows = arrows
+        self.x = float(x)
+        self.ground = float(ground)
+        self.feet_y = float(ground)
+        self.dir = dir_
+        self.dead = False
+        self.gored = False
+        self.dropped = False
+        self.dead_t0 = None
+        self.hp = spec.hp
+        self.flash = 0.0
+        self.flash_col = spec.flash_color
+        self.cool = spec.spawn_cool if cool is None else cool
+        self.item = None
+        self._now = 0.0
+
+        body_h = 240.0 * pet.zoom * 0.875
+        self.w = max(10, int(body_h * spec.w_ratio))
+        self.k = self.w / float(spec.sprite.fw)
+        self.h = max(7, int(spec.sprite.fh * self.k))
+
+        self.motion = MOTIONS.get(spec.motion, MOTIONS["chase"])(self, spec.params)
+        # 挂行为：按 spec 里点名的顺序实例化。认不出来的名字直接跳过，
+        # 别因为拼错一个词就把整只怪弄崩
+        self.behaviors = [BEHAVIORS[b](spec) for b in spec.behaviors if b in BEHAVIORS]
+
+        canvas = stage.canvas
+        if canvas is not None:
+            self.item = canvas.create_image(self.x - stage.vl, self.feet_y - stage.vt, anchor="s")
+
+    # ---------------- 几何 ---------------- #
+    def pet_center(self):
+        w, h = self.pet._win_size()
+        return self.pet.x + w / 2.0, float(self.pet.ground)
+
+    def aim_y(self):
+        return self.feet_y - self.h * self.spec.aim_dy
+
+    def hit_test(self, x, y):
+        sp = self.spec
+        return (abs(x - self.x) < max(5.0, self.w * sp.hit_w)
+                and abs(y - (self.feet_y - self.h * sp.hit_dy)) < max(5.0, self.h * sp.hit_h))
+
+    def touching(self, pet_cx, pet_w):
+        sp = self.spec
+        if sp.contact_air_only and not self.motion.air:
+            return False
+        reach = sp.contact_w * self.w + sp.contact_pad * self.pet.zoom + sp.contact_pet * pet_w
+        return abs(self.x - pet_cx) < reach
+
+    # ---------------- 钩子转发 ---------------- #
+    def _fire(self, hook: str, ctx, *extra):
+        for b in self.behaviors:
+            fn = getattr(b, hook, None)
+            if fn is not None:
+                fn(self, ctx, *extra)
+
+    @property
+    def ctx(self):
+        from types import SimpleNamespace
+        return SimpleNamespace(pet=self.pet, arrows=self.arrows, ground=self.ground)
+
+    # ---------------- 生命周期 ---------------- #
+    def step(self, dt, now):
+        self._now = now
+        self.flash = max(0.0, self.flash - dt * 6.0)
+        self.cool = max(0.0, self.cool - dt)
+        if not self.dead:
+            self.motion.step(dt, now)
+            self._fire("step", self.ctx, dt, now)
+        else:
+            self._step_dead(now)
+
+    def _step_dead(self, now):
+        age = now - (self.dead_t0 or now)
+        self.flash = 1.0 if age < self.spec.die_flash else 0.0
+        if not self.gored and age >= self.spec.die_flash:
+            self.gored = True
+            self._fire("on_shatter", self.ctx)
+        if not self.dropped and age >= self.spec.die_drop:
+            self.dropped = True
+            self._fire("on_death", self.ctx)
+
+    def gone(self, now) -> bool:
+        return self.dead and (now - (self.dead_t0 or now)) >= self.spec.die_total
+
+    def kill(self, now=None):
+        if self.dead:
+            return
+        self.dead = True
+        self.dead_t0 = now if now is not None else self._now
+        self.flash = 1.0
+        if self.spec.cheer:
+            try:
+                self.pet.cheer()
+            except Exception:
+                pass
+
+    # ---------------- 受击 ---------------- #
+    def burst(self, x, y, power=1.0):
+        """原版那种「挨打/碎掉」的碎屑：从命中点往四周溅，受重力。"""
+        pet = self.pet
+        n = int(6 + 9 * power)
+        for _ in range(n):
+            ang = random.uniform(0, math.tau)
+            spd = random.uniform(90, 340) * power
+            size = random.uniform(3.0, 6.5) * max(0.6, pet.zoom)
+            self.particles.block(x, y, size / 2.0,
+                                 random.choice(self.spec.burst_cols),
+                                 math.cos(ang) * spd,
+                                 math.sin(ang) * spd - 80,
+                                 random.uniform(0.55, 0.95))
+
+    def on_hit(self, x, y):
+        """挨了一箭。震退半步、闪白、掉血，血空了就死。"""
+        if self.dead:
+            return
+        self.hp -= 1
+        self.flash = 1.0
+        cx, _ = self.pet_center()
+        away = 1.0 if self.x >= cx else -1.0
+        # 震退只退一点点。以前 0.55 身位，一箭就是一次看得见的瞬移，
+        # 而且下一步又走回来，整体像在原地抽搐。
+        self.x += away * self.w * 0.18
+        self.particles.flash(x - self.stage.vl, y - self.stage.vt,
+                             max(4.0, self.w * 0.24))
+        self.burst(x - self.stage.vl, y - self.stage.vt, 0.6)
+        self._fire("on_hit", self.ctx, x, y)
+        if self.hp <= 0:
+            self.kill(self._now)
+
+    # ---------------- 绘制 ---------------- #
+    def draw(self):
+        canvas = self.stage.canvas
+        if canvas is None or self.item is None:
+            return
+        v = self.motion.visual()
+        flash = round(self.flash, 1)
+        flip = self.spec.sprite.facing(self.dir)
+        img = self.spec.sprite.frame(v.get("idx", 0), self.k, flip=flip,
+                                     squash=v.get("squash", 1.0), flash=flash,
+                                     lean=v.get("lean", 0.0))
+        tag = (self.spec.key, v.get("idx", 0), img.size, flip,
+               round(v.get("squash", 1.0), 2), flash, round(v.get("lean", 0.0), 1))
+        photo = self.stage.photo(img, tag)
+        try:
+            canvas.itemconfig(self.item, image=photo)
+            canvas.coords(self.item, self.x - self.stage.vl, self.feet_y - self.stage.vt)
+            canvas.itemconfig(self.item, state=("hidden" if self.gored else "normal"))
+        except Exception:
+            pass

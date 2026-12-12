@@ -5,7 +5,7 @@
 
 ```powershell
 cd E:\projects\deskpet\terraria
-python tests\run_all.py          # 7 组全跑，约 45 秒
+python tests\run_all.py          # 9 组全跑，约 60 秒
 python tests\test_physics.py     # 只跑某一组
 ```
 
@@ -22,17 +22,17 @@ python tests\test_physics.py     # 只跑某一组
 
 战斗层是独立的全屏 Toplevel（抠洞 + 鼠标穿透），跑战斗用例时会短暂创建，看不见也点不到。
 
-## 七组用例
+## 九组用例
 
 | 文件 | 量什么 | 期望值来自 |
 | --- | --- | --- |
 | `test_sizes.py` | 弓长 / 箭长占身高的比例、弓在三个档位下会不会被画布裁掉、`hand_pos` 是否复用弓的锚点 | 弓 0.5 倍身高、箭/弓 0.79（原版 32/44 = 0.73） |
 | `test_aim.py` | 弓实际画在哪个像素矩形、箭口和弓心重不重合（左右各测一遍）、弓会不会压到脸 | 把「画弓」和「不画弓」两张图做差得到弓的 bbox；脸取帧 0 的最大肤色块 |
-| `test_physics.py` | 向导跳高、史莱姆跳高 / 滞空 / 每跳水平位移、箭的初速 / 长度 / 下坠 | `original.py` 常量 × `k/v/acc/dist` 换算 |
+| `test_physics.py` | 向导跳高、史莱姆跳高 / 滞空 / 每跳水平位移、箭的初速 / 长度 / 下坠 | `deskpet/config.py` 常量 × `k/v/acc/dist` 换算 |
 | `test_battle.py` | 开火间隔中位数、总时长、4 箭能不能打死、走位触发次数与幅度 | 0.9 秒一瞄一射是确认过的手感值，非原版 |
 | `test_loot.py` | 多远才触发吸附、吸完有没有进兜、吸附全程多长 | 吸附半径 0.55 个身位（走到手边才吸），0.12 秒飞 + 0.1 秒攥 |
 | `test_nymph.py` | 事件状态机能否走通（spawn→wait→transform→fight→die→done）、宁芙走速、挨箭间隔、掉不掉金币 | 宁芙 Fighter AI 上限 2 px/tick，只有接触伤害 |
-| `test_mobs.py` | 只给一条 MobSpec 的新怪能不能出场 / 跳 / 挨箭 / 死 / 掉东西；向导那只手对新怪通不通用；接管时会不会闭嘴 | 扩展性的底线：加怪不该改逻辑代码 |
+| `test_mobs.py` | 只给一条 MobSpec 的新怪能不能出场 / 跳 / 挨箭 / 死 / 掉东西 / 远程射向导；向导那只手对新怪通不通用；接管时会不会闭嘴 | 扩展性的底线：加怪不该改逻辑代码 |
 
 `test_aim.py` 专治「数值都对但看着别扭」：箭口和弓心差 20px、弓弧切过脸颊，
 这类问题肉眼能看出来、算数算不出来，只能量像素。

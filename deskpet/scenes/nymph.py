@@ -23,11 +23,10 @@ import random
 import time
 import tkinter as tk
 
-import arena
-import guide_ai
-import mobs
-import paths
-import projectile
+import deskpet.mobs as mobs
+import deskpet.paths as paths
+from deskpet.combat import guide_ai, projectile, target
+from deskpet.render import arena
 
 # 女孩的帧表（变身动画就用它前 7 帧）
 LG_PATH = paths.LOST_GIRL_SHEET
@@ -57,6 +56,7 @@ class NymphEvent:
         self.particles = arena.Particles(self.stage)
         self.arrows_sys = projectile.Arrows(self.stage, pet)
         self.ai = guide_ai.GuideFighter(pet, self.arrows_sys, shoot_gap=SHOOT_GAP)
+        self.guide_target = target.GuideTarget(pet)
         self.job = None
         self.active = False
         self.state = "off"
@@ -235,7 +235,8 @@ class NymphEvent:
             except tk.TclError:
                 pass
         self.mob = mobs.Mob(spec, pet, self.stage, self.particles, self.x, self.ground,
-                            dir_=self.dir, cool=CONTACT_WARMUP)
+                            dir_=self.dir, cool=CONTACT_WARMUP,
+                            arrows=self.arrows_sys)
         w = pet._win_size()[0]
         # 射程和打史莱姆同一个量级（那边是 max(150, 史莱姆宽*3.4)）
         self.ai.range = max(150.0, w * 1.9)
@@ -249,8 +250,6 @@ class NymphEvent:
         if mob is None:
             self._set_state("done")
             return
-        w = pet._win_size()[0]
-        cx = pet.x + w / 2.0
 
         mob.step(dt, t)
         # 别穿到屏幕外
@@ -260,17 +259,13 @@ class NymphEvent:
         self.dir = mob.dir
 
         if not mob.dead:
-            # 接触伤害：贴到身上就算撞（原版 Newton 那一下）
-            if mob.cool <= 0 and mob.touching(cx, w):
-                mob.cool = mob.spec.hit_cool
-                if not pet.takeover:
-                    pet.hit_by_slime(mob.x - cx)
-                mob.burst(mob.x - self.stage.vl,
-                          mob.feet_y - mob.h * 0.5 - self.stage.vt, 0.4)
+            # 撞人由 mob 自己的 "contact" 行为负责，这里不再判接触
             self.ai.tick(t, mob)
 
-        # 箭由这一层自己管：目标就是面前这只宁芙
-        self.arrows_sys.step(dt, [] if mob.dead else [mob], self.ground)
+        # 箭由这一层自己管：目标就是面前这只宁芙；向导也在表里（远程怪打他）
+        self.arrows_sys.step(
+            dt, [self.guide_target] if mob.dead else [mob, self.guide_target],
+            self.ground)
 
         if mob.dead:
             if self.state != "die":

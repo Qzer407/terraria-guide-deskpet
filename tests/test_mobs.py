@@ -13,11 +13,11 @@ from harness import ROOT, check, check_true, close, finish, info, pet, pump  # n
 
 sys.path.insert(0, ROOT)
 
-import arena  # noqa: E402
-import guide_ai  # noqa: E402
-import mobs  # noqa: E402
-import paths  # noqa: E402
-import projectile  # noqa: E402
+from deskpet.render import arena  # noqa: E402
+from deskpet.combat import guide_ai  # noqa: E402
+from deskpet import mobs  # noqa: E402
+from deskpet import paths  # noqa: E402
+from deskpet.combat import projectile, target  # noqa: E402
 
 
 def _drive(p, secs, tick):
@@ -160,6 +160,39 @@ def main():
     ai.tick(time.perf_counter(), w2)
     check_true("接管时向导绝不自动开火", ai.pending is None)
     p.takeover = False
+
+    # ---------- 6. 远程怪：挂 "ranged" 就会朝向导射 ----------
+    # 这一项验证「行为可插拔」：一样只写一条 MobSpec，没碰任何逻辑代码
+    shooter = mobs.MobSpec(
+        key="demo_shooter",
+        sprite=mobs.Sprite(paths.BLUE_SLIME, 32, 22, n=1, eyes=((11, 9, 2, 3),)),
+        hp=2, w_ratio=32 / 56, motion="static",
+        behaviors=("ranged", "drops", "gore"),
+        shot_gap=0.5, shot_range=600,
+        drops=(("coin", 1, 1, 1.00),),
+    )
+    sg = mobs.Mob(shooter, p, stage, parts, p.x + 200, p.ground, arrows=arrows)
+    arrows.clear()
+    gt = target.GuideTarget(p)
+    slapped = []
+    orig_slap2 = p.hit_by_mob
+
+    def spy_slap2(dx=0.0):
+        slapped.append(dx)
+        return orig_slap2(dx)
+    p.hit_by_mob = spy_slap2
+
+    def shoot_tick2(dt, now):
+        sg.step(dt, now)
+        arrows.step(dt, [sg, gt], p.ground)
+
+    _drive(p, 1.6, shoot_tick2)
+    mob_shots = [a for a in arrows.arrows if a.get("team") == "mob"]
+    check_true("远程怪会朝向导放箭", len(mob_shots) >= 1,
+               "射出 %d 发，命中向导 %d 次" % (len(mob_shots), len(slapped)))
+    # 怪的箭只打 team="guide"，不该打到自己
+    check_true("怪的箭不会打自己", sg.hp == shooter.hp, "剩血 %d / %d" % (sg.hp, shooter.hp))
+    p.hit_by_mob = orig_slap2
 
     info("新怪", "只写了一条 MobSpec，没改任何逻辑代码")
     close(p)

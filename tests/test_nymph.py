@@ -14,9 +14,9 @@ from harness import ROOT, check, check_true, close, finish, info, pet, pump  # n
 
 sys.path.insert(0, ROOT)
 
-import mobs  # noqa: E402
-import nymph  # noqa: E402
-import original as og  # noqa: E402
+from deskpet import mobs  # noqa: E402
+from deskpet.scenes import nymph  # noqa: E402
+from deskpet import config as og  # noqa: E402
 
 
 def main():

@@ -12,6 +12,7 @@ from harness import ROOT, check, check_true, close, finish, info, pet, pump  # n
 sys.path.insert(0, ROOT)
 
 import main  # noqa: E402
+from deskpet import app as petapp  # noqa: E402
 
 
 def main_():
@@ -20,7 +21,7 @@ def main_():
     pump(p, 0.3)
     w = p._win_size()[0]
     cx = p.x + w / 2
-    reach = max(w * main.PICKUP_REACH, 38.0 * p.ui)
+    reach = max(w * petapp.PICKUP_REACH, 38.0 * p.ui)
     info("窗口", "%d px，吸附半径 %.1f px（%.2f 身位）" % (w, reach, reach / w))
 
     # 别让它自己走过去捡，这里只测「什么时候吸」

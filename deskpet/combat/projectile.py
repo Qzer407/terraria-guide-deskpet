@@ -18,9 +18,9 @@ import math
 
 from PIL import Image
 
-import original as og
+import deskpet.config as og
 
-ARROW_PATH = None  # 由调用方（battle.py）注入，见 bind()
+ARROW_PATH = None  # 由场景注入，见 bind()
 
 
 def bind(path: str):
@@ -98,8 +98,12 @@ class Arrows:
                     pass
         self.arrows = []
 
-    def launch(self, hx, hy, vx, vy):
-        """按给定速度射一箭（屏幕坐标出手点）。"""
+    def launch(self, hx, hy, vx, vy, team="guide"):
+        """按给定速度射一箭（屏幕坐标出手点）。
+
+        team 决定这一箭打谁：`"guide"` 的箭只打 `team="mob"` 的目标，
+        反过来也一样。以前没有这个字段，怪一旦会远程就会被自己的箭打中。
+        """
         canvas = self.stage.canvas
         if canvas is None:
             return
@@ -115,16 +119,16 @@ class Arrows:
         item = canvas.create_image(ax - self.stage.vl, ay - self.stage.vt,
                                    image=photo, anchor="center")
         self.arrows.append({"x": ax, "y": ay, "vx": vx, "vy": vy,
-                            "item": item, "trav": 0.0})
+                            "item": item, "trav": 0.0, "team": team})
 
-    def shoot_at(self, hx, hy, tx, ty):
+    def shoot_at(self, hx, hy, tx, ty, team="guide"):
         """从 (hx,hy) 朝 (tx,ty) 直线射一箭，速度用原版箭速。"""
         dx, dy = tx - hx, ty - hy
         d = math.hypot(dx, dy)
         if d < 1e-3:
             dx, dy, d = float(1 if self.pet.dir >= 0 else -1), 0.0, 1.0
         speed = og.v(og.ARROW_V_TOTAL, self.pet.zoom)
-        self.launch(hx, hy, dx / d * speed, dy / d * speed)
+        self.launch(hx, hy, dx / d * speed, dy / d * speed, team=team)
 
     # ---------------- 飞行 ---------------- #
     def step(self, dt, targets=(), ground=None):
@@ -148,6 +152,8 @@ class Arrows:
                 a["x"] += dx / steps
                 a["y"] += dy / steps
                 for t in targets:
+                    if getattr(t, "team", "mob") == a.get("team", "guide"):
+                        continue
                     if t.hit_test(a["x"], a["y"]):
                         hit = t
                         break

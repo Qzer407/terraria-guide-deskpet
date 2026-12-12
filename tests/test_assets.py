@@ -16,7 +16,7 @@ from harness import ROOT, check, check_true, finish, info  # noqa: E402
 
 sys.path.insert(0, ROOT)
 
-import paths  # noqa: E402
+from deskpet import paths  # noqa: E402
 
 GOOD_NAME = re.compile(r"^[a-z0-9][a-z0-9_.-]*$")
 ALLOWED_TOP = {"characters", "food", "items"}

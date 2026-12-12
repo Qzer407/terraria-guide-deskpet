@@ -16,7 +16,7 @@ import math
 
 from PIL import Image, ImageDraw
 
-import paths
+import deskpet.paths as paths
 
 BASE = 240.0
 SS = 3

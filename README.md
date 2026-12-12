@@ -87,7 +87,7 @@
 
 史莱姆被打死后，原地掉一枚**原版铜币**（`assets/items/coins/copper_coin.png`，12×12，最近邻放大）。铜币是独立的小透明窗口，落在桌面地上轻轻浮动，不挡鼠标点击。向导闲下来会自己走过去捡：**走到离手 0.55 个身位（芝麻档 43px）才吸**，铜币会沿直线被吸到他手上——手心的位置就是吃苹果时苹果出现的那一处（`_hand_anchor()`，见 `docs/手中锚点.md`），飞到手中后攥 0.1 秒再消失，期间不做原来的冒光点动画，只在到手时结算：数量 +1、心情 +0.8。数量记在存档里（右键「看看状态」能看到）。掉太多（>6 枚）会收走最早的那枚，两分钟没人捡也会消失。
 
-拾取动画是通用的（`_start_pickup` → `_tick_pickups` → `_finish_pickup`，掉落物按它自己的尺寸对准手心），**以后加新掉落物只要在 `pet_art.loot_image()` 里加图标、在 `DeskPet._loot_take` 里加一行到手结算**，吸附过程不用改。
+拾取动画是通用的（`_start_pickup` → `_tick_pickups` → `_finish_pickup`，掉落物按它自己的尺寸对准手心），**以后加新掉落物只要在 `deskpet/art.py` 的 `loot_image()` 里加图标、在 `DeskPet._loot_take` 里加一行到手结算**，吸附过程不用改。
 
 ## 接管操控
 
@@ -120,20 +120,33 @@
 ## 目录
 
 ```
-desktoppet/
-├─ main.py                     窗口 / 状态机 / 菜单 / 粒子 / 存档
-├─ original.py                 原版数值层（移动 / 跳跃 / 重力 / 弓箭常量 + 换算）
-├─ arena.py                    全屏透明穿透层 + 粒子（所有战斗共用一层）
-├─ projectile.py               木箭：飞行 / 重力 / 命中回调
-├─ guide_ai.py                 向导的手：射程 / 射速 / 走位 / 接管闭嘴
-├─ mobs.py                     怪物骨架 + 名册（★ 加新怪只改这里）
-├─ paths.py                    素材路径表（全项目只有这里知道文件在哪）
-├─ battle.py                   史莱姆上门的剧本
-├─ nymph.py                    迷失女孩 → 宁芙的剧本
-├─ pet_art.py                  精灵帧渲染（镜像/挤压/旋转）+ 苹果/光点
-├─ input_hook.py               接管操控用的全局键盘 / 鼠标旁听
+terraria/
+├─ main.py                      唯一入口（把 current dir 塞进 sys.path，转交 deskpet.app）
+├─ deskpet/                     ← 所有代码都在包里，根目录不放散装 .py
+│  ├─ app.py                    桌宠本体：窗口 / 状态机 / 菜单 / 存档
+│  ├─ config.py                 原版数值层（移动 / 跳跃 / 重力 / 弓箭常量 + tick 换算）
+│  ├─ paths.py                  素材路径表（全项目只有这里知道文件在哪）
+│  ├─ art.py                    精灵帧渲染（镜像/挤压/旋转）+ 苹果 / 金币 / 光点
+│  ├─ input_hook.py             接管操控用的全局键盘 / 鼠标旁听
+│  ├─ render/
+│  │  └─ arena.py               全屏透明穿透层 + 粒子（所有场景共用一层）
+│  ├─ combat/
+│  │  ├─ projectile.py          木箭：飞行 / 重力 / 命中 / 阵营过滤
+│  │  ├─ guide_ai.py            向导的手：射程 / 射速 / 走位 / 拉扯 / 接管闭嘴
+│  │  └─ target.py              向导作为「可以被怪射中」的目标
+│  ├─ mobs/                     ← 怪物系统（★ 加新怪只碰这里 + 一张图）
+│  │  ├─ sprite.py              一张图 → 能镜像/压扁/闪白的一帧
+│  │  ├─ spec.py                数值卡 MobSpec
+│  │  ├─ motion.py              怎么挪：static / hop / chase
+│  │  ├─ abilities.py           会做什么：contact / ranged / drops / gore
+│  │  ├─ mob.py                 在场上的那一只：位置 / 血量 / 死亡计时
+│  │  └─ registry.py            名册 SPECS
+│  └─ scenes/                   ← 剧本层（什么时候、让谁出场）
+│     ├─ __init__.py            刷新的总表 RULES（★ 加一场戏只改这里）
+│     ├─ slime.py               史莱姆上门
+│     └─ nymph.py               迷失女孩 → 宁芙
 ├─ assets/
-│  ├─ characters/              角色：一个角色一个文件夹
+│  ├─ characters/               角色：一个角色一个文件夹
 │  │  ├─ guide/                guide_sheet.png（40×56 × 26 帧）+ guide.svg
 │  │  ├─ lost_girl/            lost_girl_sheet.png（20×46 × 7 帧）
 │  │  ├─ nymph/                nymph_sheet.png（38×56 × 14 帧）
@@ -145,19 +158,24 @@ desktoppet/
 │     └─ weapons/
 │        ├─ wooden_bow/        wooden_bow.png（16×32）
 │        └─ wooden_arrow/      wooden_arrow.png（14×32）
-├─ docs/                       预览图 + 原版数值对照 + 怪物接入指南
-├─ tests/                      离屏测试（改完数值不用重启桌宠，见 tests/README.md）
-├─ tools/                      开发辅助脚本（帧预览、抠图）
-├─ 启动向导桌宠.vbs            静默启动
-└─ 调试启动.bat                带控制台的启动
+├─ docs/                        预览图 + 原版数值对照 + 怪物接入指南
+├─ tests/                       离屏测试（改完数值不用重启桌宠，见 tests/README.md）
+├─ tools/                       开发辅助脚本（帧预览、抠图）
+├─ 启动向导桌宠.vbs             静默启动
+└─ 调试启动.bat                 带控制台的启动
 ```
 
-分层就一句话：**怪长什么样、多硬、怎么动 → `mobs.py`；什么时候出场 → 剧本文件；
-向导怎么打 → `guide_ai.py`。** 加一只新怪的完整步骤见 `docs/怪物接入指南.md`。
+分层一句话：**一只怪是什么 → `mobs/spec.py`；怎么挪 → `mobs/motion.py`；
+会做什么 → `mobs/abilities.py`；名册 → `mobs/registry.py`；
+什么时候出场 → `scenes/__init__.py` 的 RULES；向导怎么打 → `combat/guide_ai.py`。**
+
+这四层互不知道对方存在：`Mob` 不认识场景，场景不认识行为，行为只认 `mob` 和 `ctx`。
+`tests\test_structure.py` 会守着这些边界（根目录不许有散装 .py、名字都要在注册表里、
+同一时刻只能演一场）。
 
 ## 素材目录规矩
 
-一个物件一个文件夹，路径只写在 `paths.py`，代码里不许再出现 `os.path.join(ASSETS, "...")`。
+一个物件一个文件夹，路径只写在 `deskpet/paths.py`，代码里不许再出现 `os.path.join(ASSETS, "...")`。
 
 ```
 assets/<用途>/<系列?>/<物件>/<物件>.<png>
@@ -175,16 +193,18 @@ assets/<用途>/<系列?>/<物件>/<物件>.<png>
 
 ## 换形象 / 调手感
 
-- **换精灵**：任意 40×56×N 帧的竖排表替换 `assets/characters/guide/guide_sheet.png`，按需改 `pet_art.py` 里的 `FW/FH/N_FRAMES`。
-- **改动作帧位**：`main.py` 的 `CLIPS`，每项是 `(帧序列, fps, 是否循环, pose 函数)`；帧号即原版精灵表的帧号。
+- **换精灵**：任意 40×56×N 帧的竖排表替换 `assets/characters/guide/guide_sheet.png`，按需改 `deskpet/art.py` 里的 `FW/FH/N_FRAMES`。
+- **改动作帧位**：`deskpet/app.py` 的 `CLIPS`，每项是 `(帧序列, fps, 是否循环, pose 函数)`；帧号即原版精灵表的帧号。
 - **调幅度**：各 `_pose_*` 函数里的 `squash`（挤压）、`legs`（跳起）、`curl`（蜷缩）、`roll`（翻滚）、`flip`（镜像）。
-- **改战斗**：跳跃节奏、起跳速度、血量、掉落全在 `mobs.SPECS["slime"]`（`params.pace` 只压「站着攒劲」的时间，0.35 = 站 0.7 秒，跳高跳距保持原版）；事件间隔改 `main.py` 顶部的 `BATTLE_FIRST`（首次 10~25 秒）和 `BATTLE_GAP`（之后 40~100 秒）。
-- **改拉扯**：`guide_ai.GuideFighter` 的 `retreat_step`（每射完一箭退几个身位，默认 0.7）、`retreat_dur`（这一步最多走几秒，默认 0.55）、`kite_step`/`kite_at`（被贴到极近时的侧移，默认 0.55 身位 / 射程的 15%）。走的一律是 `walk_to`，也就是散步速度。退得太远会自动折返，不会一路溜到屏幕边。
-- **改拾取**：`main.py` 顶部 `PICKUP_REACH`（走到几个身位才吸，默认 0.55）、`PICKUP_FLY`（飞行时长 0.12~0.28 秒）、`PICKUP_HOLD`（到手攥多久，0.1 秒）。
-- **改宁芙**：`nymph.py` 顶部 `TRIGGER`（变身线 250×ui，向导走进去就变）、`SHOOT_GAP`（0.9 秒一箭）；宁芙本身的血量、速度、命中盒、掉落全在 `mobs.SPECS["nymph"]`。还手射程和走位幅度在 `guide_ai`（`max(150, w*1.9)`、`w*0.55`）。
-- **加新怪**：`mobs.py` 末尾 `SPECS` 加一条 `MobSpec`（素材 + 参数），再写个出场剧本。完整 checklist 见 `docs/怪物接入指南.md`，跑 `tests\test_mobs.py` 验通。
-- **改持弓姿势**：`pet_art.ATTACK_FRAME`（现在 22：握拳在胸前，脸和站立帧逐像素一致）+ `pet_art.HAND_OVERRIDE`（弓心位置，默认按肤色自动找）。弓长 `BOW_SRC_H` 28、箭长 `original.ARROW_DRAW` 22，改完跑 `tests\test_aim.py` 看有没有压到脸。
-- **改数值**：所有「原版是多少」都在 `original.py`，改那里等于改整个桌面的物理；换算公式与出处见 `docs/原版数值对照.md`。
+- **改战斗**：跳跃节奏、起跳速度、血量、掉落全在 `mobs.SPECS["slime"]`（`params.pace` 只压「站着攒劲」的时间，0.35 = 站 0.7 秒，跳高跳距保持原版）；刷新间隔在 `deskpet/scenes/__init__.py` 的 `RULES`（史莱姆首次 10~25 秒、之后 40~100 秒）。
+- **改拉扯**：`guide_ai.GuideFighter` 的 `retreat_step`（每射完一箭退几个身位，默认 0.7）、`retreat_dur`（这一步最多走几秒，默认 0.55）、`kite_step`/`kite_at`（被贴到极近时的侧移，默认 0.55 身位 / 射程的 15%）。走的一律是 `walk_to`，也就是散步速度。只往远离怪的一侧退，退不动就站着打。
+- **改拾取**：`deskpet/app.py` 顶部 `PICKUP_REACH`（走到几个身位才吸，默认 0.55）、`PICKUP_FLY`（飞行时长 0.12~0.28 秒）、`PICKUP_HOLD`（到手攥多久，0.1 秒）。
+- **改宁芙**：`deskpet/scenes/nymph.py` 顶部 `TRIGGER`（变身线 250×ui，向导走进去就变）、`SHOOT_GAP`（0.9 秒一箭）；宁芙本身的血量、速度、命中盒、掉落全在 `mobs.SPECS["nymph"]`。
+- **加新怪**：`mobs/registry.py` 的 `SPECS` 加一条 `MobSpec`（素材 + 参数 + 点名的 behaviors），再写个出场剧本。完整 checklist 见 `docs/怪物接入指南.md`，跑 `tests\test_mobs.py` 验通。
+- **让怪会远程**：`behaviors` 里加 `"ranged"`，配 `shot_gap` / `shot_range` / `shot_dy`。箭会自动按阵营过滤，打不到别的怪。
+- **加一场戏**：写 `scenes/xxx.py`（暴露 `active/start/stop/shoot_at/win`），在 `scenes/__init__.py` 的 `RULES` 加一条，`app.py` 里建实例、菜单加一行。
+- **改持弓姿势**：`art.ATTACK_FRAME`（现在 22：握拳在胸前，脸和站立帧逐像素一致）+ `art.HAND_OVERRIDE`（弓心位置，默认按肤色自动找）。弓长 `BOW_SRC_H` 28、箭长 `config.ARROW_DRAW` 22，改完跑 `tests\test_aim.py` 看有没有压到脸。
+- **改数值**：所有「原版是多少」都在 `deskpet/config.py`，改那里等于改整个桌面的物理；换算公式与出处见 `docs/原版数值对照.md`。
 - **改完怎么验**：跑 `python tests\run_all.py`。用例建的是离屏实例，不碰你正在用的那只，也不写存档；详见 `tests/README.md`。
 - **换台词**：已移除对话气泡，`CHAT_*` 常量不再使用。
 
@@ -203,7 +223,7 @@ pip install pyinstaller
 pyinstaller -F -w -n 向导桌宠 --add-data "assets;assets" main.py
 ```
 
-注意 `pet_art.py` 按 `__file__` 找 `assets`，打包后需用 `sys._MEIPASS` 兜底。
+注意 `deskpet/paths.py` 按 `__file__` 上跳一级找 `assets`，打包后需用 `sys._MEIPASS` 兜底。
 
 ## 版权与免责
 

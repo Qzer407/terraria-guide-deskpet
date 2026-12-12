@@ -13,11 +13,10 @@ import random
 import time
 import tkinter as tk
 
-import arena
-import guide_ai
-import mobs
-import paths
-import projectile
+import deskpet.mobs as mobs
+import deskpet.paths as paths
+from deskpet.combat import guide_ai, projectile, target
+from deskpet.render import arena
 
 projectile.bind(paths.WOODEN_ARROW)
 
@@ -36,6 +35,9 @@ class BattleScene:
         self.particles = arena.Particles(self.stage)
         self.arrows_sys = projectile.Arrows(self.stage, pet)
         self.ai = guide_ai.GuideFighter(pet, self.arrows_sys, shoot_gap=0.9)
+        # 向导自己也算一个「可被射中」的目标：以后挂了 ranged 的怪能打到他，
+        # 向导的箭因为 team 不同不会误伤自己
+        self.guide_target = target.GuideTarget(pet)
         self.active = False
         self.mob = None
         self.job = None
@@ -101,7 +103,8 @@ class BattleScene:
         self.arrows_sys.arrows = []
         self.particles.items = []
         self.mob = mobs.Mob(spec, pet, self.stage, self.particles, start_x, ground,
-                            dir_=1 if start_x > cx else -1, cool=0.0)
+                            dir_=1 if start_x > cx else -1, cool=0.0,
+                            arrows=self.arrows_sys)
         self.ai.reset(home_x=pet.x)
 
         self.stage.show()
@@ -163,7 +166,7 @@ class BattleScene:
 
         if mob is None:
             # 没有怪：只是接管操控射出去的箭还在飞
-            self.arrows_sys.step(dt, (), ground)
+            self.arrows_sys.step(dt, (self.guide_target,), ground)
             self.particles.step(dt, ground)
             return
 
@@ -171,21 +174,12 @@ class BattleScene:
             self.stop()
             return
 
-        w = pet._win_size()[0]
-        cx = pet.x + w / 2.0
-
+        # 运动 + 行为（撞人 / 掉东西 / 碎块）全在 mob.step 里，
+        # 这一层不再判断「有没有碰到向导」
         mob.step(dt, now)
 
-        # 接触伤害：史莱姆只有「腾空扑到身上」才算撞人（原版就是碰一下掉血）
-        if not mob.dead and mob.cool <= 0 and mob.touching(cx, w):
-            mob.cool = mob.spec.hit_cool
-            if not pet.takeover:
-                pet.hit_by_slime(mob.x - cx)
-            mob.burst(mob.x - self.stage.vl,
-                      mob.feet_y - mob.h * 0.5 - self.stage.vt, 0.4)
-
         self.ai.tick(now, mob)
-        self.arrows_sys.step(dt, [mob], ground)
+        self.arrows_sys.step(dt, [mob, self.guide_target], ground)
         self.particles.step(dt, ground)
         mob.draw()
 

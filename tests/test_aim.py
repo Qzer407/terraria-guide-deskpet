@@ -12,7 +12,7 @@ from harness import ROOT, check, check_true, close, finish, info, pet, pump  # n
 
 sys.path.insert(0, ROOT)
 
-import pet_art  # noqa: E402
+from deskpet import art as pet_art  # noqa: E402
 from PIL import ImageChops  # noqa: E402
 
 FRAME = pet_art.ATTACK_FRAME
