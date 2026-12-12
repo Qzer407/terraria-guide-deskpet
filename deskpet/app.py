@@ -28,8 +28,8 @@ import deskpet.config as og
 import deskpet.input_hook as input_hook
 import deskpet.art as pet_art
 import deskpet.win32 as win32
-from deskpet import loot, perch, scenes, sprite
-from deskpet.body import fall_step, is_airborne, jump_step, jump_takeoff
+from deskpet import loot, perch, scenes, sprite, states
+from deskpet.body import jump_takeoff
 from deskpet.loot import (LOOT_LIFE, LOOT_MAX, PICKUP_ARM, PICKUP_CLIP,
                           PICKUP_FLY, PICKUP_FPS, PICKUP_GRAB, PICKUP_REACH,
                           PICKUP_TAKE)
@@ -70,9 +70,6 @@ FOLLOW_WALK_GAP = 200.0
 
 # 拖到窗口顶边松手时，脚底离顶边多近算「落在上面了」（屏幕像素，会乘 ui）
 ATTACH_TOL = 64.0
-
-# 自动跳窗口（自己随机跑别人标题栏上站着）：关掉，只在菜单里手动触发
-AUTO_PERCH = False
 
 # 掉落与拾取的参数（掉多少件、多久消失、吸多久、抓的哪三帧）都在 deskpet/loot.py。
 
@@ -762,110 +759,9 @@ class DeskPet:
         self.scene.shoot_at(hx, hy, tx, ty)
 
     def _tick_takeover(self, t, dt, ground_y):
-        w, h = self._win_size()
-        vl, vt, vr, vb = virtual_screen()
+        """接管：实现在 states.takeover（和自动行走共用同一份下落 / 跳跃物理）。"""
+        states.takeover(self, t, dt, ground_y)
 
-        # 一次性动作（吃苹果 / 摸头 / 换配色 / 射箭 / 捡东西）有自己的播放窗口，
-        # 接管不能把它顶掉：否则苹果刚生成、下一帧就被切回 idle（看着就是「出现了但不吃」），
-        # 捡东西同理 —— 动作一开始就被 walk/idle 覆盖，手上永远看不到东西。
-        if self.mode == "pickup" and self._dir_pressed():
-            self.loot_sys.abort()                # 玩家要走：东西直接进兜，不拖着动作
-        if self.mode_until and self.mode in ("eat", "pet", "transform", "attack", "pickup"):
-            if t < self.mode_until:
-                if self.mode == "eat":
-                    self._sync_food(t)
-                self.y = ground_y - self.jz
-                self._place()
-                return
-            if self.food_item:                  # 到点还没被咬掉的苹果收走
-                self.canvas.delete(self.food_item)
-                self.food_item = None
-            self.set_mode("idle")
-
-        # 从平台上下来会进 fall，但 _tick 里那条 `elif m == "fall"` 排在 `elif takeover`
-        # 后面，接管时永远轮不到 —— 不自己走一遍物理就会「啪」一下瞬移落地。
-        if self.mode == "fall":
-            prev_feet = self.y + h
-            self.y, self.vy = fall_step(self.y, self.vy, dt, self.ui)
-            feet = self.y + h
-            if self.y >= ground_y:
-                self.y = ground_y
-                self.vy = 0.0
-                self.set_mode("land", 0.26)
-            elif self._try_land_platform(prev_feet, feet):
-                self.set_mode("land", 0.2)   # 半路踩到别的平台就站住
-            self._place()
-            return
-
-        keys = self.keys
-
-        if self._down_queued:
-            self._down_queued = False
-            if self.perch is not None or self._hop is not None:
-                self._hop_down()             # S：从平台上直接下去，落回地面
-                self._place()
-                return
-
-        if self._jump_queued:
-            self._jump_queued = False
-            if self.jz <= 0.5 and self.mode != "drag":
-                self.jv = jump_takeoff(self.zoom)
-
-        ax = (1 if (input_hook.VK_D in keys or input_hook.VK_RIGHT in keys) else 0) \
-             - (1 if (input_hook.VK_A in keys or input_hook.VK_LEFT in keys) else 0)
-        if ax:
-            self.dir = ax
-            # 手操就是原版玩家跑速 3 px/tick
-            self.x += ax * og.v(3.0, self.zoom) * dt
-
-        # 竖直：v -= g·dt；落回地面时压一下（精确积分，30fps 下跳高才不会少算）
-        landed_other = False
-        if is_airborne(self.jz, self.jv):
-            prev_feet = self.y + h
-            self.jz, self.jv = jump_step(self.jz, self.jv, dt, self.zoom)
-            if self.jz <= 0.0:
-                self.jz = 0.0
-                self.jv = 0.0
-                # 跳过界的时候正好落在一块标题栏 / 任务栏上就踩住它
-                if self._try_land_platform(prev_feet, ground_y + h):
-                    landed_other = True
-                self.set_mode("land", 0.18)
-            elif self.jv < 0.0 and self._try_land_platform(prev_feet, ground_y - self.jz + h):
-                # 上升穿过平台、下落时踩到：就地站住
-                self.jz = 0.0
-                self.jv = 0.0
-                landed_other = True
-                self.set_mode("land", 0.18)
-
-        if self._click is not None:
-            cx, cy = self._click
-            self._click = None
-            self._fire_at(cx, cy)
-
-        if t < self.attack_until:
-            want = "attack"
-        elif self.jz > 0.5:
-            want = "jump"
-        elif self.mode == "land" and t - self.mode_t0 < 0.18:
-            want = "land"
-        elif ax:
-            want = "walk"
-        else:
-            want = "idle"
-
-        if want != self.mode:
-            if want == "attack":
-                self.set_mode("attack", og.BOW_USE)
-            elif want == "land":
-                self.set_mode("land", 0.18)
-            else:
-                self.set_mode(want)
-
-        # 跳跃要能顶出屏幕上方，所以这里不走 _place 的 y 夹取
-        self.x = max(vl - w * 0.25, min(self.x, vr - w * 0.75))
-        if not landed_other:
-            self.y = ground_y - self.jz
-        self.root.geometry(f"{w}x{h}+{int(self.x)}+{int(self.y)}")
 
     def pet_head(self):
         if self.mode == "drag":
@@ -1216,123 +1112,13 @@ class DeskPet:
         # 顶掉，y 又被往地面上拽 —— 看着就是拖着的向导上下闪。
         if self.dragging and self.mode != "drag":
             self.set_mode("drag")
-        m = self.mode
         fighting = self.battle.active or self.event.active
         if self._hop is not None:
             self._tick_hop(t)
         elif self.takeover:
             self._tick_takeover(t, dt, ground_y)
-        elif m == "idle":
-            # 地上有东西就先捡东西，捡完了才轮到自己瞎逛。
-            # 站在平台上也算：同一层掉的战利品凭什么不捡（以前 `not self.perch`
-            # 把整个平台上的人都排除在外，打赢了钱就躺在脚边没人要）
-            if (self.loot and not self.dragging and not fighting
-                    and not self.follow and not self.takeover):
-                self.loot_sys.go()
-            # 隔一阵子跳到前台窗口的标题栏上站一会儿（AUTO_PERCH 关着就只剩菜单手动触发）
-            elif (AUTO_PERCH and time.time() > self.next_perch and not self.dragging
-                    and not fighting and not self.perch and not self.follow
-                    and not self.takeover):
-                self.next_perch = time.time() + random.uniform(70, 160)
-                if random.random() < 0.6:
-                    self.perch_on_window()
-            # 跟随鼠标 / 接管时不自己乱逛：否则漫游会偷偷改 target_x、还会插一段转身，
-            # 和「去鼠标那儿」抢同一个目标，人就会停在原地一直迈步。
-            elif (time.time() > self.next_wander and not self.dragging and not fighting
-                    and not self.perch and not self.follow and not self.takeover):
-                if random.random() < 0.55:
-                    self.wander()
-                else:
-                    self.next_wander = time.time() + random.uniform(10, 22)
-        elif m in ("walk", "run"):
-            boost = og.RUN_BOOST if m == "run" else 1.0
-            # 走位（_fleeing）不再额外加速：跑起来是 2 倍速 ×1.8，看着像瞬移，
-            # 一箭的工夫就从史莱姆旁边闪到半个屏幕外。走位就该是散步的速度。
-            speed = self._speed() * boost * (1.6 if t - self.mode_t0 < 0.2 else 1.0)
-            dx = self.target_x - self.x
-            if abs(dx) < 3:
-                self._fleeing = False
-                self.loot_sys.target = None
-                self.set_mode("idle")
-                self.next_wander = time.time() + random.uniform(6, 16)
-            else:
-                self.dir = 1 if dx > 0 else -1
-                step = self.dir * speed * dt
-                if abs(step) > abs(dx):
-                    step = dx
-                prev_x = self.x
-                self.x += step
-                self.y += (ground_y - self.y) * min(1.0, dt * 12)
-                self._place()
-                # 兜底：顶到屏幕边或被夹住，一步都挪不动时别再原地踏步
-                if abs(self.x - prev_x) < 0.02 and (t - self.mode_t0) > 0.5:
-                    self._fleeing = False
-                    self.set_mode("idle")
-                    self.next_wander = time.time() + random.uniform(6, 16)
-        elif m == "turn":
-            if t - self.mode_t0 > 0.62:
-                pending = getattr(self, "_pending_dir", None)
-                if pending is not None:
-                    self.dir = pending
-                    self._pending_dir = None
-                nxt = getattr(self, "_after_turn", None)
-                self._after_turn = None
-                self.set_mode(nxt or "idle")
-        elif m == "drag":
-            if not self.dragging and self.mode_until and t > self.mode_until:
-                self.set_mode("fall")
-        elif m == "fall":
-            # 按时间积分，别按帧加固定像素：后者在 24ms 的主循环里会快到像瞬移
-            prev_feet = self.y + h
-            self.y, self.vy = fall_step(self.y, self.vy, dt, self.ui)
-            feet = self.y + h
-            if self.y >= ground_y:
-                impact = abs(self.vy)
-                self.y = ground_y
-                self.vy = 0
-                # 摔得够狠才扬灰：慢慢滑下来那种别跟着冒烟
-                if impact > 300.0 * self.ui:
-                    self.spawn_dust(max(3, min(8, int(impact / (220.0 * self.ui)))))
-                self.set_mode("land", 0.26)
-            elif self._try_land_platform(prev_feet, feet):
-                # 半路踩到别的平台（窗口顶边 / 任务栏）：站上去，别一路掉到底
-                self.set_mode("land", 0.2)
-            self._place()
-        elif m == "jump":
-            prev_feet = self.y + h
-            self.jz, self.jv = jump_step(self.jz, self.jv, dt, self.zoom)
-            if self.jz <= 0.0:
-                self.jz = 0.0
-                self.jv = 0.0
-                if not self._try_land_platform(prev_feet, ground_y + h):
-                    self.y = ground_y
-                self.set_mode("land", 0.2)
-            else:
-                new_y = ground_y - self.jz
-                # 下落途中跨过某块平台的顶边就地站住。以前只在「跳回原地」那一刻
-                # 问一次，跳上窗口标题栏这种半路能踩的，永远判不到 —— 看着就是
-                # 「跳上去了又掉下来」。
-                if self.jv < 0.0 and self._try_land_platform(prev_feet, new_y + h):
-                    self.jz = 0.0
-                    self.jv = 0.0
-                    self.set_mode("land", 0.2)
-                else:
-                    self.y = new_y
-            self._place()
-        elif m == "land":
-            if t - self.mode_t0 > 0.26:
-                self.set_mode("idle")
-                self.next_wander = time.time() + random.uniform(5, 12)
-        elif m in ("sleep", "eat", "pet", "transform", "roll", "curl", "attack", "pickup"):
-            if self.mode_until and t > self.mode_until:
-                self.set_mode("idle")
-            elif m == "sleep" and random.random() < 0.06:
-                self.spawn_zzz()
-            elif m == "eat":
-                self._sync_food(t)
-                if self.food_item and t - self.mode_t0 > 1.5:
-                    self.canvas.delete(self.food_item)
-                    self.food_item = None
+        else:
+            states.run(self, t, dt, ground_y)
 
         # ---- 站在窗口上：跟窗口走（跳 / 掉 / 拖期间它自己让开） ----
         if self.perch is not None and self._hop is None:

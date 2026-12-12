@@ -1,0 +1,315 @@
+# -*- coding: utf-8 -*-
+"""状态机：一个状态一个函数，外加两条路径（自己走 / 玩家接管）共用的下落与跳跃。
+
+搬出 app.py 的原因写在任务清单里：`_tick` 是一条 150 行的 elif 链，`_tick_takeover`
+又是一条 110 行的链，两条各写了一遍「掉下去 / 跳起来 / 落地」的物理。
+后果是历年 bug 都只在一条路径上修好：
+
+* 按 S 下平台原地冒灰 —— 因为 ignore_land 只在一份物理里判
+* 跳过界落不住 —— 因为只有一份物理回问了「半路踩到平台没」
+* 接管时「啪」一下瞬移落地 —— 因为 `elif takeover` 排在 `elif fall` 前面，
+  fall 分支在接管时根本轮不到，只好再抄一份
+
+现在下落只有 `tick_fall`、跳跃只有 `tick_jump`，两条路径都调它们。
+"""
+from __future__ import annotations
+
+import random
+import time
+
+import deskpet.config as og
+import deskpet.input_hook as input_hook
+from deskpet.body import fall_step, is_airborne, jump_step
+from deskpet.win32 import virtual_screen
+
+
+# 自动跳窗口（自己随机跑别人标题栏上站着）：关掉，只在菜单里手动触发
+AUTO_PERCH = False
+
+# 落地扬灰的门限：慢慢滑下来那种别跟着冒烟
+DUST_IMPACT = 300.0
+# 落地补偿动作的时长（秒）：掉下来砸地上 / 半路踩到平台，脚步压力不一样
+LAND_AFTER_DROP = 0.26
+LAND_ON_PLATFORM = 0.2
+
+
+# --------------------------------------------------------------------------- #
+# 两条路径共用的物理
+# --------------------------------------------------------------------------- #
+def tick_fall(pet, dt, ground_y, dust=True):
+    """下落一帧。落到地面或半路踩到平台就切 land，返回 True 表示还悬在空中。"""
+    prev_feet = pet.y + pet._win_size()[1]
+    pet.y, pet.vy = fall_step(pet.y, pet.vy, dt, pet.ui)
+    feet = pet.y + pet._win_size()[1]
+    if pet.y >= ground_y:
+        impact = abs(pet.vy)
+        pet.y = ground_y
+        pet.vy = 0.0
+        if dust and impact > DUST_IMPACT * pet.ui:
+            pet.spawn_dust(max(3, min(8, int(impact / (220.0 * pet.ui)))))
+        pet.set_mode("land", LAND_AFTER_DROP)
+        return False
+    if pet._try_land_platform(prev_feet, feet):
+        # 半路踩到别的平台（窗口顶边 / 任务栏）：站上去，别一路掉到底
+        pet.set_mode("land", LAND_ON_PLATFORM)
+        return False
+    return True
+
+
+def tick_jump(pet, dt, ground_y):
+    """腾空一帧。落回地面或半路踩到平台就切 land，返回 True 表示还在空中。"""
+    h = pet._win_size()[1]
+    prev_feet = pet.y + h
+    pet.jz, pet.jv = jump_step(pet.jz, pet.jv, dt, pet.zoom)
+    if pet.jz <= 0.0:
+        pet.jz = 0.0
+        pet.jv = 0.0
+        if not pet._try_land_platform(prev_feet, ground_y + h):
+            pet.y = ground_y
+        pet.set_mode("land", LAND_ON_PLATFORM)
+        return False
+    new_y = ground_y - pet.jz
+    # 下落途中跨过某块平台的顶边就地站住。以前只在「跳回原地」那一刻问一次，
+    # 跳上窗口标题栏这种半路能踩的永远判不到 —— 看着就是「跳上去了又掉下来」。
+    if pet.jv < 0.0 and pet._try_land_platform(prev_feet, new_y + h):
+        pet.jz = 0.0
+        pet.jv = 0.0
+        pet.set_mode("land", LAND_ON_PLATFORM)
+        return False
+    pet.y = new_y
+    return True
+
+
+# --------------------------------------------------------------------------- #
+# 自己走：一个状态一个函数
+# --------------------------------------------------------------------------- #
+def state_idle(pet, t, dt, ground_y):
+    """站着：先捡脚下的东西，其次去站窗口（默认关），最后才是自己瞎逛。"""
+    fighting = pet.battle.active or pet.event.active
+    # 地上有东西就先捡东西，捡完了才轮到自己瞎逛。
+    # 站在平台上也算：同一层掉的战利品凭什么不捡（以前 `not self.perch`
+    # 把整个平台上的人都排除在外，打赢了钱就躺在脚边没人要）
+    if (pet.loot and not pet.dragging and not fighting
+            and not pet.follow and not pet.takeover):
+        pet.loot_sys.go()
+    # 隔一阵子跳到前台窗口的标题栏上站一会儿（AUTO_PERCH 关着就只剩菜单手动触发）
+    elif (AUTO_PERCH and time.time() > pet.next_perch and not pet.dragging
+            and not fighting and not pet.perch and not pet.follow
+            and not pet.takeover):
+        pet.next_perch = time.time() + random.uniform(70, 160)
+        if random.random() < 0.6:
+            pet.perch_on_window()
+    # 跟随鼠标 / 接管时不自己乱逛：否则漫游会偷偷改 target_x、还会插一段转身，
+    # 和「去鼠标那儿」抢同一个目标，人就会停在原地一直迈步。
+    elif (time.time() > pet.next_wander and not pet.dragging and not fighting
+            and not pet.perch and not pet.follow and not pet.takeover):
+        if random.random() < 0.55:
+            pet.wander()
+        else:
+            pet.next_wander = time.time() + random.uniform(10, 22)
+
+
+def state_walk(pet, t, dt, ground_y):
+    """走 / 跑同一套：朝 target_x 挪，到了就回 idle。"""
+    m = pet.mode
+    boost = og.RUN_BOOST if m == "run" else 1.0
+    # 走位（_fleeing）不再额外加速：跑起来是 2 倍速 ×1.8，看着像瞬移，
+    # 一箭的工夫就从史莱姆旁边闪到半个屏幕外。走位就该是散步的速度。
+    speed = pet._speed() * boost * (1.6 if t - pet.mode_t0 < 0.2 else 1.0)
+    dx = pet.target_x - pet.x
+    if abs(dx) < 3:
+        pet._fleeing = False
+        pet.loot_sys.target = None
+        pet.set_mode("idle")
+        pet.next_wander = time.time() + random.uniform(6, 16)
+        return
+    pet.dir = 1 if dx > 0 else -1
+    step = pet.dir * speed * dt
+    if abs(step) > abs(dx):
+        step = dx
+    prev_x = pet.x
+    pet.x += step
+    pet.y += (ground_y - pet.y) * min(1.0, dt * 12)
+    pet._place()
+    # 兜底：顶到屏幕边或被夹住，一步都挪不动时别再原地踏步
+    if abs(pet.x - prev_x) < 0.02 and (t - pet.mode_t0) > 0.5:
+        pet._fleeing = False
+        pet.set_mode("idle")
+        pet.next_wander = time.time() + random.uniform(6, 16)
+
+
+def state_turn(pet, t, dt, ground_y):
+    """原地转身：转到一半才翻面，翻完接着做原来想做的事。"""
+    if t - pet.mode_t0 > 0.62:
+        pending = getattr(pet, "_pending_dir", None)
+        if pending is not None:
+            pet.dir = pending
+            pet._pending_dir = None
+        nxt = getattr(pet, "_after_turn", None)
+        pet._after_turn = None
+        pet.set_mode(nxt or "idle")
+
+
+def state_drag(pet, t, dt, ground_y):
+    """被拎着：松手之后才开始往下掉。"""
+    if not pet.dragging and pet.mode_until and t > pet.mode_until:
+        pet.set_mode("fall")
+
+
+def state_fall(pet, t, dt, ground_y):
+    if tick_fall(pet, dt, ground_y):
+        pet._place()
+
+
+def state_jump(pet, t, dt, ground_y):
+    if tick_jump(pet, dt, ground_y):
+        pet._place()
+
+
+def state_land(pet, t, dt, ground_y):
+    if t - pet.mode_t0 > 0.26:
+        pet.set_mode("idle")
+        pet.next_wander = time.time() + random.uniform(5, 12)
+
+
+def state_timed(pet, t, dt, ground_y):
+    """带播放窗口的一次性动作：睡 / 吃 / 摸头 / 换色 / 打滚 / 蜷缩 / 射箭 / 捡东西。"""
+    m = pet.mode
+    if pet.mode_until and t > pet.mode_until:
+        pet.set_mode("idle")
+    elif m == "sleep" and random.random() < 0.06:
+        pet.spawn_zzz()
+    elif m == "eat":
+        pet._sync_food(t)
+        if pet.food_item and t - pet.mode_t0 > 1.5:
+            pet.canvas.delete(pet.food_item)
+            pet.food_item = None
+
+
+# 状态 → 处理函数。加状态：这里加一行（并把帧表加进 sprite.CLIPS），
+# 不要再往主循环里塞 elif
+DISPATCH = {
+    "idle": state_idle,
+    "walk": state_walk,
+    "run": state_walk,
+    "turn": state_turn,
+    "drag": state_drag,
+    "fall": state_fall,
+    "jump": state_jump,
+    "land": state_land,
+    "sleep": state_timed,
+    "eat": state_timed,
+    "pet": state_timed,
+    "transform": state_timed,
+    "roll": state_timed,
+    "curl": state_timed,
+    "attack": state_timed,
+    "pickup": state_timed,
+}
+
+
+def run(pet, t, dt, ground_y):
+    """自己走的那条路径：按当前状态派发。"""
+    DISPATCH.get(pet.mode, state_idle)(pet, t, dt, ground_y)
+
+
+# --------------------------------------------------------------------------- #
+# 玩家接管
+# --------------------------------------------------------------------------- #
+def takeover(pet, t, dt, ground_y):
+    """接管：A/D 走、空格跳、S 下平台、左键射箭。
+
+    一次性动作（吃 / 摸头 / 换色 / 射箭 / 捡东西）有自己的播放窗口，接管不能把它顶掉：
+    否则苹果刚生成、下一帧就被切回 idle（看着就是「出现了但不吃」），捡东西同理。
+    """
+    w, h = pet._win_size()
+    vl, vt, vr, vb = virtual_screen()
+
+    if pet.mode == "pickup" and pet._dir_pressed():
+        pet.loot_sys.abort()             # 玩家要走：东西直接进兜，不拖着动作
+    if pet.mode_until and pet.mode in ("eat", "pet", "transform", "attack", "pickup"):
+        if t < pet.mode_until:
+            if pet.mode == "eat":
+                pet._sync_food(t)
+            pet.y = ground_y - pet.jz
+            pet._place()
+            return
+        if pet.food_item:                # 到点还没被咬掉的苹果收走
+            pet.canvas.delete(pet.food_item)
+            pet.food_item = None
+        pet.set_mode("idle")
+
+    if pet.mode == "fall":
+        tick_fall(pet, dt, ground_y, dust=False)
+        pet._place()
+        return
+
+    keys = pet.keys
+
+    if pet._down_queued:
+        pet._down_queued = False
+        if pet.perch is not None or pet._hop is not None:
+            pet._hop_down()              # S：从平台上直接下去，落回地面
+            pet._place()
+            return
+
+    if pet._jump_queued:
+        pet._jump_queued = False
+        if pet.jz <= 0.5 and pet.mode != "drag":
+            pet.jv = og.v(og.JUMP_V_EQ, pet.zoom)
+
+    ax = (1 if (input_hook.VK_D in keys or input_hook.VK_RIGHT in keys) else 0) \
+         - (1 if (input_hook.VK_A in keys or input_hook.VK_LEFT in keys) else 0)
+    if ax:
+        pet.dir = ax
+        # 手操就是原版玩家跑速 3 px/tick
+        pet.x += ax * og.v(3.0, pet.zoom) * dt
+
+    # 竖直：v -= g·dt；落回地面时压一下（精确积分，30fps 下跳高才不会少算）
+    landed_other = False
+    if is_airborne(pet.jz, pet.jv):
+        prev_feet = pet.y + h
+        pet.jz, pet.jv = jump_step(pet.jz, pet.jv, dt, pet.zoom)
+        if pet.jz <= 0.0:
+            pet.jz = 0.0
+            pet.jv = 0.0
+            # 跳过界的时候正好落在一块标题栏 / 任务栏上就踩住它
+            if pet._try_land_platform(prev_feet, ground_y + h):
+                landed_other = True
+            pet.set_mode("land", 0.18)
+        elif pet.jv < 0.0 and pet._try_land_platform(prev_feet, ground_y - pet.jz + h):
+            # 上升穿过平台、下落时踩到：就地站住
+            pet.jz = 0.0
+            pet.jv = 0.0
+            landed_other = True
+            pet.set_mode("land", 0.18)
+
+    if pet._click is not None:
+        cx, cy = pet._click
+        pet._click = None
+        pet._fire_at(cx, cy)
+
+    if t < pet.attack_until:
+        want = "attack"
+    elif pet.jz > 0.5:
+        want = "jump"
+    elif pet.mode == "land" and t - pet.mode_t0 < 0.18:
+        want = "land"
+    elif ax:
+        want = "walk"
+    else:
+        want = "idle"
+
+    if want != pet.mode:
+        if want == "attack":
+            pet.set_mode("attack", og.BOW_USE)
+        elif want == "land":
+            pet.set_mode("land", 0.18)
+        else:
+            pet.set_mode(want)
+
+    # 跳跃要能顶出屏幕上方，所以这里不走 _place 的 y 夹取
+    pet.x = max(vl - w * 0.25, min(pet.x, vr - w * 0.75))
+    if not landed_other:
+        pet.y = ground_y - pet.jz
+    pet.root.geometry(f"{w}x{h}+{int(pet.x)}+{int(pet.y)}")
