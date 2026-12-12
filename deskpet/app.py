@@ -505,6 +505,45 @@ class DeskPet:
                 return float(rect[1] - self._win_size()[1])
         return float(self._ground_y())
 
+    def stand_feet(self):
+        """脚底那条线的屏幕 y：站在平台上就是平台顶边，否则是地面。
+
+        怪、箭、粒子以前全按 `pet.ground`（工作区地面）算，所以人站到窗口
+        或任务栏上以后，怪的落点、瞄准线还死死盯在屏幕底部。
+        """
+        return self._stand_y() + self._win_size()[1]
+
+    def _try_land_platform(self, prev_feet, feet):
+        """这一帧下落有没有跨过某条能站的顶边（窗口标题栏 / 任务栏）。
+
+        以前只有「当前 perch」和「地面」两条落脚线：从任务栏往上一跳，
+        会直接穿过下面的窗口掉回桌面 —— 明明那块标题栏是可以站的。
+        跨过就踩上去，返回 True。
+        """
+        cx = self.x + self._win_size()[0] / 2.0
+        best = None
+        for hwnd, (l, tt, r, b) in self._perch_candidates():
+            if self.perch and hwnd == self.perch["hwnd"]:
+                continue
+            if not (l <= cx <= r):
+                continue
+            if prev_feet - 1.0 <= tt <= feet:
+                if best is None or tt < best[1]:
+                    best = (hwnd, tt, (l, tt, r, b))
+        if best is None:
+            return False
+        hwnd, tt, rect = best
+        h = self._win_size()[1]
+        self.perch = {"hwnd": hwnd, "rect": rect,
+                      "until": time.time() + random.uniform(25, 55)}
+        self.y = float(tt - h)
+        self.vy = 0.0
+        self.jz = 0.0
+        self.jv = 0.0
+        self._place()
+        self.spawn_dust(3)
+        return True
+
     # ------------------------------------------------------------------ #
     # 菜单与事件
     # ------------------------------------------------------------------ #
@@ -824,7 +863,8 @@ class DeskPet:
         photo = ImageTk.PhotoImage(pet_art.loot_image(kind, size))
         vl, vt, vr, vb = virtual_screen()
         x = max(vl + 6, min(sx - size / 2, vr - size - 6))
-        y = self.ground - size
+        # 掉在「怪脚下那条线」上：人在窗口 / 任务栏上打怪时，钱别掉回屏幕底部
+        y = (sy if sy else self.stand_feet()) - size
         dot = LootDot(self.root, kind, x, y, size, photo)
         self.loot.append(dot)
         # 掉太多就收走最早那件，别把桌面铺满
@@ -1291,11 +1331,25 @@ class DeskPet:
 
     def _tick_perch(self, t, dt):
         """站在窗口顶边：窗口上下动就跟着动，窗口没了就掉下去。"""
-        if self.battle.active:
-            self._hop_down()
+        # 打着架的时候不许把人从平台上赶下来 —— 以前这里无条件 _hop_down()，
+        # 于是「一开打就落回地面」，看着就像怪和战斗永远只能发生在屏幕最底下。
+        # 战斗中只做最基本的有效性检查（窗口还在、人还在它顶上），到点也不赶人。
+        if self.battle.active or self.event.active:
+            if self.perch is None:
+                return
+            rect = window_rect(self.perch["hwnd"])
+            if rect is None:
+                self._hop_down()
+                return
+            l, top, r, b = rect
+            w, h = self._win_size()
+            if r - l < 120 or not (l <= self.x + w / 2 <= r):
+                self._hop_down()
+                return
+            self.y += (float(top - h) - self.y) * min(1.0, dt * 14)
+            self._place()
+            self.perch["rect"] = rect
             return
-        # 拖拽 / 跳跃 / 下坠期间不抢位置，让物理自己跑，
-        # 落地线由 _stand_y() 兜着，落回来还是这条窗口顶边
         if self.dragging or self.mode in ("jump", "fall", "land", "drag"):
             return
         if time.time() > self.perch["until"]:
@@ -1447,12 +1501,16 @@ class DeskPet:
         # 从平台上下来会进 fall，但 _tick 里那条 `elif m == "fall"` 排在 `elif takeover`
         # 后面，接管时永远轮不到 —— 不自己走一遍物理就会「啪」一下瞬移落地。
         if self.mode == "fall":
+            prev_feet = self.y + h
             self.vy = min(FALL_MAX_VY * self.ui, self.vy + FALL_GRAVITY * self.ui * dt)
             self.y += self.vy * dt
+            feet = self.y + h
             if self.y >= ground_y:
                 self.y = ground_y
                 self.vy = 0.0
                 self.set_mode("land", 0.26)
+            elif self._try_land_platform(prev_feet, feet):
+                self.set_mode("land", 0.2)   # 半路踩到别的平台就站住
             self._place()
             return
 
@@ -1478,13 +1536,18 @@ class DeskPet:
             self.x += ax * og.v(3.0, self.zoom) * dt
 
         # 竖直：v -= g·dt；落回地面时压一下（精确积分，30fps 下跳高才不会少算）
+        landed_other = False
         if self.jz > 0.0 or self.jv != 0.0:
+            prev_feet = self.y + h
             _g = og.acc(og.GRAVITY, self.zoom)
             self.jz += self.jv * dt - 0.5 * _g * dt * dt
             self.jv -= _g * dt
             if self.jz <= 0.0:
                 self.jz = 0.0
                 self.jv = 0.0
+                # 跳过界的时候正好落在一块标题栏 / 任务栏上就踩住它
+                if self._try_land_platform(prev_feet, ground_y + h):
+                    landed_other = True
                 self.set_mode("land", 0.18)
 
         if self._click is not None:
@@ -1513,7 +1576,8 @@ class DeskPet:
 
         # 跳跃要能顶出屏幕上方，所以这里不走 _place 的 y 夹取
         self.x = max(vl - w * 0.25, min(self.x, vr - w * 0.75))
-        self.y = ground_y - self.jz
+        if not landed_other:
+            self.y = ground_y - self.jz
         self.root.geometry(f"{w}x{h}+{int(self.x)}+{int(self.y)}")
 
     def pet_head(self):
@@ -2036,8 +2100,10 @@ class DeskPet:
                 self.set_mode("fall")
         elif m == "fall":
             # 按时间积分，别按帧加固定像素：后者在 24ms 的主循环里会快到像瞬移
+            prev_feet = self.y + h
             self.vy = min(FALL_MAX_VY * self.ui, self.vy + FALL_GRAVITY * self.ui * dt)
             self.y += self.vy * dt
+            feet = self.y + h
             if self.y >= ground_y:
                 impact = abs(self.vy)
                 self.y = ground_y
@@ -2046,15 +2112,20 @@ class DeskPet:
                 if impact > 300.0 * self.ui:
                     self.spawn_dust(max(3, min(8, int(impact / (220.0 * self.ui)))))
                 self.set_mode("land", 0.26)
+            elif self._try_land_platform(prev_feet, feet):
+                # 半路踩到别的平台（窗口顶边 / 任务栏）：站上去，别一路掉到底
+                self.set_mode("land", 0.2)
             self._place()
         elif m == "jump":
             _g = og.acc(og.GRAVITY, self.zoom)
+            prev_feet = self.y + h
             self.jz += self.jv * dt - 0.5 * _g * dt * dt
             self.jv -= _g * dt
             if self.jz <= 0.0:
                 self.jz = 0.0
                 self.jv = 0.0
-                self.y = ground_y
+                if not self._try_land_platform(prev_feet, ground_y + h):
+                    self.y = ground_y
                 self.set_mode("land", 0.2)
             else:
                 self.y = ground_y - self.jz

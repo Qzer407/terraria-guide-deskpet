@@ -62,8 +62,10 @@ class Mob:
 
     # ---------------- 几何 ---------------- #
     def pet_center(self):
+        """人的水平中心 + 脚线。脚线要跟着人实际站的地方走（窗口顶边 / 任务栏 / 地面），
+        以前写死 `pet.ground` 会让怪一直对着屏幕最底下打。"""
         w, h = self.pet._win_size()
-        return self.pet.x + w / 2.0, float(self.pet.ground)
+        return self.pet.x + w / 2.0, float(self.pet.stand_feet())
 
     def aim_y(self):
         return self.feet_y - self.h * self.spec.aim_dy

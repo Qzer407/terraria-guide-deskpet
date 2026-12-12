@@ -87,7 +87,9 @@ class BattleScene:
 
         w, h = pet._win_size()
         cx = pet.x + w / 2.0
-        ground = float(pet.ground)
+        # 刷怪线跟着人站的那条线走：人站到窗口 / 任务栏上，怪就从那条平台上刷出来，
+        # 不再永远锁在屏幕最底下
+        ground = float(pet.stand_feet())
         # 原版史莱姆一跳只前进约一个身位，两次跳之间还要站一会儿，
         # 出现距离按这个节奏收短，不然得等七八秒才开打
         far = max(140.0, min(520.0, 520.0 * (sw / 120.0)))
@@ -161,8 +163,9 @@ class BattleScene:
         dt = min(0.06, max(0.001, now - self._t))
         self._t = now
         pet = self.pet
-        ground = float(pet.ground)
         mob = self.mob
+        # 落点用怪自己那条线（生成时就定好了），别每帧跟着人跳来跳去
+        ground = float(mob.ground) if mob is not None else float(pet.stand_feet())
 
         if mob is None:
             # 没有怪：只是接管操控射出去的箭还在飞
@@ -171,7 +174,9 @@ class BattleScene:
             return
 
         if pet.mode in ("drag", "fall"):
-            self.stop()
+            # 被抓起来 / 正在往下掉：怪定住等你落地，别把整场戏拆了。
+            # 以前这里 stop()，人一拖动怪就凭空消失、放下来也不再出现。
+            mob.draw()
             return
 
         # 运动 + 行为（撞人 / 掉东西 / 碎块）全在 mob.step 里，

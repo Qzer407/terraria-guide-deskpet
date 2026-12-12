@@ -20,6 +20,7 @@ CASES = [
     ("拾取", "test_loot.py"),
     ("迷失女孩", "test_nymph.py"),
     ("任务栏平台", "test_perch.py"),
+    ("跨平台与落脚线", "test_platform.py"),
     ("加新怪", "test_mobs.py"),
 ]
 

@@ -105,7 +105,7 @@ class Ranged(Behavior):
         dy = self.spec.shot_dy or self.spec.aim_dy
         mob.dir = 1 if cx > mob.x else -1
         ctx.arrows.shoot_at(mob.x, mob.feet_y - mob.h * dy,
-                            cx, pet.ground - pet._win_size()[1] * 0.5,
+                            cx, pet.stand_feet() - pet._win_size()[1] * 0.5,
                             team="mob")
 
 

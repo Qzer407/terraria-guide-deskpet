@@ -100,7 +100,8 @@ class NymphEvent:
         pet = self.pet
         w, h = pet._win_size()
         self.k = (240.0 * pet.zoom * 0.875) / 56.0
-        self.ground = float(pet.ground)
+        # 跟着人站的那条线（人站在窗口 / 任务栏上时，迷失女孩也出现在那条平台上）
+        self.ground = float(pet.stand_feet())
 
         cx = pet.x + w / 2.0
         side = random.choice((-1, 1))
