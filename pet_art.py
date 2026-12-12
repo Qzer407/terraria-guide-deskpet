@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """桌宠角色：《泰拉瑞亚》向导（The Guide）。
 
-素材是游戏原版精灵表 assets/source/guide_official.png —— 40x56 一帧、竖排 26 帧：
+素材是游戏原版精灵表 assets/characters/guide/guide_sheet.png —— 40x56 一帧、竖排 26 帧：
     0-1    站立
     2-13   行走循环（左右跑就用这套）
     14-19  挥手
@@ -13,23 +13,18 @@
 from __future__ import annotations
 
 import math
-import os
 
 from PIL import Image, ImageDraw
+
+import paths
 
 BASE = 240.0
 SS = 3
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ASSETS = os.path.join(HERE, "assets")
-SHEET_PATH = os.path.join(ASSETS, "source", "guide_official.png")
-BOW_PATH = os.path.join(ASSETS, "source", "wooden_bow.png")
-APPLE_PATH = os.path.join(ASSETS, "source", "apple.png")
-LOOT_PATHS = {
-    "coin": os.path.join(ASSETS, "source", "copper_coin.png"),
-    "coin_silver": os.path.join(ASSETS, "source", "coin_silver.png"),
-    "coin_gold": os.path.join(ASSETS, "source", "coin_gold.png"),
-}
+SHEET_PATH = paths.GUIDE_SHEET
+BOW_PATH = paths.WOODEN_BOW
+APPLE_PATH = paths.APPLE
+LOOT_PATHS = paths.LOOT
 
 FW, FH = 40, 56
 N_FRAMES = 26
@@ -188,7 +183,7 @@ _APPLES: dict[int, Image.Image] = {}
 
 
 def apple_image(size: int = 46) -> Image.Image:
-    """投喂用的苹果：原版图标 assets/source/apple.png（24x26）。
+    """投喂用的苹果：原版图标 assets/food/apple/apple.png（24x26）。
     按最近邻缩放，跟角色立绘一个路数，不做插值以免糊掉像素边。"""
     size = max(6, int(size))
     got = _APPLES.get(size)

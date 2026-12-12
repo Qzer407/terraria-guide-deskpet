@@ -1389,7 +1389,7 @@ class DeskPet:
         self.hunger = min(100.0, self.hunger + 26)
         self.mood = min(100.0, self.mood + 8)
         self.intimacy += 1
-        # 投喂原版苹果（assets/source/apple.png，24x26）：苹果先从手掌里出现，
+        # 投喂原版苹果（assets/food/apple/apple.png，24x26）：苹果先从手掌里出现，
         # 跟着抬起来的手一路送到嘴边，到张嘴那一帧（EAT_BITE）消失。
         apple = pet_art.apple_image(int(52 * self.zoom))
         self._food_photo = ImageTk.PhotoImage(self._to_photo(apple))

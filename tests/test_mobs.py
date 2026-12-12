@@ -16,6 +16,7 @@ sys.path.insert(0, ROOT)
 import arena  # noqa: E402
 import guide_ai  # noqa: E402
 import mobs  # noqa: E402
+import paths  # noqa: E402
 import projectile  # noqa: E402
 
 
@@ -57,7 +58,7 @@ def main():
     # 单位：速度是 px/tick 的**正值**（内部往上翻符号），时间是**秒**
     demo = mobs.MobSpec(
         key="demo_hop",
-        sprite=mobs.Sprite(mobs.asset("blue_slime.png"), 32, 22, n=1,
+        sprite=mobs.Sprite(paths.BLUE_SLIME, 32, 22, n=1,
                            eyes=((10, 7, 2, 3), (18, 7, 2, 3))),
         hp=2, w_ratio=32 / 56, motion="hop",
         params=dict(jump_v=4.0, jump_vx=1.0, rest=1.0, pace=0.5, big_every=99),
@@ -106,7 +107,7 @@ def main():
     # ---------- 4. 走路的怪 ----------
     walker = mobs.MobSpec(
         key="demo_walk",
-        sprite=mobs.Sprite(mobs.asset("nymph_sheet.png"), 38, 56, n=14, foot_pad=2),
+        sprite=mobs.Sprite(paths.NYMPH_SHEET, 38, 56, n=14, foot_pad=2),
         hp=3, w_ratio=38 / 56, motion="chase",
         params=dict(vmax=2, stride=1.15, frames=14),
     )

@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import math
-import os
 import random
 import time
 import tkinter as tk
@@ -17,14 +16,10 @@ import tkinter as tk
 import arena
 import guide_ai
 import mobs
+import paths
 import projectile
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ASSETS = os.path.join(HERE, "assets", "source")
-SLIME_PATH = mobs.asset("blue_slime.png")
-ARROW_PATH = mobs.asset("wooden_arrow.png")
-
-projectile.bind(ARROW_PATH)
+projectile.bind(paths.WOODEN_ARROW)
 
 # 老名字留着：别的模块（和以前的脚本）还在 import battle.KEY / battle.click_through
 KEY = arena.KEY

@@ -1,0 +1,68 @@
+# -*- coding: utf-8 -*-
+"""素材路径表 —— 全项目只有这一处知道「文件放在哪个目录」。
+
+目录按 **用途 → 具体物件** 分层，一个物件一个文件夹：
+
+    assets/
+      characters/          角色（会动的东西，基本都是竖排帧表）
+        guide/             向导：帧表 + 官方矢量图
+        lost_girl/         迷失女孩
+        nymph/             宁芙
+        blue_slime/        蓝史莱姆
+      food/                食物
+        apple/             苹果
+      items/               道具
+        coins/             钱币（一个系列放一起，不各自一个文件夹）
+        weapons/
+          wooden_bow/      木弓
+          wooden_arrow/    木箭
+
+命名规则：全小写 `snake_case`，不用中文、不用空格、不用大写。
+帧表统一叫 `<物件>_sheet.png`，单图叫 `<物件>.png`。
+
+为什么要有这张表：以前每个模块各自 `os.path.join(ASSETS, "xxx.png")`，
+改一次目录要翻五个文件；现在路径只在这里出现，别处一律 `paths.XXX`。
+"""
+from __future__ import annotations
+
+import os
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ASSETS = os.path.join(HERE, "assets")
+
+CHARACTERS = os.path.join(ASSETS, "characters")
+FOOD = os.path.join(ASSETS, "food")
+ITEMS = os.path.join(ASSETS, "items")
+
+# ---------------- 角色 ---------------- #
+# 向导：40x56 一帧、竖排 26 帧
+GUIDE_SHEET = os.path.join(CHARACTERS, "guide", "guide_sheet.png")
+GUIDE_SVG = os.path.join(CHARACTERS, "guide", "guide.svg")
+# 迷失女孩：20x46 一帧、7 帧
+LOST_GIRL_SHEET = os.path.join(CHARACTERS, "lost_girl", "lost_girl_sheet.png")
+# 宁芙：38x56 一帧、14 帧
+NYMPH_SHEET = os.path.join(CHARACTERS, "nymph", "nymph_sheet.png")
+# 蓝史莱姆：32x22 单图（gif 是预览用的，程序不读）
+BLUE_SLIME = os.path.join(CHARACTERS, "blue_slime", "blue_slime.png")
+BLUE_SLIME_GIF = os.path.join(CHARACTERS, "blue_slime", "blue_slime.gif")
+
+# ---------------- 食物 ---------------- #
+APPLE = os.path.join(FOOD, "apple", "apple.png")
+
+# ---------------- 道具：钱 ---------------- #
+COPPER_COIN = os.path.join(ITEMS, "coins", "copper_coin.png")
+SILVER_COIN = os.path.join(ITEMS, "coins", "silver_coin.png")
+GOLD_COIN = os.path.join(ITEMS, "coins", "gold_coin.png")
+PLATINUM_COIN = os.path.join(ITEMS, "coins", "platinum_coin.png")
+
+# ---------------- 道具：武器 ---------------- #
+WOODEN_BOW = os.path.join(ITEMS, "weapons", "wooden_bow", "wooden_bow.png")
+WOODEN_ARROW = os.path.join(ITEMS, "weapons", "wooden_arrow", "wooden_arrow.png")
+
+# ---------------- 战利品表 ---------------- #
+# 键是存档里记的 kind（别改，改了老存档的钱就对不上图标），值是图标路径
+LOOT = {
+    "coin": COPPER_COIN,
+    "coin_silver": SILVER_COIN,
+    "coin_gold": GOLD_COIN,
+}

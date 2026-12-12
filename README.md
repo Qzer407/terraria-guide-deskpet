@@ -28,13 +28,13 @@
 - 三箭打空，史莱姆原地爆开消散，向导挥挥手收工（心情 +6）。
 - 史莱姆腾空扑到身上时，向导会被撞得压扁一下（心情 −1），两边各退半步再打。
 
-素材全是游戏原版：史莱姆身体 `assets/source/blue_slime.png`（32×22，五官按原版补了两只墨黑小眼睛），木弓 `assets/source/wooden_bow.png`（16×32，只在射箭那几帧挂在手上），箭 `assets/source/wooden_arrow.png`（14×32）。战斗层是一整块铺满屏幕、鼠标完全穿透的透明窗口，平时隐藏，不挡任何操作。
+素材全是游戏原版：史莱姆身体 `assets/characters/blue_slime/blue_slime.png`（32×22，五官按原版补了两只墨黑小眼睛），木弓 `assets/items/weapons/wooden_bow/wooden_bow.png`（16×32，只在射箭那几帧挂在手上），箭 `assets/items/weapons/wooden_arrow/wooden_arrow.png`（14×32）。战斗层是一整块铺满屏幕、鼠标完全穿透的透明窗口，平时隐藏，不挡任何操作。
 
 右键「事件」菜单里可以随时**叫一只史莱姆来**，也可以关掉「随机刷新史莱姆」。
 
 ## 关于形象
 
-形象用的是**游戏原版精灵表**，不是我画的：`assets/source/guide_official.png`，40×56 一帧、竖排 26 帧。
+形象用的是**游戏原版精灵表**，不是我画的：`assets/characters/guide/guide_sheet.png`，40×56 一帧、竖排 26 帧。
 
 | 帧号 | 内容 |
 | --- | --- |
@@ -85,7 +85,7 @@
 
 ## 战利品
 
-史莱姆被打死后，原地掉一枚**原版铜币**（`assets/source/copper_coin.png`，12×12，最近邻放大）。铜币是独立的小透明窗口，落在桌面地上轻轻浮动，不挡鼠标点击。向导闲下来会自己走过去捡：**离 150px×ui（芝麻档约 188px）以内就不用再凑近**，铜币会沿直线被吸到他手上——手心的位置就是吃苹果时苹果出现的那一处（`_hand_anchor()`，见 `docs/手中锚点.md`），飞到手中后攥 0.1 秒再消失，期间不做原来的冒光点动画，只在到手时结算：数量 +1、心情 +0.8。数量记在存档里（右键「看看状态」能看到）。掉太多（>6 枚）会收走最早的那枚，两分钟没人捡也会消失。
+史莱姆被打死后，原地掉一枚**原版铜币**（`assets/items/coins/copper_coin.png`，12×12，最近邻放大）。铜币是独立的小透明窗口，落在桌面地上轻轻浮动，不挡鼠标点击。向导闲下来会自己走过去捡：**走到离手 0.55 个身位（芝麻档 43px）才吸**，铜币会沿直线被吸到他手上——手心的位置就是吃苹果时苹果出现的那一处（`_hand_anchor()`，见 `docs/手中锚点.md`），飞到手中后攥 0.1 秒再消失，期间不做原来的冒光点动画，只在到手时结算：数量 +1、心情 +0.8。数量记在存档里（右键「看看状态」能看到）。掉太多（>6 枚）会收走最早的那枚，两分钟没人捡也会消失。
 
 拾取动画是通用的（`_start_pickup` → `_tick_pickups` → `_finish_pickup`，掉落物按它自己的尺寸对准手心），**以后加新掉落物只要在 `pet_art.loot_image()` 里加图标、在 `DeskPet._loot_take` 里加一行到手结算**，吸附过程不用改。
 
@@ -127,18 +127,24 @@ desktoppet/
 ├─ projectile.py               木箭：飞行 / 重力 / 命中回调
 ├─ guide_ai.py                 向导的手：射程 / 射速 / 走位 / 接管闭嘴
 ├─ mobs.py                     怪物骨架 + 名册（★ 加新怪只改这里）
+├─ paths.py                    素材路径表（全项目只有这里知道文件在哪）
 ├─ battle.py                   史莱姆上门的剧本
 ├─ nymph.py                    迷失女孩 → 宁芙的剧本
 ├─ pet_art.py                  精灵帧渲染（镜像/挤压/旋转）+ 苹果/光点
 ├─ input_hook.py               接管操控用的全局键盘 / 鼠标旁听
-├─ assets/source/guide_official.png   原版精灵表（40×56 × 26 帧）
-├─ assets/source/blue_slime.png       原版蓝史莱姆身体（32×22）
-├─ assets/source/lost_girl_sheet.png  原版迷失女孩（20×46 × 7 帧）
-├─ assets/source/nymph_sheet.png      原版宁芙（38×56 × 14 帧）
-├─ assets/source/apple.png            原版苹果图标（24×26，投喂用）
-├─ assets/source/copper_coin.png      原版铜币图标（12×12，战利品）
-├─ assets/source/wooden_arrow.png     原版木箭（14×32）
-├─ assets/source/Guide.svg     官方矢量版（备用，可任意放大）
+├─ assets/
+│  ├─ characters/              角色：一个角色一个文件夹
+│  │  ├─ guide/                guide_sheet.png（40×56 × 26 帧）+ guide.svg
+│  │  ├─ lost_girl/            lost_girl_sheet.png（20×46 × 7 帧）
+│  │  ├─ nymph/                nymph_sheet.png（38×56 × 14 帧）
+│  │  └─ blue_slime/           blue_slime.png（32×22）+ 预览 gif
+│  ├─ food/
+│  │  └─ apple/                apple.png（24×26，投喂用）
+│  └─ items/
+│     ├─ coins/                copper / silver / gold / platinum（12×12~14×16）
+│     └─ weapons/
+│        ├─ wooden_bow/        wooden_bow.png（16×32）
+│        └─ wooden_arrow/      wooden_arrow.png（14×32）
 ├─ docs/                       预览图 + 原版数值对照 + 怪物接入指南
 ├─ tests/                      离屏测试（改完数值不用重启桌宠，见 tests/README.md）
 ├─ tools/                      开发辅助脚本（帧预览、抠图）
@@ -149,12 +155,30 @@ desktoppet/
 分层就一句话：**怪长什么样、多硬、怎么动 → `mobs.py`；什么时候出场 → 剧本文件；
 向导怎么打 → `guide_ai.py`。** 加一只新怪的完整步骤见 `docs/怪物接入指南.md`。
 
+## 素材目录规矩
+
+一个物件一个文件夹，路径只写在 `paths.py`，代码里不许再出现 `os.path.join(ASSETS, "...")`。
+
+```
+assets/<用途>/<系列?>/<物件>/<物件>.<png>
+        characters      角色        guide/guide_sheet.png
+        food            食物        apple/apple.png
+        items           道具        coins/copper_coin.png
+                                    weapons/wooden_bow/wooden_bow.png
+```
+
+命名一律 **小写 snake_case**，只用 `[a-z0-9_]`：不用中文、不用大写、不用空格、不用拼音缩写。
+帧表统一 `<物件>_sheet.png`，单图 `<物件>.png`。
+
+这些不是口号，`tests\test_assets.py` 会挨个查（9 项：顶层分类、命名合规、扩展名小写、
+一个物件一个文件夹、`paths` 里的文件都在、战利品表齐全）。
+
 ## 换形象 / 调手感
 
-- **换精灵**：任意 40×56×N 帧的竖排表替换 `assets/source/guide_official.png`，按需改 `pet_art.py` 里的 `FW/FH/N_FRAMES`。
+- **换精灵**：任意 40×56×N 帧的竖排表替换 `assets/characters/guide/guide_sheet.png`，按需改 `pet_art.py` 里的 `FW/FH/N_FRAMES`。
 - **改动作帧位**：`main.py` 的 `CLIPS`，每项是 `(帧序列, fps, 是否循环, pose 函数)`；帧号即原版精灵表的帧号。
 - **调幅度**：各 `_pose_*` 函数里的 `squash`（挤压）、`legs`（跳起）、`curl`（蜷缩）、`roll`（翻滚）、`flip`（镜像）。
-- **改战斗**：跳跃节奏、起跳速度、血量已经搬到 `original.py`（原版 AI_001_Slimes 的 -6/-8、2 秒/3.33 秒间隔）；`battle.py` 里剩下的是 `SLIME_PACE`（只压「站着攒劲」的时间，0.35 = 站 0.7 秒）、走位（`_kite`：进到 0.3 个射程往一侧挪 0.55 身位，散步速度）和 `SLIME_HP`；事件间隔改 `main.py` 顶部的 `BATTLE_FIRST`（首次 10~25 秒）和 `BATTLE_GAP`（之后 40~100 秒）。
+- **改战斗**：跳跃节奏、起跳速度、血量、掉落全在 `mobs.SPECS["slime"]`（`params.pace` 只压「站着攒劲」的时间，0.35 = 站 0.7 秒，跳高跳距保持原版）；事件间隔改 `main.py` 顶部的 `BATTLE_FIRST`（首次 10~25 秒）和 `BATTLE_GAP`（之后 40~100 秒）。
 - **改拾取**：`main.py` 顶部 `PICKUP_REACH`（走到几个身位才吸，默认 0.55）、`PICKUP_FLY`（飞行时长 0.12~0.28 秒）、`PICKUP_HOLD`（到手攥多久，0.1 秒）。
 - **改宁芙**：`nymph.py` 顶部 `TRIGGER`（变身线 250×ui，向导走进去就变）、`SHOOT_GAP`（0.9 秒一箭）；宁芙本身的血量、速度、命中盒、掉落全在 `mobs.SPECS["nymph"]`。还手射程和走位幅度在 `guide_ai`（`max(150, w*1.9)`、`w*0.55`）。
 - **加新怪**：`mobs.py` 末尾 `SPECS` 加一条 `MobSpec`（素材 + 参数），再写个出场剧本。完整 checklist 见 `docs/怪物接入指南.md`，跑 `tests\test_mobs.py` 验通。
@@ -165,11 +189,11 @@ desktoppet/
 
 ## 关于「矢量」
 
-光点、Z 和星星是数学曲线画的，4 倍超采样后缩小，效果等同 SVG；不用真 SVG 是因为 tkinter 不认，得引 cairosvg 再转回位图。投喂的苹果不画，直接用原版图标 `assets/source/apple.png`，最近邻缩放，跟立绘一个路数。
+光点、Z 和星星是数学曲线画的，4 倍超采样后缩小，效果等同 SVG；不用真 SVG 是因为 tkinter 不认，得引 cairosvg 再转回位图。投喂的苹果不画，直接用原版图标 `assets/food/apple/apple.png`，最近邻缩放，跟立绘一个路数。
 
 边缘发毛的根因不是画法，是 Windows 的 `-transparentcolor` 抠洞：半透明像素必须和抠洞色混合。要根治得换 `UpdateLayeredWindow` 逐像素透明。
 
-角色本身有官方矢量版（`assets/source/Guide.svg`），但它只有静态单帧，做动画还是要位图。
+角色本身有官方矢量版（`assets/characters/guide/guide.svg`），但它只有静态单帧，做动画还是要位图。
 
 ## 打成 exe（可选）
 
@@ -182,7 +206,7 @@ pyinstaller -F -w -n 向导桌宠 --add-data "assets;assets" main.py
 
 ## 版权与免责
 
-- 《泰拉瑞亚》（Terraria）及本项目 `assets/source/` 下的全部美术素材——`guide_official.png`、`blue_slime.png`、`wooden_bow.png`、`wooden_arrow.png`、`Guide.svg`——版权归 **Re-Logic** 所有。
+- 《泰拉瑞亚》（Terraria）及本项目 `assets/` 下的全部美术素材——`guide_sheet.png`、`blue_slime.png`、`wooden_bow.png`、`wooden_arrow.png`、`guide.svg`——版权归 **Re-Logic** 所有。
 - 本项目是非商业的个人练手 / 技术演示作品：不附赠游戏本体，不包含任何游戏逻辑的再分发，不用于盈利，也不授权任何形式的二次商用。
 - 代码部分可自由参考；素材部分请勿商用或另行搬运，需要请在正版游戏中获取，并遵守 Re-Logic 的相关条款（<https://www.terraria.org/>）。
 - 若权利方认为本项目存在侵权，请通过仓库 Issues 告知，会立即删除相应素材。

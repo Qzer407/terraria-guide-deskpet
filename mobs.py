@@ -3,12 +3,15 @@
 
 加一只新怪要写的东西，就是文件末尾 `SPECS` 里的一条：
 
+    # paths.py 里先登记素材路径
+    GREEN_SLIME = os.path.join(CHARACTERS, "green_slime", "green_slime.png")
+
     MobSpec(
         key="green_slime",
-        sprite=Sprite("assets/source/green_slime.png", 32, 22, eyes=((11, 9, 2, 3), (17, 9, 2, 3))),
+        sprite=Sprite(paths.GREEN_SLIME, 32, 22, eyes=((11, 9, 2, 3), (17, 9, 2, 3))),
         hp=3, w_ratio=32 / 56,
         motion="hop",
-        params=dict(jump_v=-5, jump_vx=1.6, rest=120),
+        params=dict(jump_v=5.0, jump_vx=1.6, rest=1.2),
         drops=(("coin", 1, 2, 1.0),),
     )
 
@@ -18,27 +21,21 @@
     "hop"    一跳一跳靠近（AI_001_Slimes）：落地站一会儿 → 攒劲抖 → 抛物线起跳
     "chase"  贴地走过来撞人（AI_003_Fighters）：顶速恒定的追，贴住就是接触伤害
 
-素材约定：
+素材约定（详见 paths.py）：
+    目录 = assets/characters/<物件>/ 、assets/items/<系列>/<物件>/，全小写英文
     帧表 = 竖排，一帧 fw×fh，共 n 帧；单图就 n=1（史莱姆那样一整张就是身体）
     foot_pad = 帧图里脚底离帧下沿还留几像素（对齐地面用）
 """
 from __future__ import annotations
 
 import math
-import os
 import random
 from dataclasses import dataclass, field
 
 from PIL import Image
 
 import original as og
-
-HERE = os.path.dirname(os.path.abspath(__file__))
-ASSETS = os.path.join(HERE, "assets", "source")
-
-
-def asset(name: str) -> str:
-    return os.path.join(ASSETS, name)
+import paths
 
 
 # --------------------------------------------------------------------------- #
@@ -291,7 +288,7 @@ SPECS: dict[str, MobSpec] = {
     # 蓝史莱姆：一跳一跳靠近，扑到身上才算撞人（原版 AI_001_Slimes）
     "slime": MobSpec(
         key="slime",
-        sprite=Sprite(asset("blue_slime.png"), 32, 22, n=1,
+        sprite=Sprite(paths.BLUE_SLIME, 32, 22, n=1,
                       eyes=((11, 9, 2, 3), (17, 9, 2, 3)), squash_spread=0.60),
         hp=4,                          # 原版 14 HP、木弓 5 伤 ≈ 3 箭；桌面按 4 箭配
         w_ratio=32 / 56,
@@ -307,7 +304,7 @@ SPECS: dict[str, MobSpec] = {
     # 宁芙：贴地走过来撞人，顶速 2 px/tick（原版 AI_003_Fighters）
     "nymph": MobSpec(
         key="nymph",
-        sprite=Sprite(asset("nymph_sheet.png"), 38, 56, n=14, foot_pad=2),
+        sprite=Sprite(paths.NYMPH_SHEET, 38, 56, n=14, foot_pad=2),
         hp=5,                          # 原版 300 HP 要 60 箭，桌面按 5 箭配
         w_ratio=38 / 56,
         motion="chase",

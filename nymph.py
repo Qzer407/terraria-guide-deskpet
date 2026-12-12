@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """随机事件：迷失女孩 → 宁芙。
 
-素材全部来自游戏原版（本机 Terraria 的 xnb 解出来，和 guide_official.png 同一像素尺度）：
-    assets/source/lost_girl_sheet.png   20x322  7 帧 x 20x46   f0 伪装站姿 … f6 宁芙站姿
-    assets/source/nymph_sheet.png       38x784  14 帧 x 38x56  宁芙动作循环
+素材全部来自游戏原版（本机 Terraria 的 xnb 解出来，和向导帧表同一像素尺度）：
+    assets/characters/lost_girl/lost_girl_sheet.png   20x322  7 帧 x 20x46   f0 伪装站姿 … f6 宁芙站姿
+    assets/characters/nymph/nymph_sheet.png       38x784  14 帧 x 38x56  宁芙动作循环
 
 流程（这一段是本文件独有的「剧本」，别的怪不走这条线）：
     SPAWN     淡入（缩放进场 + 扬灰）
@@ -19,7 +19,6 @@
 from __future__ import annotations
 
 import math
-import os
 import random
 import time
 import tkinter as tk
@@ -27,13 +26,11 @@ import tkinter as tk
 import arena
 import guide_ai
 import mobs
+import paths
 import projectile
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ASSETS = os.path.join(HERE, "assets", "source")
-
 # 女孩的帧表（变身动画就用它前 7 帧）
-LG_PATH = os.path.join(ASSETS, "lost_girl_sheet.png")
+LG_PATH = paths.LOST_GIRL_SHEET
 LG_FW, LG_FH, LG_N = 20, 46, 7
 
 # 时间参数
