@@ -458,6 +458,9 @@ class DeskPet:
         self.hunger = float(state.get("hunger", 80))
         self.mood = float(state.get("mood", 82))
         self.intimacy = float(state.get("intimacy", 0))
+        # 打赢了要挥手，但地上还有战利品时先记账、捡完再挥
+        self._cheer_pending = False
+        self._cheer_since = 0.0
         self.last_save = time.time()
         self.last_decay = time.time()
 
@@ -778,10 +781,32 @@ class DeskPet:
         return self.walk_to(tx)
 
     def cheer(self):
-        """打赢了，挥挥手。"""
+        """打赢了，挥挥手 —— 但要**排在拾取后面**。
+
+        以前 kill() 一调就立刻 set_mode("pet", 1.1)，而掉落物要到
+        die_drop 才生成：结果怪一倒先挥 1.1 秒，钱掉在地上没人捡，
+        打完怪的第一眼是「莫名其妙一个动作」。现在只记账，
+        等战利品收完（或确认没有掉落）再挥。
+        """
         self.mood = min(100.0, self.mood + 6)
         self.intimacy += 1
-        self.set_mode("pet", 1.1)
+        self._cheer_pending = True
+        self._cheer_since = time.perf_counter()
+
+    def _tick_cheer(self, t):
+        """把欠着的那次挥手补上：手上没东西了才挥。"""
+        if not self._cheer_pending:
+            return
+        if self.loot or self._flying:
+            if t - self._cheer_since < 8.0:   # 一直有东西就等，但别无限等
+                return
+            self._cheer_pending = False       # 等太久了（捡不到），算了不挥
+            return
+        if t - self._cheer_since < 0.5:       # 给 die_drop 一点时间把东西掉出来
+            return
+        self._cheer_pending = False
+        if self.mode in ("idle", "walk", "run", "land"):
+            self.set_mode("pet", 1.1)
 
     # ---------------- 掉落物 ---------------- #
     def drop_loot(self, sx, sy, kind="coin"):
@@ -2046,6 +2071,7 @@ class DeskPet:
         self._tick_pickups(t)          # 吸附飞行每帧都要走，别跟着 _tick_loot 的 0.1s 节流
         if self.loot and not self.dragging and self.mode in ("idle", "walk", "run", "land"):
             self._check_pickup()
+        self._tick_cheer(t)            # 打赢的挥手排在拾取后面，捡完才挥
 
         # ---- 数值衰减 ----
         if time.time() - self.last_decay > 20:
