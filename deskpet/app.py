@@ -76,11 +76,19 @@ LOOT_LIFE = 120.0
 # 以前是固定 150*ui（芝麻档约 187px = 2.4 个身位），人物还隔着老远东西就飞起来了，
 # 看着像「人没走到、东西自己先飘过来」，飞行动画和走路动作对不上。
 PICKUP_REACH = 0.55
-# 吸到手里之后先攥住多久再消失
-PICKUP_HOLD = 0.10
-# 吸附飞行的时长：(最短, 最长) 秒，以及每像素摊多少秒
-PICKUP_FLY = (0.12, 0.28)
-PICKUP_FLY_PER_PX = 0.0008
+# 东西掉在地上先搁这么久再伸手，别一落地就扑
+PICKUP_ARM = 0.12
+# 捡东西的动作：腰侧(24) 伸手 → 抬(23) → 抓(22)，就这三帧。
+# 后面的 19/0 是「把手放下」，手位会突然横移 15px（身前 → 身侧），
+# 东西跟着手走会一格一格地瞬移，所以不收进动作里 —— 抓到手就定格，
+# 最后一起回 idle，看着是「拿起来收进兜了」。
+PICKUP_CLIP = (24, 23, 22)
+PICKUP_FPS = 9.0
+# 第几帧算「手到位、东西进手」。吸附的飞行时长**由它推出来**，
+# 这样「东西到手」和「手抬到那一格」永远是同一帧 —— 不再各算各的时间。
+PICKUP_GRAB = 2
+# 到手之后手举着东西定格多久，然后才消失回 idle
+PICKUP_TAKE = 0.10
 
 FONT_CANDIDATES = [
     r"C:\Windows\Fonts\msyh.ttc",
@@ -842,49 +850,77 @@ class DeskPet:
         return self._hand_at(self.CLIPS["eat"][0][0], iw, ih)
 
     def _start_pickup(self, dot):
-        """把掉落物吸到手里：从原地沿直线飞到手中，到手后攥 PICKUP_HOLD 秒才消失。"""
+        """伸手把地上的东西抓到手里。
+
+        时机是**预判**好的，不是「一掉就扑」：
+          · 动作从腰侧(24)抬手，到 PICKUP_GRAB 那一帧(22)手正好落在东西上；
+          · 飞行的总时长就是「到那一帧要多久」，所以东西进手和手抬到位
+            是同一次重绘，不会一个先到、一个后到；
+          · 到手之后东西**跟着手走**（每帧按当前帧的手心重算位置），
+            动作收完才收进兜，看起来是真的拿在手里。
+        """
         if getattr(dot, "in_flight", False) or dot not in self.loot:
             return
+        if self._flying:                          # 上一件还没收完，排在后面
+            return
+        if self.mode == "pickup":                 # 动作已经在放了，别叠第二次
+            return
+        if time.time() - getattr(dot, "born", 0.0) < PICKUP_ARM:
+            return                                # 刚落地，先让它停稳
         dot.in_flight = True
         if dot is self.loot_target:
             self.loot_target = None
-        # 吸东西的时候先站住，别一边走一边追手，看着会飘
-        if self.mode in ("walk", "run"):
-            self.set_mode("idle")
-        hx, hy = self._hand_anchor(dot.size, dot.size)
+        clip_len = len(PICKUP_CLIP) / PICKUP_FPS
+        # 动作播完停在抓取帧（手举着东西）再定格 PICKUP_TAKE，然后才回 idle
+        self.set_mode("pickup", clip_len + PICKUP_TAKE)
+        # 瞄的是「抓取帧」那只手，不是站立时腰侧那一点
+        hx, hy = self._hand_at(PICKUP_CLIP[PICKUP_GRAB], dot.size, dot.size)
         x1 = self.x + hx - dot.size / 2      # 掉落物窗口的左上角
         y1 = self.y + hy - dot.size / 2
-        dist = math.hypot(x1 - dot.x, y1 - dot.y)
-        dur = max(PICKUP_FLY[0], min(PICKUP_FLY[1], dist * PICKUP_FLY_PER_PX))
+        dur = PICKUP_GRAB / PICKUP_FPS
         self._flying.append({"dot": dot, "x0": dot.x, "y0": dot.y,
-                             "x1": x1, "y1": y1, "t0": time.perf_counter(),
-                             "dur": dur, "hold": 0.0})
+                             "t0": time.perf_counter(), "dur": dur,
+                             "grab": None, "release": None})
+
+    def _hold_in_hand(self, dot):
+        """到手之后：每帧把东西摆到「当前这一帧」的手心上，跟着手动。"""
+        t = time.perf_counter()
+        seq = self.CLIPS["pickup"][0]
+        frame = seq[self._clip_pos(t, "pickup")] if self.mode == "pickup" else seq[-1]
+        hx, hy = self._hand_at(frame, dot.size, dot.size)
+        dot.move_to(self.x + hx - dot.size / 2, self.y + hy - dot.size / 2)
 
     def _tick_pickups(self, t):
-        """推进吸附飞行：先直线加速飞到手心，攥住了再放掉。"""
+        """推进吸附飞行：先直线加速飞到手心，然后拿在手上跟一会儿。"""
         if not self._flying:
             return
+        grab_frame = self.CLIPS["pickup"][0][PICKUP_GRAB]
+        clip_len = len(PICKUP_CLIP) / PICKUP_FPS
         keep = []
         for f in self._flying:
             dot = f["dot"]
             if dot not in self.loot:      # 飞行途中被清掉了（超时 / 被顶掉）就别再动它
                 continue
-            if f["hold"]:
-                if t - f["hold"] >= PICKUP_HOLD:
-                    self._finish_pickup(dot)
-                else:
+            if f["grab"] is None:
+                k = (t - f["t0"]) / f["dur"]
+                if k < 1.0:
+                    hx, hy = self._hand_at(grab_frame, dot.size, dot.size)
+                    tx = self.x + hx - dot.size / 2
+                    ty = self.y + hy - dot.size / 2
+                    e = k * k             # 起手慢、到手快，像被吸过去，不是匀速平移
+                    dot.move_to(f["x0"] + (tx - f["x0"]) * e,
+                                f["y0"] + (ty - f["y0"]) * e)
                     keep.append(f)
-                continue
-            k = (t - f["t0"]) / f["dur"]
-            if k >= 1.0:
-                dot.move_to(f["x1"], f["y1"])
-                f["hold"] = t
+                    continue
+                # 这一刻：手抬到抓取帧，东西同时到手
+                f["grab"] = t
+                # 举着东西定格到动作末尾，和 mode 回 idle 同一时刻收掉
+                f["release"] = f["t0"] + clip_len + PICKUP_TAKE
+            self._hold_in_hand(dot)
+            if t >= f["release"]:
+                self._finish_pickup(dot)
+            else:
                 keep.append(f)
-                continue
-            e = k * k                     # 起手慢、到手快，像被吸过去，不是匀速平移
-            dot.move_to(f["x0"] + (f["x1"] - f["x0"]) * e,
-                        f["y0"] + (f["y1"] - f["y0"]) * e)
-            keep.append(f)
         self._flying = keep
 
     def _finish_pickup(self, dot):
@@ -926,15 +962,24 @@ class DeskPet:
         return best, bestd
 
     def _check_pickup(self):
-        """走到手边（约 0.55 个身位）才吸过来，太远不触发。"""
+        """走到手边（约 0.55 个身位）才伸手，且一次只捡最近的一件。
+
+        以前是把范围内所有东西同时启动吸附：掉三个金币会一起飞，
+        一次抬手收三件，动作和物品对不上。现在串行 —— 捡完一件
+        才轮到下一件，每件都有自己的伸手动作。
+        """
         w, _h = self._win_size()
         cx = self.x + w / 2
         reach = max(w * PICKUP_REACH, 38.0 * self.ui)
-        for dot in list(self.loot):
+        best, bestd = None, 1e9
+        for dot in self.loot:
             if dot.in_flight:
                 continue
-            if abs(dot.x + dot.size / 2 - cx) < reach:
-                self._start_pickup(dot)
+            d = abs(dot.x + dot.size / 2 - cx)
+            if d < reach and d < bestd:
+                best, bestd = dot, d
+        if best is not None:
+            self._start_pickup(best)
 
     def _go_loot(self):
         """挑最近的一件掉落物走过去；走不到（贴边）就隔几秒再试。"""
@@ -1662,6 +1707,9 @@ class DeskPet:
         # 射箭：持弓定格在胸前(22)，举 0.52 秒等箭出去。
         # 只能用同一帧：弓的锚点按帧号查表，帧一变弓就跟着跳一格，看着像弓在抖。
         "attack": ([22], 1.0, False, _pose_none),
+        # 捡东西：伸手 → 抬 → 抓 → 收。飞行时长按 PICKUP_GRAB 那一帧倒推，
+        # 所以「东西进手」和「手抬到位」是同一帧（改帧率/帧号见顶部常量）
+        "pickup": (list(PICKUP_CLIP), PICKUP_FPS, False, _pose_none),
         "land":  ([0] * 6, 20.0, False, _pose_land),
         "transform": ([0] * 8, 16.0, False, _pose_transform),
     }
@@ -1700,6 +1748,15 @@ class DeskPet:
             self.clips[key] = img
         return img
 
+    def _clip_pos(self, t, mode=None):
+        """当前动作播到第几个（列表下标）。**只在这里算，别的地方别重写公式。**"""
+        m = mode or (self.mode if self.mode in self.CLIPS else "idle")
+        if m not in self.CLIPS:
+            m = "idle"
+        seq, fps, loop, _poser = self.CLIPS[m]
+        idx = int((t - self.mode_t0) * fps)
+        return idx % len(seq) if loop else min(idx, len(seq) - 1)
+
     def _frame_for(self, t):
         """当前应显示的帧。"""
         m = self.mode
@@ -1711,9 +1768,7 @@ class DeskPet:
                 and time.time() - self.hover_since > 0.15):
             return self._single("hover", self.HOVER_POSE)
         frames, fps, loop = self._clip(m)
-        idx = int((t - self.mode_t0) * fps)
-        idx = idx % len(frames) if loop else min(idx, len(frames) - 1)
-        return frames[idx]
+        return frames[self._clip_pos(t, m)]
 
     # ------------------------------------------------------------------ #
     # 粒子
@@ -1920,7 +1975,7 @@ class DeskPet:
             if t - self.mode_t0 > 0.26:
                 self.set_mode("idle")
                 self.next_wander = time.time() + random.uniform(5, 12)
-        elif m in ("sleep", "eat", "pet", "transform", "roll", "curl", "attack"):
+        elif m in ("sleep", "eat", "pet", "transform", "roll", "curl", "attack", "pickup"):
             if self.mode_until and t > self.mode_until:
                 self.set_mode("idle")
             elif m == "sleep" and random.random() < 0.06:
