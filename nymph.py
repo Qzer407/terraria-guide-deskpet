@@ -193,6 +193,8 @@ class NymphEvent:
         self.anim = 0.0
         self._gored = False
         self._dropped = False
+        self.home_x = pet.x        # 走位围着出发位置，不会一路退到屏幕边
+        self.kite_cd = 0.0
 
         self.canvas.delete("all")
         self.item = self.canvas.create_image(self.x - self.vl, self.ground - self.vt,
@@ -313,7 +315,8 @@ class NymphEvent:
         pet = self.pet
         w, h = pet._win_size()
         cx = pet.x + w / 2.0
-        near = abs(cx - self.x) < TRIGGER * pet.ui
+        gap = abs(cx - self.x)
+        near = gap < TRIGGER * pet.ui
         on_ground = pet.mode in ("idle", "walk", "run", "land", "attack", "pet") and pet.perch is None
         # 一个人在那儿发抖：小幅呼吸 + 左右轻晃，别像贴纸一样钉着
         self.squash = 1.0 + 0.012 * math.sin(age * 3.4)
@@ -322,6 +325,10 @@ class NymphEvent:
             pet.face_to(self.x)
             self._set_state("transform")
             return
+        # 向导看见有人蹲在那儿，会自己走过去看 —— 走的过程里一进 TRIGGER 就变身，
+        # 所以这里只管朝她走，不用自己判断停在哪
+        if not near and not pet.takeover and on_ground:
+            pet.walk_to(self.x - w / 2.0, min_gap=6.0)
         if age > WAIT_LIFE:
             self._set_state("leave")
 
@@ -366,6 +373,20 @@ class NymphEvent:
                 pet.hit_by_slime(self.x - cx)
             self._burst(3)
 
+        # ---- 走位：她贴到身前，就往另一侧散步挪半步（和打史莱姆一个路数）----
+        # 向导散步 73px/s、宁芙 146px/s，逃不掉，但「边打边退」比站着挨撞像玩家。
+        if (not pet.takeover and gap < w * 0.45 and t >= self.kite_cd
+                and pet.mode not in ("drag", "fall", "eat")):
+            away = -1.0 if self.x >= cx else 1.0
+            # 出发点那边飘太远就往回走
+            drift = pet.x - self.home_x
+            if abs(drift) > w * 1.1 and abs(drift + away * w * 0.55) > abs(drift):
+                away = -away
+            if pet.walk_to(pet.x + away * w * 0.55):
+                self.kite_cd = t + 1.1
+            else:
+                self.kite_cd = t + 0.5
+
         # 别穿到屏幕外
         pad = 30 * pet.ui
         self.x = max(self.vl + pad, min(self.x, self.vl + self.vw - pad))
@@ -379,7 +400,9 @@ class NymphEvent:
         if pet.takeover:
             self.pending = None
         elif pet.mode in ("idle", "walk", "run", "attack") and t >= self.next_shot:
-            if abs(dx) < max(240 * pet.ui, w * 1.6):
+            # 射程和打史莱姆用同一个（battle 里 max(150, 史莱姆宽*3.4)）：以前是 240*ui≈300px，
+            # 隔着两个多身位就开始放箭，和史莱姆那边的手感对不上
+            if abs(dx) < max(150.0, w * 1.9):
                 pet.face_to(self.x)
                 pet.set_mode("attack", 0.52)
                 self.pending = t + 0.17

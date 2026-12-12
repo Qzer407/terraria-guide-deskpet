@@ -45,12 +45,21 @@ def main():
     coins0 = p.coins
     check_true("事件能启动", ev.start() or ev.active)
 
-    # 主动凑过去：原版是「玩家走近才变身」，这里把向导挪到女孩身边
-    p.x = max(60.0, ev.x - 120)
+    # 女孩在远处出现，向导看见会自己走过去看 —— 走的过程里一进 TRIGGER 就变身。
+    # 这里不手动挪 p.x，纯靠主循环驱动，量的是「有没有真的走过去」。
+    cx = p.x + p._win_size()[0] / 2.0
+    d0 = abs(ev.x - cx)
+    dmin = d0
     t0 = time.perf_counter()
-    while ev.state != "fight" and time.perf_counter() - t0 < 5.0:
+    while ev.state not in ("fight", "die", "done") and time.perf_counter() - t0 < 14.0:
         p.root.update()
-        time.sleep(0.004)
+        time.sleep(0.002)
+        cx = p.x + p._win_size()[0] / 2.0
+        dmin = min(dmin, abs(ev.x - cx))
+    dt_walk = time.perf_counter() - t0
+    info("靠近", "初始 %.0f px -> 最近 %.0f px，走了 %.1fs（变身线 %.0f px）"
+         % (d0, dmin, dt_walk, nymph.TRIGGER * p.ui))
+    check_true("向导自己走过去", d0 - dmin > 100, "只缩了近 %.0f px" % (d0 - dmin))
     check_true("靠近触发变身", ev.state in ("fight", "die", "done"), "状态 %s" % ev.state)
 
     # ---- 追击速度：只量「还离得远」的那一段，贴到身上就会被 gap 钳住 ----

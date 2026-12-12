@@ -713,20 +713,27 @@ class DeskPet:
         self.set_mode("land", 0.28)
         self.mood = max(0.0, self.mood - 1.2)
 
-    def flee_to(self, tx):
-        """被史莱姆逼着挪位置：散步速度走过去（不跑，跑起来太急）。"""
+    def walk_to(self, tx, min_gap: float = 24.0):
+        """散步速度走到 tx（窗口左边缘坐标）。走位、凑近迷失女孩都用它。
+
+        min_gap 是「差这么点就不走了」的死区，防止在目标点附近来回抖。
+        """
         if self.mode in ("drag", "fall", "eat"):
             return False
         w = self._win_size()[0]
         vl, vt, vr, vb = virtual_screen()
         tx = max(vl + 8, min(tx, vr - w - 8))
-        if abs(tx - self.x) < 24:
+        if abs(tx - self.x) < min_gap:
             return False
         self.target_x = tx
         self.dir = 1 if tx > self.x else -1
         self._fleeing = True
         self.set_mode("walk")
         return True
+
+    def flee_to(self, tx):
+        """被史莱姆逼着挪位置：散步速度走过去（不跑，跑起来太急）。"""
+        return self.walk_to(tx)
 
     def cheer(self):
         """打赢了，挥挥手。"""
