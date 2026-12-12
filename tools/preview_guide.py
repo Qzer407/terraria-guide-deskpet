@@ -35,7 +35,9 @@ for r, (name, poses) in enumerate(rows):
         x = 80 + c * CELL_W + (CELL_W - img.width) // 2
         sheet.alpha_composite(img, (x, y0))
 
-sheet.convert("RGB").save(os.path.join(ROOT, "_guide_actions.png"))
+OUT = os.path.join(ROOT, "docs", "tools")
+os.makedirs(OUT, exist_ok=True)
+sheet.convert("RGB").save(os.path.join(OUT, "guide_actions.png"))
 
 sizes = [("芝麻", 62), ("袖珍", 100), ("迷你", 134), ("小", 172), ("中", 240)]
 sc = Image.new("RGBA", (sum(s + 40 for _, s in sizes), 300), BG)
@@ -44,5 +46,5 @@ for nm, s in sizes:
     img = pet_art.render(size=s, frame_index=0)
     sc.alpha_composite(img, (x, 290 - img.height))
     x += s + 40
-sc.convert("RGB").save(os.path.join(ROOT, "_guide_sizes.png"))
+sc.convert("RGB").save(os.path.join(OUT, "guide_sizes.png"))
 print("ok")

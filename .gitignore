@@ -14,8 +14,11 @@ _crop_*.png
 _raw_*.png
 _demo_*.png
 _slime_*.png
-_guide_frames.png
+_guide_*.png
 _arrow_*.png
 
 # 个人存档（不随仓库走）
 state.json
+
+# 工具脚本的产物（可随时重新生成）
+docs/tools/
