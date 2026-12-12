@@ -173,12 +173,10 @@ class BattleScene:
             self.particles.step(dt, ground)
             return
 
-        if pet.mode in ("drag", "fall"):
-            # 被抓起来 / 正在往下掉：怪定住等你落地，别把整场戏拆了。
-            # 以前这里 stop()，人一拖动怪就凭空消失、放下来也不再出现。
-            mob.draw()
-            return
-
+        # 怪和向导是两套东西：人被拎起来、人在下坠，都跟怪的节奏无关。
+        # 以前这里 `if pet.mode in ("drag","fall"): self.stop()`，等于「一拖动
+        # 整场戏就散场」；后来改成早退，又变成怪物定格。现在照常推进，
+        # 只是 `GuideFighter.can_act` 会闭嘴 —— 人在被拖着，当然不该自己动。
         # 运动 + 行为（撞人 / 掉东西 / 碎块）全在 mob.step 里，
         # 这一层不再判断「有没有碰到向导」
         mob.step(dt, now)

@@ -157,9 +157,9 @@ class NymphEvent:
             return
         pet = self.pet
         try:
-            if pet.mode in ("drag", "fall"):
-                self.stop()
-                return
+            # 人被拎起来 / 在下坠，跟这一场戏没关系：以前这里直接 stop()，
+            # 一拖动迷失女孩就整场消失。她自己该抖就抖、该追就追，
+            # 只是 `GuideFighter.can_act` 在拖拽期间会闭嘴不出手。
             if not self.stage.exists():
                 self.stop()
                 return

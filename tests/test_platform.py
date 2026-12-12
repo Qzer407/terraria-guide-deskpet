@@ -108,6 +108,50 @@ def main():
         time.sleep(0.02)
     check_true("放下后怪继续", b.active and b.mob is not None,
                "active=%s mob=%s" % (b.active, b.mob is not None))
+    b.stop()
+
+    # --- 9. 按 S 下来：不能落一帧又被同一块平台接住 ---
+    appmod.window_rect = lambda hwnd: PLAT_A if hwnd == FAKE_A else None
+    p._perch_candidates = lambda: []
+    p.perch = {"hwnd": FAKE_A, "rect": PLAT_A, "until": time.time() + 60}
+    p.x = 300.0
+    p.y = float(PLAT_A[1] - h)
+    p.set_mode("idle")
+    p.takeover = True
+    p.keys.clear()
+    p._down_queued = True
+    t1 = time.perf_counter()
+    while time.perf_counter() - t1 < 0.3:
+        p.root.update()
+        time.sleep(0.004)
+    check_true("按 S 真的开始下落", p.perch is None and p.mode in ("fall", "land"),
+               "mode=%s perch=%s" % (p.mode, p.perch and p.perch["hwnd"]))
+    t2 = time.perf_counter()
+    while p.mode in ("fall", "land") and time.perf_counter() - t2 < 3.0:
+        p.root.update()
+        time.sleep(0.004)
+    check("按 S 落到地面不回弹", p._ground_y(), p.y, 6.0, "px",
+          "mode=%s" % p.mode)
+    p.takeover = False
+    appmod.window_rect = REAL_WINDOW_RECT
+
+    # --- 10. 跳过界落到平台：以前只在落回原地那一帧问一次，永远判不到 ---
+    from deskpet import config as og     # noqa: E402
+    p.perch = None
+    p.y = float(p._ground_y())
+    top_j = p.stand_feet() - 14.0      # 只有 14px 高：跳高（约 20px）之内，一定够得着
+    PLAT_J = (200, int(top_j), 900, int(top_j + 40))
+    appmod.window_rect = lambda hwnd: PLAT_J if hwnd == FAKE_A else None
+    p._perch_candidates = lambda: [(FAKE_A, PLAT_J)]
+    p._start_jump()
+    t3 = time.perf_counter()
+    while p.mode == "jump" and time.perf_counter() - t3 < 2.0:
+        p.root.update()
+        time.sleep(0.004)
+    check_true("跳过界会落到平台上", p.perch is not None,
+               "perch=%s mode=%s 跳高=%.1f" % (p.perch and p.perch["hwnd"], p.mode,
+                                               og.v(og.JUMP_V_EQ, p.zoom)))
+    check("落到平台脚贴顶边", top_j, p.y + h, 2.0, "px")
 
     close(p)
 

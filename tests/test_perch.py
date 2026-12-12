@@ -47,7 +47,11 @@ def main_():
     check_true("站上去不会立刻掉下来", p.perch is not None,
                "perch=%s" % (p.perch and p.perch["hwnd"]))
     feet = p.y + h
-    check("脚踩在任务栏顶边", t, feet, 3.0, "px", "误差来自平滑跟随")
+    # 任务栏的 rect 会变（弹出面板 / 悬停时它会临时长高），所以拿「此刻」的顶边比，
+    # 而不是开头读到的那个 t
+    from deskpet.app import window_rect
+    now_rect = window_rect(tb) or (l, t, r, b)
+    check("脚踩在任务栏顶边", float(now_rect[1]), feet, 3.0, "px", "误差来自平滑跟随")
 
     # --- 接管时按 S：从平台上下去 ---
     p.takeover = True

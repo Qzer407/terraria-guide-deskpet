@@ -441,6 +441,7 @@ class DeskPet:
         self.next_shot = 0.0
         self._jump_queued = False
         self._down_queued = False    # 接管时按 S：从平台上下去
+        self._ignore_land = None     # (hwnd, 顶边, 截止时间)：刚按 S 下来的那块平台
         self._click = None
         self.hook = input_hook.InputHook(self._on_key, self._on_click)
 
@@ -521,9 +522,22 @@ class DeskPet:
         跨过就踩上去，返回 True。
         """
         cx = self.x + self._win_size()[0] / 2.0
+        # 刚从这块平台上按 S 下来：脚正好贴着它的顶边，不排除掉的话
+        # 下一帧就会被判成「又踩住了」，人原地不动、只在原地冒灰
+        skip = None
+        ig = self._ignore_land
+        if ig is not None:
+            if time.time() > ig[2]:
+                self._ignore_land = None
+            elif prev_feet <= ig[1] + 2.0:
+                skip = ig[0]
+            else:
+                self._ignore_land = None
         best = None
         for hwnd, (l, tt, r, b) in self._perch_candidates():
             if self.perch and hwnd == self.perch["hwnd"]:
+                continue
+            if hwnd == skip:
                 continue
             if not (l <= cx <= r):
                 continue
@@ -534,6 +548,7 @@ class DeskPet:
             return False
         hwnd, tt, rect = best
         h = self._win_size()[1]
+        self._ignore_land = None            # 踩到别处了，刚离开的那块不用再记
         self.perch = {"hwnd": hwnd, "rect": rect,
                       "until": time.time() + random.uniform(25, 55)}
         self.y = float(tt - h)
@@ -799,8 +814,8 @@ class DeskPet:
 
         min_gap 是「差这么点就不走了」的死区，防止在目标点附近来回抖。
         """
-        if self.mode in ("drag", "fall", "eat"):
-            return False
+        if self.dragging or self.mode in ("drag", "fall", "eat"):
+            return False      # 玩家正拎着它：任何 AI 想让它走都不算数
         w = self._win_size()[0]
         vl, vt, vr, vb = virtual_screen()
         tx = max(vl + 8, min(tx, vr - w - 8))
@@ -1030,12 +1045,20 @@ class DeskPet:
         self.coins += 100
         self.mood = min(100.0, self.mood + 4.0)
 
+    def _same_level(self, dot, tol: float = 40.0) -> bool:
+        """这件掉落物是不是掉在「我脚下这条线」上。
+
+        以前只比水平距离：人站在窗口上，地面上那枚硬币横向正好在脚边，
+        也会被判成「够得着」，于是伸手去抓一个二十几层楼下的东西。
+        """
+        return abs((dot.base_y + dot.size) - self.stand_feet()) <= tol * self.ui
+
     def _nearest_loot(self):
         w, _h = self._win_size()
         cx = self.x + w / 2
         best, bestd = None, 1e9
         for dot in self.loot:
-            if dot.in_flight:
+            if dot.in_flight or not self._same_level(dot):
                 continue
             d = abs(dot.x + dot.size / 2 - cx)
             if d < bestd:
@@ -1054,7 +1077,7 @@ class DeskPet:
         reach = max(w * PICKUP_REACH, 38.0 * self.ui)
         best, bestd = None, 1e9
         for dot in self.loot:
-            if dot.in_flight:
+            if dot.in_flight or not self._same_level(dot):
                 continue
             d = abs(dot.x + dot.size / 2 - cx)
             if d < reach and d < bestd:
@@ -1072,6 +1095,11 @@ class DeskPet:
         w, _h = self._win_size()
         vl, vt, vr, vb = virtual_screen()
         tx = max(vl + 6, min(dot.x + dot.size / 2 - w / 2, vr - w - 6))
+        # 站在窗口 / 任务栏上时只在平台范围内挪：为了一枚硬币走出边缘会直接掉下去
+        if self.perch is not None:
+            rect = window_rect(self.perch["hwnd"])
+            if rect is not None:
+                tx = max(rect[0] + 2, min(tx, rect[2] - w - 2))
         if abs(tx - self.x) < 4:
             self._start_pickup(dot)
             return
@@ -1303,6 +1331,12 @@ class DeskPet:
             messagebox.showinfo("跳上窗口", self._perch_reason or "没找到能站的窗口。")
 
     def _hop_down(self):
+        if self.perch is not None:
+            rect = window_rect(self.perch["hwnd"])
+            top = float(rect[1]) if rect else float(self.y + self._win_size()[1])
+            # 记一下「刚离开哪块平台」：下一帧开始下落时脚正好贴在它顶边上，
+            # 不排除掉就会立刻又被判成「踩住了」
+            self._ignore_land = (self.perch["hwnd"], top, time.time() + 0.8)
         self.perch = None
         self._hop = None
         if self.mode not in ("drag", "fall"):
@@ -1415,7 +1449,8 @@ class DeskPet:
 
     def _start_jump(self):
         self.jz = 0.0
-        # 原版基础跳高 6.27 格 = 100.33 游戏像素，换算成等效初速（见 original.py）
+        self._ignore_land = None      # 主动跳：上一块平台照样能落回去
+        # 原版基础跳高 6.27 格 = 100.33 游戏像素，换算成等效初速度（见 original.py）
         self.jv = og.v(og.JUMP_V_EQ, self.zoom)
         self.set_mode("jump")
 
@@ -1548,6 +1583,12 @@ class DeskPet:
                 # 跳过界的时候正好落在一块标题栏 / 任务栏上就踩住它
                 if self._try_land_platform(prev_feet, ground_y + h):
                     landed_other = True
+                self.set_mode("land", 0.18)
+            elif self.jv < 0.0 and self._try_land_platform(prev_feet, ground_y - self.jz + h):
+                # 上升穿过平台、下落时踩到：就地站住
+                self.jz = 0.0
+                self.jv = 0.0
+                landed_other = True
                 self.set_mode("land", 0.18)
 
         if self._click is not None:
@@ -2035,6 +2076,11 @@ class DeskPet:
             self.next_blink = time.time() + random.uniform(2.2, 6.5)
 
         # ---- 状态机 ----
+        # 鼠标按在它身上就是拖：别的分支这时一律不许抢位置。
+        # 以前只靠 on_drag 设一次 "drag"，鼠标不动的那几帧会被 walk（AI 回的指令）
+        # 顶掉，y 又被往地面上拽 —— 看着就是拖着的向导上下闪。
+        if self.dragging and self.mode != "drag":
+            self.set_mode("drag")
         m = self.mode
         fighting = self.battle.active or self.event.active
         if self._hop is not None:
@@ -2042,8 +2088,10 @@ class DeskPet:
         elif self.takeover:
             self._tick_takeover(t, dt, ground_y)
         elif m == "idle":
-            # 地上有东西就先捡东西，捡完了才轮到自己瞎逛
-            if (self.loot and not self.dragging and not fighting and not self.perch
+            # 地上有东西就先捡东西，捡完了才轮到自己瞎逛。
+            # 站在平台上也算：同一层掉的战利品凭什么不捡（以前 `not self.perch`
+            # 把整个平台上的人都排除在外，打赢了钱就躺在脚边没人要）
+            if (self.loot and not self.dragging and not fighting
                     and not self.follow and not self.takeover):
                 self._go_loot()
             # 隔一阵子跳到前台窗口的标题栏上站一会儿（AUTO_PERCH 关着就只剩菜单手动触发）
@@ -2128,7 +2176,16 @@ class DeskPet:
                     self.y = ground_y
                 self.set_mode("land", 0.2)
             else:
-                self.y = ground_y - self.jz
+                new_y = ground_y - self.jz
+                # 下落途中跨过某块平台的顶边就地站住。以前只在「跳回原地」那一刻
+                # 问一次，跳上窗口标题栏这种半路能踩的，永远判不到 —— 看着就是
+                # 「跳上去了又掉下来」。
+                if self.jv < 0.0 and self._try_land_platform(prev_feet, new_y + h):
+                    self.jz = 0.0
+                    self.jv = 0.0
+                    self.set_mode("land", 0.2)
+                else:
+                    self.y = new_y
             self._place()
         elif m == "land":
             if t - self.mode_t0 > 0.26:
@@ -2201,7 +2258,10 @@ class DeskPet:
         # ---- 掉落物：浮动、超时清理、顺手捡 ----
         self._tick_loot(t)
         self._tick_pickups(t)          # 吸附飞行每帧都要走，别跟着 _tick_loot 的 0.1s 节流
-        if self.loot and not self.dragging and self.mode in ("idle", "walk", "run", "land"):
+        if self.loot and not self.dragging and not fighting \
+                and self.mode in ("idle", "walk", "run", "land"):
+            # 打着的时候不弯腰捡钱：以前这一句让「最后一箭正好在脚边」的硬币
+            # 在战斗中就被顺手收走，收尾就看不到「先捡再挥」了（测试也随机翻车）
             self._check_pickup()
         self._tick_cheer(t)            # 打赢的挥手排在拾取后面，捡完才挥
 
