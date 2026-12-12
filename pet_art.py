@@ -27,10 +27,13 @@ BOW_PATH = os.path.join(ASSETS, "source", "wooden_bow.png")
 APPLE_PATH = os.path.join(ASSETS, "source", "apple.png")
 LOOT_PATHS = {
     "coin": os.path.join(ASSETS, "source", "copper_coin.png"),
+    "coin_silver": os.path.join(ASSETS, "source", "coin_silver.png"),
+    "coin_gold": os.path.join(ASSETS, "source", "coin_gold.png"),
 }
 
 FW, FH = 40, 56
 N_FRAMES = 26
+BOW_SRC_H = 32          # 木弓源图高（16x32），按原版「道具与角色同像素密度」直接换算
 
 FORMS = {
     "ash": dict(name="向导", label="向导"),
@@ -149,14 +152,15 @@ def render(
     canvas.alpha_composite(img, (x, y))
 
     if bow:
-        # 弓举在身前那只手上，和精灵帧一起镜像
-        bh = max(8, int(img.height * 0.38))
+        # 原版做法：道具和角色用同一个像素密度（弓源图 16x32，身高三帧高 56），
+        # 锚点是手心 —— 弓的中心压在拳头上，而不是按固定偏移挂在腰侧。
+        bh = max(8, int(round(BOW_SRC_H * (img.height / float(FH)))))
         bim = bow_image(bh, flip)
-        sign = 1 if flip else -1
-        hx = x + img.width // 2 + sign * int(img.width * 0.29)
-        hy = y + int(img.height * 0.62)
-        bx = hx - bim.width // 2
-        by = hy - bim.height // 2
+        hxn, hyn = hand_tip(frame_index)
+        if flip:
+            hxn = 1.0 - hxn
+        bx = int(round(hxn * size - bim.width / 2))
+        by = int(round(hyn * size - bim.height / 2))
         bx = max(0, min(bx, size - bim.width))
         by = max(0, min(by, size - bim.height))
         canvas.alpha_composite(bim, (bx, by))

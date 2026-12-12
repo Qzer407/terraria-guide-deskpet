@@ -27,6 +27,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageTk
 
 import battle
 import input_hook
+import nymph
 import pet_art
 
 APP_NAME = "向导桌宠"
@@ -52,13 +53,36 @@ SIZES = {"芝麻": 0.26, "袖珍": 0.42, "迷你": 0.56, "小": 0.72, "中": 1.0
 BATTLE_FIRST = (10.0, 25.0)     # 刚启动多久来第一只
 BATTLE_GAP = (40.0, 100.0)      # 之后每两只之间
 
+# 迷失女孩事件的间隔（和史莱姆共用一个池子，谁先到时间谁上）
+EVENT_FIRST = (90.0, 180.0)
+EVENT_GAP = (180.0, 420.0)
+
 # 跟随鼠标时的步态门限（屏幕像素）：太远就跑，够近了走回去，中间留迟滞
 FOLLOW_RUN_GAP = 300.0
 FOLLOW_WALK_GAP = 200.0
 
+# 拖到窗口顶边松手时，脚底离顶边多近算「落在上面了」（屏幕像素，会乘 ui）
+ATTACH_TOL = 64.0
+
+# 自动跳窗口（自己随机跑别人标题栏上站着）：关掉，只在菜单里手动触发
+AUTO_PERCH = False
+
+# 掉落的加速度（px/s²，会乘 ui）。以前按「每帧加固定像素」写，掉下来一闪就到底；
+# 现在按时间积分，并且限一个终端速度，不然从屏幕顶上掉下来会越掉越快、后半段糊成一条线
+FALL_GRAVITY = 1500.0
+FALL_MAX_VY = 750.0
+
 # 掉落物：最多留几件、多久没人捡就消失
 LOOT_MAX = 6
 LOOT_LIFE = 120.0
+
+# 走过去捡的距离：原来只认 16px×ui，得贴脸才捡；现在离这么远就把它吸过来
+PICKUP_RADIUS = 150.0
+# 吸到手里之后先攥住多久再消失
+PICKUP_HOLD = 0.10
+# 吸附飞行的时长：(最短, 最长) 秒，以及每像素摊多少秒
+PICKUP_FLY = (0.12, 0.28)
+PICKUP_FLY_PER_PX = 0.0008
 
 FONT_CANDIDATES = [
     r"C:\Windows\Fonts\msyh.ttc",
@@ -243,6 +267,7 @@ class LootDot:
         self.y = float(y)
         self.base_y = float(y)
         self.born = time.time()
+        self.in_flight = False      # 正被吸向手里：位置交给 _tick_pickups，别在 _tick_loot 里抖
         self.win = tk.Toplevel(root)
         self.win.overrideredirect(True)
         self.win.attributes("-topmost", True)
@@ -382,6 +407,14 @@ class DeskPet:
         self.loot_target = None
         self.next_loot_at = 0.0
         self._loot_tick = 0.0
+        self._flying = []           # 正在被吸向手里的掉落物（吸附飞行）
+        # 掉落物种类 → 到手之后的结算。加新掉落物：这里加一行 + pet_art.loot_image 加图标，
+        # 吸附动画是共用的，不用动
+        self._loot_take = {
+            "coin": self._take_coin,
+            "coin_silver": self._take_silver,
+            "coin_gold": self._take_gold,
+        }
         self.coins = int(state.get("coins", 0))
 
         # 站到窗口标题栏上：perch 是当前站着的窗口，_hop 是一次跳跃的插值
@@ -404,6 +437,11 @@ class DeskPet:
         self.battle = battle.BattleScene(self)
         self.battle_on = bool(state.get("battle_on", True))
         self.next_battle = time.time() + random.uniform(*BATTLE_FIRST)
+
+        # 随机事件：迷失女孩（靠近就变身成宁芙，只能近战）
+        self.event = nymph.NymphEvent(self)
+        self.event_on = bool(state.get("event_on", True))
+        self.next_event = time.time() + random.uniform(*EVENT_FIRST)
 
         # 数值
         self.hunger = float(state.get("hunger", 80))
@@ -488,6 +526,11 @@ class DeskPet:
         self.battle_var = tk.BooleanVar(value=self.battle_on)
         evt_menu.add_checkbutton(label="随机刷新史莱姆", variable=self.battle_var,
                                  command=self._toggle_battle)
+        evt_menu.add_separator()
+        evt_menu.add_command(label="叫迷失女孩来", command=self.summon_lost_girl)
+        self.event_var = tk.BooleanVar(value=self.event_on)
+        evt_menu.add_checkbutton(label="随机刷新迷失女孩", variable=self.event_var,
+                                 command=self._toggle_event)
         self.menu.add_cascade(label="事件", menu=evt_menu)
 
         self.takeover_var = tk.BooleanVar(value=False)
@@ -601,15 +644,19 @@ class DeskPet:
             return
         # 甩出去会有一点初速度
         self.vy = 0.0
+        w, h = self._win_size()
+        feet = self.y + h
         # 拖着它的时候别把它从窗口上摘下来：只要还落在这个窗口上方，就掉回窗口顶边；
         # 拖远了才当真掉到地面
         if self.perch is not None:
             rect = window_rect(self.perch["hwnd"])
-            w, h = self._win_size()
-            feet = self.y + h
             if not rect or not (rect[0] - 40 <= self.x + w / 2 <= rect[2] + 40) \
                     or not (rect[1] - 420 <= feet <= rect[1] + 80):
                 self.perch = None
+        # 从桌面直接把它拎到某个窗口顶边上松手：脚底对上了就吸附上去，
+        # 不能一路掉回地面（以前只有「本来就在窗口上」才认，等于拖上去永远站不住）
+        if self.perch is None:
+            self._attach_under_feet(feet)
         self.set_mode("fall")
 
     # ------------------------------------------------------------------ #
@@ -672,10 +719,17 @@ class DeskPet:
         self.set_mode("pet", 1.1)
 
     # ---------------- 掉落物 ---------------- #
-    def drop_loot(self, sx, sy):
-        """史莱姆倒下的位置掉一枚原版铜币，等向导自己走过去捡。"""
-        kind = "coin"
-        size = int(max(14, 22 * self.zoom))
+    def drop_loot(self, sx, sy, kind="coin"):
+        """在 (sx, sy) 掉一件原版掉落物，等向导自己走过去捡。
+
+        kind 就是 pet_art.LOOT_PATHS 里的键：coin / coin_silver / coin_gold。
+        新种类要同时补 pet_art.LOOT_PATHS 的图标和 self._loot_take 的结算。
+        """
+        if kind not in pet_art.LOOT_PATHS:
+            kind = "coin"
+        # 银币、金币的原图更高一点，按同一基准缩放，看着才有大小差
+        base = {"coin": 22.0, "coin_silver": 24.0, "coin_gold": 26.0}.get(kind, 22.0)
+        size = int(max(14, base * self.zoom))
         photo = ImageTk.PhotoImage(pet_art.loot_image(kind, size))
         vl, vt, vr, vb = virtual_screen()
         x = max(vl + 6, min(sx - size / 2, vr - size - 6))
@@ -698,6 +752,10 @@ class DeskPet:
         self._loot_tick = t
         alive = []
         for dot in self.loot:
+            if dot.in_flight:
+                # 飞行中的位置由 _tick_pickups 算，这里别再用浮动去抢
+                alive.append(dot)
+                continue
             if time.time() - dot.born > LOOT_LIFE:
                 dot.destroy()
                 if dot is self.loot_target:
@@ -708,35 +766,122 @@ class DeskPet:
             alive.append(dot)
         self.loot = alive
 
-    def _pickup(self, dot):
-        """走过去捡起来：加数量、冒一下光点、心情涨一点。"""
-        if dot not in self.loot:
+    def _hand_at(self, frame, iw, ih):
+        """某一精灵帧上拳头的位置（中心点，画布坐标）。
+
+        归一化的拳头坐标由 pet_art.hand_tip() 按肤色像素质心算出来；
+        iw / ih 是「要握在手里的东西」的宽高，往手外侧让开半个、纵向坐在拳面之上，
+        这样手会露在东西底下，看着是真握着。
+        """
+        hx, hy = pet_art.hand_tip(frame)
+        sign = -1.0                     # 立绘朝左（dir<=0）时手在左边，镜像要翻
+        if self.dir > 0:
+            hx = 1.0 - hx
+            sign = 1.0
+        w, _h = self._win_size()
+        return hx * w + sign * iw * 0.18, hy * w - ih * 0.42 + HEADROOM * self.zoom
+
+    def _hand_anchor(self, iw, ih):
+        """「手里」在哪儿：吃苹果动画第 0 帧（手停在腰侧那帧）苹果出现的位置。
+
+        以后说「手里 / 手心」一律指这个锚点，换算别在别处重写（见 docs/手中锚点.md）。
+        """
+        return self._hand_at(self.CLIPS["eat"][0][0], iw, ih)
+
+    def _start_pickup(self, dot):
+        """把掉落物吸到手里：从原地沿直线飞到手中，到手后攥 PICKUP_HOLD 秒才消失。"""
+        if getattr(dot, "in_flight", False) or dot not in self.loot:
             return
-        self.loot.remove(dot)
+        dot.in_flight = True
+        if dot is self.loot_target:
+            self.loot_target = None
+        # 吸东西的时候先站住，别一边走一边追手，看着会飘
+        if self.mode in ("walk", "run"):
+            self.set_mode("idle")
+        hx, hy = self._hand_anchor(dot.size, dot.size)
+        x1 = self.x + hx - dot.size / 2      # 掉落物窗口的左上角
+        y1 = self.y + hy - dot.size / 2
+        dist = math.hypot(x1 - dot.x, y1 - dot.y)
+        dur = max(PICKUP_FLY[0], min(PICKUP_FLY[1], dist * PICKUP_FLY_PER_PX))
+        self._flying.append({"dot": dot, "x0": dot.x, "y0": dot.y,
+                             "x1": x1, "y1": y1, "t0": time.perf_counter(),
+                             "dur": dur, "hold": 0.0})
+
+    def _tick_pickups(self, t):
+        """推进吸附飞行：先直线加速飞到手心，攥住了再放掉。"""
+        if not self._flying:
+            return
+        keep = []
+        for f in self._flying:
+            dot = f["dot"]
+            if dot not in self.loot:      # 飞行途中被清掉了（超时 / 被顶掉）就别再动它
+                continue
+            if f["hold"]:
+                if t - f["hold"] >= PICKUP_HOLD:
+                    self._finish_pickup(dot)
+                else:
+                    keep.append(f)
+                continue
+            k = (t - f["t0"]) / f["dur"]
+            if k >= 1.0:
+                dot.move_to(f["x1"], f["y1"])
+                f["hold"] = t
+                keep.append(f)
+                continue
+            e = k * k                     # 起手慢、到手快，像被吸过去，不是匀速平移
+            dot.move_to(f["x0"] + (f["x1"] - f["x0"]) * e,
+                        f["y0"] + (f["y1"] - f["y0"]) * e)
+            keep.append(f)
+        self._flying = keep
+
+    def _finish_pickup(self, dot):
+        """到手了：收掉图标，按种类结算。"""
+        if dot in self.loot:
+            self.loot.remove(dot)
         dot.destroy()
         if dot is self.loot_target:
             self.loot_target = None
-        if dot.kind == "coin":
-            self.coins += 1
+        self._collect_loot(dot)
+
+    def _collect_loot(self, dot):
+        take = self._loot_take.get(dot.kind)
+        if take:
+            take(dot)
+
+    def _take_coin(self, dot):
+        self.coins += 1
         self.mood = min(100.0, self.mood + 0.8)
-        self.spawn_sparks(5)
+
+    def _take_silver(self, dot):
+        self.coins += 10
+        self.mood = min(100.0, self.mood + 2.0)
+
+    def _take_gold(self, dot):
+        self.coins += 100
+        self.mood = min(100.0, self.mood + 4.0)
 
     def _nearest_loot(self):
         w, _h = self._win_size()
         cx = self.x + w / 2
         best, bestd = None, 1e9
         for dot in self.loot:
+            if dot.in_flight:
+                continue
             d = abs(dot.x + dot.size / 2 - cx)
             if d < bestd:
                 best, bestd = dot, d
         return best, bestd
 
     def _check_pickup(self):
-        w, h = self._win_size()
+        """走近到 PICKUP_RADIUS 就不必再凑，直接吸过来。"""
+        w, _h = self._win_size()
         cx = self.x + w / 2
+        reach = max(PICKUP_RADIUS * self.ui, w * 0.2)
         for dot in list(self.loot):
-            if abs(dot.x + dot.size / 2 - cx) < max(16 * self.ui, w * 0.2):
-                self._pickup(dot)
+            if dot.in_flight:
+                continue
+            if abs(dot.x + dot.size / 2 - cx) < reach:
+                self._start_pickup(dot)
 
     def _go_loot(self):
         """挑最近的一件掉落物走过去；走不到（贴边）就隔几秒再试。"""
@@ -749,7 +894,7 @@ class DeskPet:
         vl, vt, vr, vb = virtual_screen()
         tx = max(vl + 6, min(dot.x + dot.size / 2 - w / 2, vr - w - 6))
         if abs(tx - self.x) < 4:
-            self._pickup(dot)
+            self._start_pickup(dot)
             return
         self.loot_target = dot
         self.target_x = tx
@@ -776,7 +921,41 @@ class DeskPet:
                 own.add(self.battle.win.winfo_id())
         except Exception:
             pass
+        try:
+            if getattr(self.event, "win", None) is not None:
+                own.add(self.event.win.winfo_id())
+        except Exception:
+            pass
         return own
+
+    def _body_h(self):
+        """角色本体（不含头顶那块留白）在屏幕上的高度，判断「顶边上方放不放得下」。"""
+        return PET_BASE * self.zoom * 0.875
+
+    def _covered_at(self, hwnd, x, y):
+        """屏幕点 (x, y) 上最上层的窗口是不是别人（自己家的窗口不算遮挡）。
+
+        用 WindowFromPoint 取命中窗口再归一化到顶层：点击穿透的透明像素会自动落到下面那层，
+        所以「窗口被另一个窗口盖住」这件事能直接问出来。自己进程的窗口（桌宠本体、菜单、
+        掉落物、战斗层、弹窗）一律不算遮挡，否则右键菜单一压在目标标题栏上就全废了。
+        """
+        try:
+            import ctypes.wintypes as wt
+            u = ctypes.windll.user32
+            hit = u.WindowFromPoint(wt.POINT(int(x), int(y)))
+            if not hit:
+                return False
+            GA_ROOT = 2
+            root = u.GetAncestor(hit, GA_ROOT) or hit
+            if root == hwnd:
+                return False
+            if root in self._own_hwnds():
+                return False
+            pid = ctypes.c_ulong(0)
+            u.GetWindowThreadProcessId(root, ctypes.byref(pid))
+            return pid.value != os.getpid()
+        except Exception:
+            return False
 
     def _perchable(self, hwnd):
         """这个窗口能不能站：可见、没最小化、有标题、够大、顶边在屏幕上、标题栏没被盖住。"""
@@ -806,8 +985,14 @@ class DeskPet:
             if r - l < 320 or b - t < 160:
                 return None
             vl, vt, vr, vb = virtual_screen()
-            # 顶边跑到屏幕上沿以外（最大化）就没有落脚的地方
-            if t < vt + 40 or t > vb - 120:
+            # 顶边上方要放得下整只角色：放不下就别选它，否则一站上去人就压在标题栏上、
+            # 脑袋还顶出屏幕（以前只挡了 40px，矮窗口照样被选中）
+            if t - self._body_h() < vt + 2:
+                return None
+            if t > vb - 120:
+                return None
+            # 标题栏得要露在外面：被别的窗口压住的不能当平台
+            if self._covered_at(hwnd, (l + r) / 2, t + 4):
                 return None
             return hwnd, rect
         except Exception:
@@ -827,13 +1012,8 @@ class DeskPet:
             pass
         return out
 
-    def _perch_target(self):
-        """要站哪个窗口。
-
-        前台、菜单弹出前记下的、鼠标底下那个先试；都不行就从最上层往下扫一遍，
-        挑第一个能站的。右键菜单会把前台抢到自己身上，而那些全屏 / 最大化的窗口
-        顶边在屏幕外根本站不住——所以这里只认「能站的」，不认「当前前台的」。
-        """
+    def _candidate_hwnds(self):
+        """候选窗口句柄，按可信度排：当前前台 → 菜单弹出前记下的 → 鼠标底下 → 从最上层往下扫。"""
         cands = []
         fg = foreground_window()
         if fg:
@@ -844,15 +1024,52 @@ class DeskPet:
         hit = window_under_cursor()
         if hit:
             cands.append(hit[0])
-        for hwnd in cands:
+        cands.extend(self._z_order_windows())
+        return cands
+
+    def _perch_candidates(self):
+        """按上面的顺序，筛出所有「能站」的窗口（同一个句柄只留一次）。"""
+        out, seen = [], set()
+        for hwnd in self._candidate_hwnds():
+            if not hwnd or hwnd in seen:
+                continue
+            seen.add(hwnd)
             got = self._perchable(hwnd)
             if got:
-                return got
-        for hwnd in self._z_order_windows():
-            got = self._perchable(hwnd)
-            if got:
-                return got
+                out.append(got)
+        return out
+
+    def _perch_target(self):
+        """要站哪个窗口。
+
+        前台、菜单弹出前记下的、鼠标底下那个先试；都不行就从最上层往下扫一遍，
+        挑第一个能站的。右键菜单会把前台抢到自己身上，而那些全屏 / 最大化的窗口
+        顶边在屏幕外根本站不住——所以这里只认「能站的」，不认「当前前台的」。
+        """
+        for got in self._perch_candidates():
+            return got
         return None
+
+    def _attach_under_feet(self, feet):
+        """松手时脚底正好落在某条窗口顶边附近，就吸附上去。
+
+        拖动只能改 x/y，本来不会改 perch，所以以前从桌面拎到窗口上一松手就掉回地面。
+        这里补上「落到哪条顶边上就站哪条」，容差按 ui 缩放，手感才一致。
+        """
+        w, h = self._win_size()
+        cx = self.x + w / 2
+        tol = ATTACH_TOL * self.ui
+        for hwnd, (l, t, r, b) in self._perch_candidates():
+            if abs(feet - t) > tol:
+                continue
+            if not (l - 40 <= cx <= r + 40):
+                continue
+            self.perch = {"hwnd": hwnd, "rect": (l, t, r, b),
+                          "until": time.time() + random.uniform(25, 55)}
+            self.y = float(t - h)
+            self._place()
+            return True
+        return False
 
     def perch_on_window(self, announce=False):
         """挑前台窗口的顶边跳上去；够不着或者窗口太小就放弃，并把原因记在 _perch_reason。"""
@@ -888,6 +1105,9 @@ class DeskPet:
 
     def menu_perch(self):
         """菜单入口：站不上去要说清原因，不然看着就是「没反应」。"""
+        if self.event.active:
+            messagebox.showinfo("跳上窗口", "先把眼前这位处理完再说。")
+            return
         if not self.perch_on_window():
             messagebox.showinfo("跳上窗口", self._perch_reason or "没找到能站的窗口。")
 
@@ -911,7 +1131,7 @@ class DeskPet:
 
     def _tick_perch(self, t, dt):
         """站在窗口顶边：窗口上下动就跟着动，窗口没了就掉下去。"""
-        if self.takeover or self.battle.active:
+        if self.battle.active:
             self._hop_down()
             return
         # 拖拽 / 跳跃 / 下坠期间不抢位置，让物理自己跑，
@@ -930,8 +1150,17 @@ class DeskPet:
         if r - l < 120:
             self._hop_down()
             return
-        # 窗口横向跑远了就跟着跳下来，别悬在半空
-        if self.x + w < l - 40 or self.x > r + 40:
+        # 角色中心一走出窗口的水平范围就立刻掉：以前留了 40px 容差，那一段就是悬空
+        if not (l <= self.x + w / 2 <= r):
+            self._hop_down()
+            return
+        # 窗口被挪到贴屏幕上沿、顶上站不下整只人了，也别硬站
+        vl, vt, vr, vb = virtual_screen()
+        if top - self._body_h() < vt + 2:
+            self._hop_down()
+            return
+        # 站着的那块标题栏被别的窗口盖住了就下来，不能踩着别人的窗口悬浮
+        if self._covered_at(self.perch["hwnd"], self.x + w / 2, top + 4):
             self._hop_down()
             return
         target_y = float(top - h)
@@ -947,6 +1176,17 @@ class DeskPet:
 
     def _toggle_battle(self):
         self.battle_on = bool(self.battle_var.get())
+
+    # ---------------- 迷失女孩 ----------------
+    def summon_lost_girl(self):
+        """菜单手动叫她来（调试 / 观赏都方便）。"""
+        if self.event.active or self.battle.active:
+            return
+        if self.event.start():
+            self.next_event = time.time() + random.uniform(*EVENT_GAP)
+
+    def _toggle_event(self):
+        self.event_on = bool(self.event_var.get())
 
     # ---------------- 跳跃 ----------------
     def jump(self):
@@ -1019,6 +1259,21 @@ class DeskPet:
     def _tick_takeover(self, t, dt, ground_y):
         w, h = self._win_size()
         vl, vt, vr, vb = virtual_screen()
+
+        # 一次性动作（吃苹果 / 摸头 / 换配色 / 射箭）有自己的播放窗口，接管不能把它顶掉：
+        # 否则苹果刚生成、下一帧就被切回 idle，看着就是「苹果出现了但不吃」。
+        if self.mode_until and self.mode in ("eat", "pet", "transform", "attack"):
+            if t < self.mode_until:
+                if self.mode == "eat":
+                    self._sync_food(t)
+                self.y = ground_y - self.jz
+                self._place()
+                return
+            if self.food_item:                  # 到点还没被咬掉的苹果收走
+                self.canvas.delete(self.food_item)
+                self.food_item = None
+            self.set_mode("idle")
+
         keys = self.keys
 
         if self._jump_queued:
@@ -1120,19 +1375,15 @@ class DeskPet:
             self.food_item = None
             return
         mx, my = pet_art.mouth_point()
-        hx, hy = pet_art.hand_tip(seq[idx])
-        # 立绘朝左（dir<=0）手和嘴都在左边，镜像时整份翻过来
-        sign = -1.0
-        if self.dir > 0:
-            mx, hx = 1.0 - mx, 1.0 - hx
-            sign = 1.0
         aw, ah = self._food_photo.width(), self._food_photo.height()
         w, _h = self._win_size()
-        # 贴在拳头上：往手的外侧让半个苹果，纵向坐在拳面之上，手露在苹果底下
-        ax = hx * w + sign * aw * 0.18
-        ay = hy * w - ah * 0.42 + HEADROOM * self.zoom
+        # 这一帧的拳头位置：抬手的 24→23→22 三帧拳头一路往上，苹果跟着走
+        ax, ay = self._hand_at(seq[idx], aw, ah)
         # 最后一帧往嘴边再靠一点，交代「送到嘴前了」
         if idx == self.EAT_BITE - 1:
+            sign = 1.0 if self.dir > 0 else -1.0
+            if self.dir > 0:
+                mx = 1.0 - mx
             ax = mx * w + sign * aw * 0.46
             ay = my * w + 0.02 * w + HEADROOM * self.zoom
         self.canvas.coords(self.food_item, ax, ay)
@@ -1182,7 +1433,7 @@ class DeskPet:
         messagebox.showinfo(
             "状态",
             f"饱食 {int(self.hunger)} · 心情 {int(self.mood)} · 亲密 {self.intimacy}\n"
-            f"铜币 {self.coins} 枚")
+            f"金币 {self.coins} 枚")
 
     def about(self):
         messagebox.showinfo(
@@ -1194,6 +1445,8 @@ class DeskPet:
             "大小有 6 档：芝麻 / 袖珍 / 迷你 / 小 / 中 / 大。\n"
             "偶尔会有史莱姆从屏幕边上跳过来找它打架，它会抬手射箭还击；\n"
             "打赢了掉铜币，它会自己走过去捡。\n"
+            "偶尔还会遇到一个哭哭啼啼的迷失女孩，一靠近就变形成宁芙扑上来，\n"
+            "得用箭把她打退——她掉的钱比史莱姆多。\n"
             "它还会跳到你正在用的窗口顶边站着，窗口动了也跟着晃。\n\n"
             f"配置文件：{CONFIG_PATH}",
         )
@@ -1314,7 +1567,10 @@ class DeskPet:
 
     @staticmethod
     def _pose_fall(i, n):
-        return dict(squash=1.05)
+        # 越掉越拉长、脚往上收一点、身体轻微歪：一眼看得出是在空中掉，
+        # 而不是一张站着的图被人往下搬
+        k = i / max(1, n - 1)
+        return dict(squash=1.0 + 0.16 * k, legs=1.2 * k, lean=3.5 * k)
 
     @staticmethod
     def _pose_land(i, n):
@@ -1339,12 +1595,14 @@ class DeskPet:
         "roll":  ([0] * 12, 18.0, True, _pose_roll),
         "sleep": ([0], 1.5, True, _pose_sleep),
         "drag":  ([0, 1] * 4, 8.0, True, _pose_drag),
-        "fall":  ([0], 8.0, True, _pose_fall),
+        # 掉落用一条不循环的短序列：越掉越拉长，停在空中那段就一直保持拉长
+        "fall":  ([0] * 6, 9.0, False, _pose_fall),
         "pet":   ([14, 15, 16, 17, 18, 19], 9.0, False, _pose_none),
         # 吃：手从腰侧(24)抬到胸口(23)再到脸侧(22)，苹果跟着手一路上来，
         # 最后张嘴咬(19)，再用 19/0 交替表示咀嚼、停在闭嘴
         "eat":   ([24, 23, 22, 19, 0, 19, 0, 19, 0, 0], 9.0, False, _pose_none),
-        "attack": ([17, 14, 15, 16], 7.7, False, _pose_none),
+        # 射箭：先从腰侧(17)抬到举弓(21)，举住等箭出去 —— 弓挂在手心，举起来才看得见
+        "attack": ([17, 21, 21, 21], 7.7, False, _pose_none),
         "land":  ([0] * 6, 20.0, False, _pose_land),
         "transform": ([0] * 8, 16.0, False, _pose_transform),
     }
@@ -1421,6 +1679,26 @@ class DeskPet:
                 "life": random.uniform(0.8, 1.1),
             })
 
+    def spawn_dust(self, n=5):
+        """落地那一下从脚边扬起的一小撮灰：有这口灰，砸下来才有落地的分量。"""
+        w, h = self._win_size()
+        cx = w * 0.5
+        cy = h - 4.0 * self.zoom * 6
+        cols = ("#9a8f80", "#aea292", "#887d6f")
+        for _ in range(n):
+            r = max(1, int(random.uniform(1.2, 2.6) * self.ui))
+            side = random.choice((-1, 1))
+            x0 = cx + random.uniform(2.0, 11.0) * self.zoom * 3 * side
+            # 用矩形不用椭圆：_step_particles 每帧只给两个坐标，椭圆要四个会抛 TclError
+            item = self.canvas.create_rectangle(x0 - r, cy - r, x0 + r, cy + r,
+                                                fill=random.choice(cols), width=0)
+            self.particles.append({
+                "item": item, "photo": None, "x": x0, "y": cy, "r": r,
+                "vx": side * random.uniform(0.8, 2.4) * self.zoom * 2,
+                "vy": -random.uniform(0.5, 1.6) * self.zoom * 2,
+                "life": random.uniform(0.30, 0.55),
+            })
+
     def spawn_zzz(self):
         size = int(14 * self.zoom)
         w, h = self._win_size()
@@ -1442,7 +1720,13 @@ class DeskPet:
             p["x"] += p["vx"] * k
             p["y"] += p["vy"] * k
             p["vy"] += 0.30 * self.zoom * k
-            self.canvas.coords(p["item"], p["x"], p["y"])
+            r = p.get("r")
+            if r:
+                # 扬灰是画布矩形，得给全四个坐标，给两个会抛 TclError
+                self.canvas.coords(p["item"], p["x"] - r, p["y"] - r,
+                                   p["x"] + r, p["y"] + r)
+            else:
+                self.canvas.coords(p["item"], p["x"], p["y"])
             alive.append(p)
         self.particles = alive
 
@@ -1453,7 +1737,14 @@ class DeskPet:
         try:
             self._tick()
         except tk.TclError:
-            return
+            # 以前这里直接 return，一个画布操作的 Tcl 报错就能把整只桌宠冻住（主循环再也不排下一帧）。
+            # 只有窗口真的没了才收工，别的一律当这一帧没画成，下一帧照跑。
+            try:
+                if not self.root.winfo_exists():
+                    return
+            except Exception:
+                return
+            print("tick: TclError, 跳过这一帧", file=sys.stderr)
         self.root.after(24, self.tick)
 
     def _prebake(self, modes=None):
@@ -1479,7 +1770,7 @@ class DeskPet:
 
         # ---- 状态机 ----
         m = self.mode
-        fighting = self.battle.active
+        fighting = self.battle.active or self.event.active
         if self._hop is not None:
             self._tick_hop(t)
         elif self.takeover:
@@ -1489,9 +1780,10 @@ class DeskPet:
             if (self.loot and not self.dragging and not fighting and not self.perch
                     and not self.follow and not self.takeover):
                 self._go_loot()
-            # 隔一阵子跳到前台窗口的标题栏上站一会儿
-            elif (time.time() > self.next_perch and not self.dragging and not fighting
-                    and not self.perch and not self.follow and not self.takeover):
+            # 隔一阵子跳到前台窗口的标题栏上站一会儿（AUTO_PERCH 关着就只剩菜单手动触发）
+            elif (AUTO_PERCH and time.time() > self.next_perch and not self.dragging
+                    and not fighting and not self.perch and not self.follow
+                    and not self.takeover):
                 self.next_perch = time.time() + random.uniform(70, 160)
                 if random.random() < 0.6:
                     self.perch_on_window()
@@ -1541,11 +1833,16 @@ class DeskPet:
             if not self.dragging and self.mode_until and t > self.mode_until:
                 self.set_mode("fall")
         elif m == "fall":
-            self.vy += 1.15 * self.ui
-            self.y += self.vy
+            # 按时间积分，别按帧加固定像素：后者在 24ms 的主循环里会快到像瞬移
+            self.vy = min(FALL_MAX_VY * self.ui, self.vy + FALL_GRAVITY * self.ui * dt)
+            self.y += self.vy * dt
             if self.y >= ground_y:
+                impact = abs(self.vy)
                 self.y = ground_y
                 self.vy = 0
+                # 摔得够狠才扬灰：慢慢滑下来那种别跟着冒烟
+                if impact > 300.0 * self.ui:
+                    self.spawn_dust(max(3, min(8, int(impact / (220.0 * self.ui)))))
                 self.set_mode("land", 0.26)
             self._place()
         elif m == "jump":
@@ -1581,10 +1878,23 @@ class DeskPet:
         # ---- 随机事件：史莱姆上门 ----
         if (self.battle_on and not self.battle.active and not self.dragging
                 and not self.takeover and not self.perch and not self._hop
+                and not self.event.active
                 and self.mode in ("idle", "walk", "sleep")
                 and time.time() > self.next_battle):
             if self.battle.start():
                 self.next_battle = time.time() + random.uniform(*BATTLE_GAP)
+
+        # ---- 随机事件：迷失女孩 ----
+        if (self.event_on and not self.event.active and not self.battle.active
+                and not self.dragging and not self.takeover and not self.perch
+                and not self._hop and self.mode in ("idle", "walk", "sleep")
+                and time.time() > self.next_event):
+            if self.event.start():
+                self.next_event = time.time() + random.uniform(*EVENT_GAP)
+
+        # ---- 事件本体：自己推进状态机（不另起 after 循环） ----
+        if self.event.active:
+            self.event.tick(t, dt)
 
         # ---- 跟随鼠标 ----
         # 三个坑都在这里：
@@ -1617,6 +1927,7 @@ class DeskPet:
 
         # ---- 掉落物：浮动、超时清理、顺手捡 ----
         self._tick_loot(t)
+        self._tick_pickups(t)          # 吸附飞行每帧都要走，别跟着 _tick_loot 的 0.1s 节流
         if self.loot and not self.dragging and self.mode in ("idle", "walk", "run", "land"):
             self._check_pickup()
 
@@ -1661,6 +1972,7 @@ class DeskPet:
             "mood": round(self.mood, 1),
             "intimacy": self.intimacy,
             "battle_on": bool(self.battle_on),
+            "event_on": bool(self.event_on),
             "coins": int(self.coins),
         }
         try:
@@ -1673,6 +1985,10 @@ class DeskPet:
     def quit(self):
         try:
             self.battle.stop()
+        except Exception:
+            pass
+        try:
+            self.event.stop()
         except Exception:
             pass
         try:

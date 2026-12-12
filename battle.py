@@ -449,7 +449,8 @@ class BattleScene:
 
         # ---- 走位 / 还手 ----
         # 到点就先射一箭，射完还贴脸才往后撤，这样是「射—退—射」的拉扯，不是一路狂奔
-        can_act = pet.mode in ("idle", "attack")
+        # 接管状态下这些都是玩家的事，自动行为一律不做
+        can_act = pet.mode in ("idle", "attack") and not getattr(pet, "takeover", False)
         if not s["dead"] and can_act and abs(dist) < self.range and now >= self.next_shot:
             pet.face_to(s["x"])
             self.next_shot = now + 1.55
