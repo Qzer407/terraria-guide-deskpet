@@ -13,6 +13,7 @@ sys.path.insert(0, ROOT)
 
 import main  # noqa: E402
 from deskpet import app as petapp  # noqa: E402
+from deskpet import input_hook  # noqa: E402
 
 
 def main_():
@@ -90,6 +91,44 @@ def main_():
         flying_max = max(flying_max, sum(1 for d in p.loot if d.in_flight))
     check("一次只抓一件", 1, flying_max, 0, "件", "两枚金币串行，不并发")
     check_true("两枚都收了", c1 not in p.loot and c2 not in p.loot)
+
+    # --- 接管时：拾取动作必须能播完，不能被接管主循环顶成 idle/walk ---
+    # 接管的主循环每帧按按键算 want 再 set_mode，pickup 不在一次性动作白名单里时
+    # 一动就被覆盖 —— 表现就是「接管理根本没有捡东西的动作」。
+    p.takeover = True
+    p.keys.clear()
+    c3 = p.drop_loot(cx + 6, p.ground, "coin")
+    first = last = None
+    t3 = time.perf_counter()
+    while c3 in p.loot and time.perf_counter() - t3 < 3.0:
+        p.root.update()
+        time.sleep(0.004)
+        if p.mode == "pickup":
+            now = time.perf_counter()
+            first = first or now
+            last = now
+    dur = (last - first) if first else 0.0
+    check("接管时也播拾取动作", 0.33, dur, 0.16, "s", "至少撑过整个抬手动作")
+    check_true("接管时东西也进兜", p.coins > 0)
+
+    # --- 接管时按方向键：动作立刻结束，东西直接进兜，别把人钉住 ---
+    c4 = p.drop_loot(cx + 6, p.ground, "coin")
+    t4 = time.perf_counter()
+    while p.mode != "pickup" and time.perf_counter() - t4 < 2.0:
+        p.root.update()
+        time.sleep(0.004)
+    started = p.mode == "pickup"
+    p.keys.add(input_hook.VK_D)
+    t5 = time.perf_counter()
+    while p.mode == "pickup" and time.perf_counter() - t5 < 0.6:
+        p.root.update()
+        time.sleep(0.004)
+    stuck = p.mode == "pickup"
+    p.keys.discard(input_hook.VK_D)
+    check_true("接管时按方向键能中断动作", started and not stuck,
+               "动作开始 %s，0.6 秒内退出 %s" % (started, not stuck))
+    check_true("中断时东西也进兜", c4 not in p.loot, "还在 %s" % (c4 in p.loot))
+    p.takeover = False
 
     close(p)
 

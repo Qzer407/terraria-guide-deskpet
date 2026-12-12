@@ -964,6 +964,19 @@ class DeskPet:
         if take:
             take(dot)
 
+    def _abort_pickup(self):
+        """玩家按方向键要走：手上的东西直接进兜，别拿动作把人钉在原地。"""
+        for f in list(self._flying):
+            self._finish_pickup(f["dot"])
+        self._flying = []
+        if self.mode == "pickup":
+            self.set_mode("idle")
+
+    def _dir_pressed(self):
+        k = self.keys
+        return any(x in k for x in (input_hook.VK_A, input_hook.VK_D,
+                                    input_hook.VK_LEFT, input_hook.VK_RIGHT))
+
     def _take_coin(self, dot):
         self.coins += 1
         self.mood = min(100.0, self.mood + 0.8)
@@ -1388,9 +1401,12 @@ class DeskPet:
         w, h = self._win_size()
         vl, vt, vr, vb = virtual_screen()
 
-        # 一次性动作（吃苹果 / 摸头 / 换配色 / 射箭）有自己的播放窗口，接管不能把它顶掉：
-        # 否则苹果刚生成、下一帧就被切回 idle，看着就是「苹果出现了但不吃」。
-        if self.mode_until and self.mode in ("eat", "pet", "transform", "attack"):
+        # 一次性动作（吃苹果 / 摸头 / 换配色 / 射箭 / 捡东西）有自己的播放窗口，
+        # 接管不能把它顶掉：否则苹果刚生成、下一帧就被切回 idle（看着就是「出现了但不吃」），
+        # 捡东西同理 —— 动作一开始就被 walk/idle 覆盖，手上永远看不到东西。
+        if self.mode == "pickup" and self._dir_pressed():
+            self._abort_pickup()                 # 玩家要走：东西直接进兜，不拖着动作
+        if self.mode_until and self.mode in ("eat", "pet", "transform", "attack", "pickup"):
             if t < self.mode_until:
                 if self.mode == "eat":
                     self._sync_food(t)
