@@ -261,22 +261,38 @@ class WalkerChase(Motion):
         super().__init__(mob, params)
         p = self.p
         self.vmax = p.get("vmax", og.FIGHT_VMAX)     # px/tick
+        # 原版 Fighter AI 不是一开跑就全速：每 tick 只加 0.07（NPC.cs AI_003_Fighters
+        # 里 `velocity.X += 0.07f`，上限 2f），0 到满速要 0.48 秒。
+        # 这边以前直接按满速位移，起步那一下特别冲。
+        self.accel = p.get("accel", og.FIGHT_ACCEL)
         # 一个走路循环走过几个身位。原版是 2px/tick + 15fps 动画、14 帧一循环，
         # 折算正好 ~2.9 身位；填 1.15 会让脚步快 2.6 倍，看着就是「腿空转、人在滑」。
         self.stride = p.get("stride", 2.9)
         self.stop_ratio = p.get("stop_ratio", 0.0)   # 贴到自身宽多少倍就停
         self.frames = p.get("frames", 14)            # 循环帧数（精灵表用）
+        self.vx = 0.0
 
     def step(self, dt, now):
         mob = self.mob
         cx, _ = mob.pet_center()
         zoom = mob.pet.zoom
         prev_x = mob.x
-        speed = og.v(self.vmax, zoom)
+        vmax = og.v(self.vmax, zoom)
+        accel = og.acc(self.accel, zoom)
         stop = mob.w * self.stop_ratio
         gap = abs(mob.x - cx) - stop
         if gap > 1.0:
-            mob.x -= math.copysign(min(speed * dt, gap), mob.x - cx)
+            d = 1.0 if cx > mob.x else -1.0
+            self.vx += d * accel * dt
+            self.vx = max(-vmax, min(vmax, self.vx))
+            mob.x += max(-gap, min(gap, self.vx * dt))
+            if abs(cx - mob.x) > 1.0:
+                mob.dir = 1 if cx > mob.x else -1
+        else:
+            # 到跟前就撒手，速度按原版那样每 tick ×0.8 刹住
+            self.vx *= 0.8 ** (dt * 60.0)
+            if abs(self.vx) < 1.0:
+                self.vx = 0.0
         moved = mob.x - prev_x
         # 朝向只看「人在哪边」，不看这一帧往哪挪 —— 挨箭震退时位移是反的，
         # 以前按位移算朝向，一挨打就猛地转身，看着像朝错方向。
@@ -319,14 +335,16 @@ SPECS: dict[str, MobSpec] = {
         drops=(("coin", 1, 1, 1.00),),
         burst_cols=("#3d7ae0", "#6ba8f5", "#1d3f86", "#dfe9ff"),
     ),
-    # 宁芙：贴地走过来撞人，顶速 2 px/tick（原版 AI_003_Fighters）
+    # 宁芙：贴地走过来撞人（原版 AI_003_Fighters，type 196）
+    # 原版满速 2 px/tick（NPC.cs:58131 那张 type 表里就有 196，上限写死 2f）。
+    # 桌面按 1.5 跑：桌宠一屏只站得下原版 1/3 的格数，照搬 2 px/tick 会像飞奔。
     "nymph": MobSpec(
         key="nymph",
         sprite=Sprite(paths.NYMPH_SHEET, 38, 56, n=14, foot_pad=2),
         hp=5,                          # 原版 300 HP 要 60 箭，桌面按 5 箭配
         w_ratio=38 / 56,
         motion="chase",
-        params=dict(vmax=og.FIGHT_VMAX, stride=2.9, frames=14),
+        params=dict(vmax=1.5, accel=og.FIGHT_ACCEL, stride=2.9, frames=14),
         hit_w=0.30, hit_h=0.58, hit_dy=0.48, aim_dy=0.53,
         contact_w=0.0, contact_pet=0.30, contact_pad=20.0, hit_cool=1.3,
         die_flash=0.10, die_drop=0.45, die_total=1.15,

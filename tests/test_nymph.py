@@ -14,6 +14,7 @@ from harness import ROOT, check, check_true, close, finish, info, pet, pump  # n
 
 sys.path.insert(0, ROOT)
 
+import mobs  # noqa: E402
 import nymph  # noqa: E402
 import original as og  # noqa: E402
 
@@ -79,8 +80,10 @@ def main():
         vel = sorted(abs(b[1] - a[1]) / max(1e-6, b[0] - a[0])
                      for a, b in zip(samples, samples[1:]))
         v = vel[len(vel) // 2]
-        check("宁芙走速", og.v(og.FIGHT_VMAX, p.zoom), v,
-              og.v(og.FIGHT_VMAX, p.zoom) * 0.06, "px/s", "原版 2 px/tick")
+        # 顶速取 spec 里写的（桌面调校值 1.5，原版 2 —— 见 mobs.SPECS["nymph"] 注释）
+        vmax = mobs.SPECS["nymph"].params.get("vmax", og.FIGHT_VMAX)
+        check("宁芙走速", og.v(vmax, p.zoom), v,
+              og.v(vmax, p.zoom) * 0.12, "px/s", "spec vmax %.1f px/tick" % vmax)
     else:
         check_true("采到宁芙位移", False, "%d 帧" % len(samples))
 

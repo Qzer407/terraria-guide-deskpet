@@ -135,6 +135,19 @@ def main():
     check_true("站住时是第 0 帧", w3.motion.visual()["idx"] == 0,
                "idx=%d" % w3.motion.visual()["idx"])
 
+    # ---------- 4.5 拉扯只往「远离怪」的方向退 ----------
+    # 以前退太远会折返，折返正好是朝怪冲，看着像乱跑
+    ai2 = guide_ai.GuideFighter(p, arrows)
+    ai2.home_x = p.x
+    wpx = p._win_size()[0]
+    ai2._begin_retreat(time.perf_counter(), 200.0, wpx, None)     # 怪在右边
+    right_ok = ai2.retreat_x is None or ai2.retreat_x < p.x
+    ai2.retreat_x = None
+    ai2._begin_retreat(time.perf_counter(), -200.0, wpx, None)    # 怪在左边
+    left_ok = ai2.retreat_x is None or ai2.retreat_x > p.x
+    check_true("拉扯只往远离怪的一侧退", right_ok and left_ok,
+               "怪在右→退左 %s，怪在左→退右 %s" % (right_ok, left_ok))
+
     # ---------- 5. 向导那只手对所有怪都通用 ----------
     ai = guide_ai.GuideFighter(p, arrows, shoot_gap=0.5)
     ai.range = 400.0

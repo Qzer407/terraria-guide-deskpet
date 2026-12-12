@@ -94,68 +94,51 @@ class GuideFighter:
 
     # ---------------- 拉扯 ---------------- #
     def _begin_retreat(self, now, dx, w, mob):
-        """射完这一箭就退开半步 —— 拉开距离再打，不是站桩对轰。"""
+        """射完这一箭就退开半步 —— 拉开距离再打，不是站桩对轰。
+
+        **只往远离怪的那一侧退**，退不动（贴屏幕边、或那一侧没空间）就站着打。
+        以前这里会让向导「退太远就折返」，折返正好是朝怪的方向，看着就是
+        「跑着跑着突然冲怪去了」，很乱。
+        """
         if w <= 0 or self.retreat_step <= 0:
             return
         away = -1.0 if dx > 0 else 1.0        # 怪在右边就往左退
+        room = self._room(away, w)
+        if room < w * 0.4:
+            return                            # 那一侧没地方了，不硬退
+        step = min(w * self.retreat_step, room - w * 0.2)
+        if step <= 1.0:
+            return
+        self.retreat_x = self.pet.x + away * step
+        self.retreat_until = now + self.retreat_dur
+
+    def _room(self, away, w):
+        """往 away 这一侧还有多少像素可以走（到屏幕边为止）。"""
         try:
             vl = self.pet.root.winfo_vrootx()
             vw = max(400, self.pet.root.winfo_vrootwidth())
         except Exception:
             vl, vw = 0, 1920
-        left_room = self.pet.x - vl
-        right_room = (vl + vw) - (self.pet.x + w)
-        if away < 0 and left_room < w * 0.5:
-            away = 1.0
-        elif away > 0 and right_room < w * 0.5:
-            away = -1.0
-        # 往那边退也贴边的话就别退了，站着打
-        room = left_room if away < 0 else right_room
-        if room < w * 0.4:
-            return
-        step = min(w * self.retreat_step, room - w * 0.2)
-        # 退得太远就往回拉：不设这道闸，一箭一步会把人一路顶到屏幕边，
-        # 变成「俩人一起溜达」，不是拉扯。
-        drift = self.pet.x - self.home_x
-        if abs(drift + away * step) > w * 1.3 and abs(drift + away * step) > abs(drift):
-            away = -away
-            room = left_room if away < 0 else right_room
-            step = min(w * self.retreat_step, max(0.0, room - w * 0.2))
-            if step <= 1.0:
-                return
-        self.retreat_x = self.pet.x + away * step
-        self.retreat_until = now + self.retreat_dur
+        if away < 0:
+            return self.pet.x - vl
+        return (vl + vw) - (self.pet.x + w)
 
     # ---------------- 走位 ---------------- #
     def kite(self, dx, w, now):
-        """目标贴脸了，往空的一侧挪半步。
+        """目标贴脸了，往远离它的那一侧挪半步。
 
         距离按「身位」算，不按「射程的多少倍」：后者会直接撤出射程，
-        怪追不上，战斗就变成打靶。0.55 身位是散步 0.6 秒能走完的量，
-        再远就走不完、被撞断，看着像原地踏步。
+        怪追不上，战斗就变成打靶。
+
+        同样只往远离怪的方向走，那一侧贴边就不挪 —— 宁可被撞，也不朝怪跑。
         """
         pet = self.pet
         # dx>0 = 目标在右边，就往左退。以前这里写反了，等于追着目标走
         away = -1.0 if dx > 0 else 1.0
-        # 那边贴着屏幕边就换一边
-        try:
-            vl = pet.root.winfo_vrootx()
-            vw = max(400, pet.root.winfo_vrootwidth())
-        except Exception:
-            vl, vw = 0, 1920
-        left_room = pet.x - vl
-        right_room = (vl + vw) - (pet.x + w)
-        if away < 0 and left_room < w * 0.6:
-            away = 1.0
-        elif away > 0 and right_room < w * 0.6:
-            away = -1.0
-        # 从出发点飘太远就往回走
-        drift = pet.x - self.home_x
-        step = away * w * self.kite_step
-        if abs(drift) > w * 1.1 and abs(drift + step) > abs(drift):
-            away = -away
-            step = away * w * self.kite_step
-        if pet.walk_to(pet.x + step):
+        if self._room(away, w) < w * 0.6:
+            self.kite_cd = now + 0.45
+            return
+        if pet.walk_to(pet.x + away * w * self.kite_step):
             self.kite_cd = now + self.kite_cooldown
         else:
             self.kite_cd = now + 0.45
