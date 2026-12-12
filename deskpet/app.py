@@ -440,6 +440,7 @@ class DeskPet:
         self.attack_until = 0.0
         self.next_shot = 0.0
         self._jump_queued = False
+        self._down_queued = False    # 接管时按 S：从平台上下去
         self._click = None
         self.hook = input_hook.InputHook(self._on_key, self._on_click)
 
@@ -1096,7 +1097,11 @@ class DeskPet:
             return False
 
     def _perchable(self, hwnd):
-        """这个窗口能不能站：可见、没最小化、有标题、够大、顶边在屏幕上、标题栏没被盖住。"""
+        """这个窗口能不能站：可见、没最小化、有标题、够大、顶边在屏幕上、标题栏没被盖住。
+
+        例外是 Windows 任务栏（Shell_TrayWnd）：它没有标题、贴在屏幕边上，
+        普通窗口那几条筛子都不适用，但它顶上那条边正好能站人。
+        """
         if not hwnd:
             return None
         try:
@@ -1106,20 +1111,28 @@ class DeskPet:
             u = ctypes.windll.user32
             if not u.IsWindowVisible(hwnd) or u.IsIconic(hwnd):
                 return None
-            if u.GetWindowTextLengthW(hwnd) <= 0:
-                return None
             GA_ROOT = 2
             if (u.GetAncestor(hwnd, GA_ROOT) or hwnd) != hwnd:
                 return None
             cls = ctypes.create_unicode_buffer(128)
             u.GetClassNameW(hwnd, cls, 128)
-            if cls.value in ("Progman", "WorkerW", "Shell_TrayWnd",
-                             "Windows.UI.Core.CoreWindow"):
-                return None
             rect = window_rect(hwnd)
             if rect is None:
                 return None
             l, t, r, b = rect
+            if cls.value == "Shell_TrayWnd":
+                # 任务栏：横着的一条，够长就算；顶边在屏幕中部以下才有地方站
+                if r - l < 320 or b - t < 20:
+                    return None
+                vl, vt, vr, vb = virtual_screen()
+                if t - self._body_h() < vt + 2:
+                    return None          # 任务栏贴在屏幕上沿，站不下整只人
+                return hwnd, rect
+            if cls.value in ("Progman", "WorkerW",
+                             "Windows.UI.Core.CoreWindow"):
+                return None
+            if u.GetWindowTextLengthW(hwnd) <= 0:
+                return None
             if r - l < 320 or b - t < 160:
                 return None
             vl, vt, vr, vb = virtual_screen()
@@ -1267,6 +1280,15 @@ class DeskPet:
             self._hop = None
             self.set_mode("idle")
 
+    def _is_taskbar(self, hwnd):
+        """这个句柄是不是 Windows 任务栏。"""
+        try:
+            cls = ctypes.create_unicode_buffer(128)
+            ctypes.windll.user32.GetClassNameW(hwnd, cls, 128)
+            return cls.value == "Shell_TrayWnd"
+        except Exception:
+            return False
+
     def _tick_perch(self, t, dt):
         """站在窗口顶边：窗口上下动就跟着动，窗口没了就掉下去。"""
         if self.battle.active:
@@ -1284,8 +1306,9 @@ class DeskPet:
             self._hop_down()
             return
         l, top, r, b = rect
+        taskbar = self._is_taskbar(self.perch["hwnd"])
         w, h = self._win_size()
-        if r - l < 120:
+        if r - l < (120 if not taskbar else 200):
             self._hop_down()
             return
         # 角色中心一走出窗口的水平范围就立刻掉：以前留了 40px 容差，那一段就是悬空
@@ -1297,8 +1320,9 @@ class DeskPet:
         if top - self._body_h() < vt + 2:
             self._hop_down()
             return
-        # 站着的那块标题栏被别的窗口盖住了就下来，不能踩着别人的窗口悬浮
-        if self._covered_at(self.perch["hwnd"], self.x + w / 2, top + 4):
+        # 站着的那块标题栏被别的窗口盖住了就下来，不能踩着别人的窗口悬浮。
+        # 任务栏例外：它顶边上面本来就是桌面，用「该点最上层窗口」判会误判成被盖住。
+        if not taskbar and self._covered_at(self.perch["hwnd"], self.x + w / 2, top + 4):
             self._hop_down()
             return
         target_y = float(top - h)
@@ -1372,11 +1396,13 @@ class DeskPet:
         if not self.takeover:
             return
         if vk not in (input_hook.VK_A, input_hook.VK_D, input_hook.VK_LEFT,
-                      input_hook.VK_RIGHT, input_hook.VK_SPACE):
+                      input_hook.VK_RIGHT, input_hook.VK_SPACE, input_hook.VK_S):
             return
         if msg in (input_hook.WM_KEYDOWN, input_hook.WM_SYSKEYDOWN):
             if vk == input_hook.VK_SPACE and vk not in self.keys:
                 self._jump_queued = True
+            if vk == input_hook.VK_S and vk not in self.keys:
+                self._down_queued = True     # 从平台上下来（没站在平台上是空响）
             self.keys.add(vk)
         else:
             self.keys.discard(vk)
@@ -1418,7 +1444,26 @@ class DeskPet:
                 self.food_item = None
             self.set_mode("idle")
 
+        # 从平台上下来会进 fall，但 _tick 里那条 `elif m == "fall"` 排在 `elif takeover`
+        # 后面，接管时永远轮不到 —— 不自己走一遍物理就会「啪」一下瞬移落地。
+        if self.mode == "fall":
+            self.vy = min(FALL_MAX_VY * self.ui, self.vy + FALL_GRAVITY * self.ui * dt)
+            self.y += self.vy * dt
+            if self.y >= ground_y:
+                self.y = ground_y
+                self.vy = 0.0
+                self.set_mode("land", 0.26)
+            self._place()
+            return
+
         keys = self.keys
+
+        if self._down_queued:
+            self._down_queued = False
+            if self.perch is not None or self._hop is not None:
+                self._hop_down()             # S：从平台上直接下去，落回地面
+                self._place()
+                return
 
         if self._jump_queued:
             self._jump_queued = False

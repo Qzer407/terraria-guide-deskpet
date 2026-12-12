@@ -26,6 +26,7 @@ VK_RIGHT = 0x27
 VK_SPACE = 0x20
 VK_A = 0x41
 VK_D = 0x44
+VK_S = 0x53
 
 LRESULT = ctypes.c_ssize_t
 HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, ctypes.c_size_t, ctypes.c_void_p)
