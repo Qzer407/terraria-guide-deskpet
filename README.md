@@ -198,7 +198,7 @@ assets/<用途>/<系列?>/<物件>/<物件>.<png>
 - **调幅度**：各 `_pose_*` 函数里的 `squash`（挤压）、`legs`（跳起）、`curl`（蜷缩）、`roll`（翻滚）、`flip`（镜像）。
 - **改战斗**：跳跃节奏、起跳速度、血量、掉落全在 `mobs.SPECS["slime"]`（`params.pace` 只压「站着攒劲」的时间，0.35 = 站 0.7 秒，跳高跳距保持原版）；刷新间隔在 `deskpet/scenes/__init__.py` 的 `RULES`（史莱姆首次 10~25 秒、之后 40~100 秒）。
 - **改拉扯**：`guide_ai.GuideFighter` 的 `retreat_step`（每射完一箭退几个身位，默认 0.7）、`retreat_dur`（这一步最多走几秒，默认 0.55）、`kite_step`/`kite_at`（被贴到极近时的侧移，默认 0.55 身位 / 射程的 15%）。走的一律是 `walk_to`，也就是散步速度。只往远离怪的一侧退，退不动就站着打。
-- **改拾取**：`deskpet/app.py` 顶部 `PICKUP_REACH`（走到几个身位才伸手，默认 0.55）、`PICKUP_ARM`（落地停多久才扑，0.12 秒）、`PICKUP_CLIP`/`PICKUP_FPS`（伸手动作的帧与帧率，默认 24→23→22、9fps）、`PICKUP_GRAB`（第几帧算「手到位」，默认 2）、`PICKUP_TAKE`（举着东西定格多久）。**飞行时长不单独调**：它 = `PICKUP_GRAB / PICKUP_FPS`，保证「东西到手」和「手抬到位」同一帧。
+- **改拾取**：`deskpet/app.py` 顶部 `PICKUP_REACH`（走到几个身位才伸手，默认 0.55）、`PICKUP_ARM`（落地停多久才扑，0.12 秒）、`PICKUP_FLY`（东西从地上吸到手边的时长，0.22 秒；这段人站着不动）、`PICKUP_CLIP`/`PICKUP_FPS`（抬手动作的帧与帧率，默认 24→23→22、9fps）、`PICKUP_GRAB`（第几帧算「手到位」，默认 2）、`PICKUP_TAKE`（举着东西定格多久）。顺序是**先吸到手边、再抬手**，反了就会「空手举到嘴边」。
 - **改宁芙**：`deskpet/scenes/nymph.py` 顶部 `TRIGGER`（变身线 250×ui，向导走进去就变）、`SHOOT_GAP`（0.9 秒一箭）；宁芙本身的血量、速度、命中盒、掉落全在 `mobs.SPECS["nymph"]`。
 - **加新怪**：`mobs/registry.py` 的 `SPECS` 加一条 `MobSpec`（素材 + 参数 + 点名的 behaviors），再写个出场剧本。完整 checklist 见 `docs/怪物接入指南.md`，跑 `tests\test_mobs.py` 验通。
 - **让怪会远程**：`behaviors` 里加 `"ranged"`，配 `shot_gap` / `shot_range` / `shot_dy`。箭会自动按阵营过滤，打不到别的怪。

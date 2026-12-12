@@ -78,6 +78,10 @@ LOOT_LIFE = 120.0
 PICKUP_REACH = 0.55
 # 东西掉在地上先搁这么久再伸手，别一落地就扑
 PICKUP_ARM = 0.12
+# 第一段「吸」的时长：东西从地上飞到**手边**（人还没抬手）。
+# 这段不能省 —— 掉落物在战斗层地面上，跟手差好几百像素，
+# 要是抬手的同时东西还在半路，就会出现「空手举到嘴边」的样子。
+PICKUP_FLY = 0.22
 # 捡东西的动作：腰侧(24) 伸手 → 抬(23) → 抓(22)，就这三帧。
 # 后面的 19/0 是「把手放下」，手位会突然横移 15px（身前 → 身侧），
 # 东西跟着手走会一格一格地瞬移，所以不收进动作里 —— 抓到手就定格，
@@ -852,12 +856,13 @@ class DeskPet:
     def _start_pickup(self, dot):
         """伸手把地上的东西抓到手里。
 
-        时机是**预判**好的，不是「一掉就扑」：
-          · 动作从腰侧(24)抬手，到 PICKUP_GRAB 那一帧(22)手正好落在东西上；
-          · 飞行的总时长就是「到那一帧要多久」，所以东西进手和手抬到位
-            是同一次重绘，不会一个先到、一个后到；
-          · 到手之后东西**跟着手走**（每帧按当前帧的手心重算位置），
-            动作收完才收进兜，看起来是真的拿在手里。
+        分两段，顺序不能反：
+          ① 先「吸」：人站着不动，东西从地上飞到**手边**（PICKUP_FLY）；
+             掉落物在战斗层地面上，跟手差两三百像素，要是抬手的同时
+             东西还在半路，看上去就是「空着手举到嘴边」。
+          ② 东西到手边了，**才**抬手（24→23→22），东西跟着手上到抓取帧；
+             到手的时刻和手抬到位是同一帧。
+          ③ 到手后每帧按当前帧的手心重算位置，定格 PICKUP_TAKE 再收进兜。
         """
         if getattr(dot, "in_flight", False) or dot not in self.loot:
             return
@@ -870,17 +875,18 @@ class DeskPet:
         dot.in_flight = True
         if dot is self.loot_target:
             self.loot_target = None
-        clip_len = len(PICKUP_CLIP) / PICKUP_FPS
-        # 动作播完停在抓取帧（手举着东西）再定格 PICKUP_TAKE，然后才回 idle
-        self.set_mode("pickup", clip_len + PICKUP_TAKE)
-        # 瞄的是「抓取帧」那只手，不是站立时腰侧那一点
-        hx, hy = self._hand_at(PICKUP_CLIP[PICKUP_GRAB], dot.size, dot.size)
-        x1 = self.x + hx - dot.size / 2      # 掉落物窗口的左上角
-        y1 = self.y + hy - dot.size / 2
-        dur = PICKUP_GRAB / PICKUP_FPS
-        self._flying.append({"dot": dot, "x0": dot.x, "y0": dot.y,
-                             "t0": time.perf_counter(), "dur": dur,
-                             "grab": None, "release": None})
+        # 站住再吸：走动时手在摆，东西没法对准，先回 idle 定住
+        if self.mode in ("walk", "run"):
+            self.set_mode("idle")
+        # 第一段终点：起手帧(24，腰侧)那只手边；第二段才跟手到 22
+        hx0, hy0 = self._hand_at(PICKUP_CLIP[0], dot.size, dot.size)
+        self._flying.append({
+            "dot": dot, "x0": dot.x, "y0": dot.y,
+            "t0": time.perf_counter(), "fly": PICKUP_FLY,
+            "reach": (self.x + hx0 - dot.size / 2,      # 掉落物窗口左上角
+                      self.y + hy0 - dot.size / 2),
+            "stage": 1, "release": None,
+        })
 
     def _hold_in_hand(self, dot):
         """到手之后：每帧把东西摆到「当前这一帧」的手心上，跟着手动。"""
@@ -891,31 +897,27 @@ class DeskPet:
         dot.move_to(self.x + hx - dot.size / 2, self.y + hy - dot.size / 2)
 
     def _tick_pickups(self, t):
-        """推进吸附飞行：先直线加速飞到手心，然后拿在手上跟一会儿。"""
+        """① 吸到手边 → ② 抬手抓（东西跟手） → ③ 定格收掉。"""
         if not self._flying:
             return
-        grab_frame = self.CLIPS["pickup"][0][PICKUP_GRAB]
         clip_len = len(PICKUP_CLIP) / PICKUP_FPS
         keep = []
         for f in self._flying:
             dot = f["dot"]
             if dot not in self.loot:      # 飞行途中被清掉了（超时 / 被顶掉）就别再动它
                 continue
-            if f["grab"] is None:
-                k = (t - f["t0"]) / f["dur"]
+            if f["stage"] == 1:
+                k = (t - f["t0"]) / f["fly"]
                 if k < 1.0:
-                    hx, hy = self._hand_at(grab_frame, dot.size, dot.size)
-                    tx = self.x + hx - dot.size / 2
-                    ty = self.y + hy - dot.size / 2
-                    e = k * k             # 起手慢、到手快，像被吸过去，不是匀速平移
-                    dot.move_to(f["x0"] + (tx - f["x0"]) * e,
-                                f["y0"] + (ty - f["y0"]) * e)
+                    e = 1.0 - (1.0 - k) ** 2      # 先快后慢，贴到手边时慢下来
+                    dot.move_to(f["x0"] + (f["reach"][0] - f["x0"]) * e,
+                                f["y0"] + (f["reach"][1] - f["y0"]) * e)
                     keep.append(f)
                     continue
-                # 这一刻：手抬到抓取帧，东西同时到手
-                f["grab"] = t
-                # 举着东西定格到动作末尾，和 mode 回 idle 同一时刻收掉
-                f["release"] = f["t0"] + clip_len + PICKUP_TAKE
+                # 东西已经到手边：现在才抬手，物品跟手一起升到抓取帧
+                f["stage"] = 2
+                f["release"] = t + clip_len + PICKUP_TAKE
+                self.set_mode("pickup", clip_len + PICKUP_TAKE)
             self._hold_in_hand(dot)
             if t >= f["release"]:
                 self._finish_pickup(dot)

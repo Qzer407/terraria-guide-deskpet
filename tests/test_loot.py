@@ -37,32 +37,47 @@ def main_():
     # --- 挪进吸附半径就该吸 ---
     far.move_to(cx + reach * 0.6 - far.size / 2, far.base_y)
     t0 = time.perf_counter()
-    dur_seen = None
+    fly_seen = None
     while time.perf_counter() - t0 < 0.3 and not getattr(far, "in_flight", False):
         p.root.update()
         time.sleep(0.004)
-        if far.in_flight and p._flying and dur_seen is None:
-            dur_seen = p._flying[0]["dur"]
+        if far.in_flight and p._flying and fly_seen is None:
+            fly_seen = p._flying[0]["fly"]
     check_true("走到手边才吸", getattr(far, "in_flight", False))
-    if dur_seen is None and p._flying:
-        dur_seen = p._flying[0]["dur"]
+    if fly_seen is None and p._flying:
+        fly_seen = p._flying[0]["fly"]
 
-    # --- 吸完：进兜、从地上消失、总时长够短 ---
+    # --- 吸完：进兜、从地上消失、总时长对得上 ---
     coins0 = p.coins
     t1 = time.perf_counter()
-    while far in p.loot and time.perf_counter() - t1 < 1.5:
+    # 顺手盯住两段的分界：① 东西还在飞的时候**不许**抬手（不然就是空手举起来）
+    saw_stage1 = saw_stage2 = False
+    lay_bad = ""
+    while far in p.loot and time.perf_counter() - t1 < 2.5:
         p.root.update()
         time.sleep(0.004)
+        f = next((x for x in p._flying if x["dot"] is far), None)
+        if f is None:
+            continue
+        if f["stage"] == 1:
+            saw_stage1 = True
+            if p.mode == "pickup" and not lay_bad:
+                lay_bad = "东西还在半路，人已经抬手了"
+        else:
+            saw_stage2 = True
+            if p.mode != "pickup" and not lay_bad:
+                lay_bad = "东西到手了，动作却没开始"
     cost = time.perf_counter() - t1
     check_true("吸完从地上消失", far not in p.loot)
     check_true("落了袋", p.coins > coins0, "%d -> %d" % (coins0, p.coins))
-    # 飞行 = PICKUP_GRAB/PICKUP_FPS = 0.222 s（东西到手），
-    # 之后手举着东西定格到动作末 + PICKUP_TAKE = 3/9 + 0.10 = 0.433 s 才收掉。
-    check("吸附全程", 0.43, cost, 0.18, "s", "0.22 飞 + 定格到动作末 + 轮询误差")
+    # 0.22 吸到手边 + 3/9 抬手抓 + 0.10 定格 = 0.653，再加轮询误差
+    check("吸附全程", 0.65, cost, 0.20, "s", "0.22 吸 + 0.333 抬手 + 0.10 定格")
 
-    # --- 时序契约：飞多久由「第几帧抓到手」倒推，不能另有各算各的时长 ---
-    check("飞行与抓取帧同刻", petapp.PICKUP_GRAB / petapp.PICKUP_FPS, dur_seen or -1,
-          0.01, "s", "dur 必须 == PICKUP_GRAB / PICKUP_FPS")
+    # --- 先后顺序契约：先吸到手边，再抬手；不能一边吸一边已经举着 ---
+    check_true("先吸到手边再抬手", saw_stage1 and saw_stage2 and not lay_bad,
+               lay_bad or "stage1 时 idle、stage2 时才 pickup")
+    check("吸的时长", petapp.PICKUP_FLY, fly_seen or -1, 0.01, "s",
+          "fly 必须 == PICKUP_FLY")
 
     # --- 掉两枚：一次抬手只抓一件，剩下的排队（不再一起飞） ---
     c1 = p.drop_loot(cx + 8, p.ground, "coin")
