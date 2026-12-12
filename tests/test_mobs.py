@@ -123,6 +123,17 @@ def main():
     d1 = abs(w2.x - cx)
     check_true("走路的怪会自己靠近", d1 < d0 - 40,
                "%.0f -> %.0f px" % (d0, d1))
+    # 朝向导那边看。素材是原版解出来的、原生朝左，所以往左走时不镜像
+    check_true("走路的怪脸朝着人", w2.dir == -1 and not w2.spec.sprite.facing(w2.dir),
+               "dir=%+d flip=%s" % (w2.dir, w2.spec.sprite.facing(w2.dir)))
+    check_true("朝右时才镜像", w2.spec.sprite.facing(1) and not w2.spec.sprite.facing(-1),
+               "朝左不翻、朝右翻")
+    # 停下来该回站立帧：以前会定格在「一条腿迈出去」的中间帧
+    w3 = mobs.Mob(walker, p, stage, parts, w2.x, p.ground)
+    w3.x = w3.pet_center()[0]          # 正贴着人 → 落在 1px 死区里，算站住
+    w3.step(1 / 30.0, time.perf_counter())
+    check_true("站住时是第 0 帧", w3.motion.visual()["idx"] == 0,
+               "idx=%d" % w3.motion.visual()["idx"])
 
     # ---------- 5. 向导那只手对所有怪都通用 ----------
     ai = guide_ai.GuideFighter(p, arrows, shoot_gap=0.5)

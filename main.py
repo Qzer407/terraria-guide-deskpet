@@ -737,7 +737,11 @@ class DeskPet:
         self.target_x = tx
         self.dir = 1 if tx > self.x else -1
         self._fleeing = True
-        self.set_mode("walk")
+        # 只在「从别的状态切进走路」时重设一次。以前无条件 set_mode，
+        # 而 set_mode 会把 mode_t0 拨到现在，动画帧号恒等于 0 —— 每帧调用
+        # walk_to 的场合（走向迷失女孩、走位）就成了「腿定住、人平移」。
+        if self.mode != "walk":
+            self.set_mode("walk")
         return True
 
     def flee_to(self, tx):

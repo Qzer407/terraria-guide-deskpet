@@ -62,6 +62,13 @@ class Sprite:
     foot_pad: int = 0                             # 脚底离帧下沿几像素
     eyes: tuple = ()                              # 原版那两只墨黑小眼睛：((x,y,w,h), ...)
     squash_spread: float = 0.45                   # 压扁时横向摊开多少，保持体积感
+    # 素材本身朝哪边。泰拉瑞亚解出来的 NPC 立绘几乎全是朝左，所以默认 False。
+    # 以前这里写死 flip = (dir < 0)，等于认定素材朝右，结果所有怪都背对着人走。
+    face_right: bool = False
+
+    def facing(self, dir_: int) -> bool:
+        """按「我要朝 dir_」算出这一帧该不该镜像。dir_ > 0 朝右，< 0 朝左。"""
+        return (dir_ > 0) if not self.face_right else (dir_ < 0)
 
     def frame(self, idx: int, k: float, flip: bool = False, squash: float = 1.0,
               flash: float = 0.0, lean: float = 0.0) -> Image.Image:
@@ -254,7 +261,9 @@ class WalkerChase(Motion):
         super().__init__(mob, params)
         p = self.p
         self.vmax = p.get("vmax", og.FIGHT_VMAX)     # px/tick
-        self.stride = p.get("stride", 1.15)          # 一个走路循环迈过几个身位
+        # 一个走路循环走过几个身位。原版是 2px/tick + 15fps 动画、14 帧一循环，
+        # 折算正好 ~2.9 身位；填 1.15 会让脚步快 2.6 倍，看着就是「腿空转、人在滑」。
+        self.stride = p.get("stride", 2.9)
         self.stop_ratio = p.get("stop_ratio", 0.0)   # 贴到自身宽多少倍就停
         self.frames = p.get("frames", 14)            # 循环帧数（精灵表用）
 
@@ -268,14 +277,23 @@ class WalkerChase(Motion):
         gap = abs(mob.x - cx) - stop
         if gap > 1.0:
             mob.x -= math.copysign(min(speed * dt, gap), mob.x - cx)
+        moved = mob.x - prev_x
+        # 朝向只看「人在哪边」，不看这一帧往哪挪 —— 挨箭震退时位移是反的，
+        # 以前按位移算朝向，一挨打就猛地转身，看着像朝错方向。
+        if abs(cx - mob.x) > 1.0:
+            mob.dir = 1 if cx > mob.x else -1
         stride = max(8.0, mob.w * self.stride)
-        self.anim = (self.anim + abs(mob.x - prev_x) / stride) % 1.0
+        self.anim = (self.anim + abs(moved) / stride) % 1.0
+        self.moving = abs(moved) > 0.05
         self.squash = 1.0
         self.air = False
 
     def visual(self):
         n = max(1, int(self.p.get("frames", 14)))
-        return dict(idx=int(self.anim * n) % n, squash=self.squash, lean=0.0)
+        # 站着的时候回第 0 帧（原版就是这样）。以前停在哪儿就定格在那一帧，
+        # 常见停在「一条腿迈出去」的中间帧，看着像半蹲着不动。
+        idx = (int(self.anim * n) % n) if getattr(self, "moving", False) else 0
+        return dict(idx=idx, squash=self.squash, lean=0.0)
 
 
 MOTIONS = {"hop": SlimeHop, "chase": WalkerChase}
@@ -308,7 +326,7 @@ SPECS: dict[str, MobSpec] = {
         hp=5,                          # 原版 300 HP 要 60 箭，桌面按 5 箭配
         w_ratio=38 / 56,
         motion="chase",
-        params=dict(vmax=og.FIGHT_VMAX, stride=1.15, frames=14),
+        params=dict(vmax=og.FIGHT_VMAX, stride=2.9, frames=14),
         hit_w=0.30, hit_h=0.58, hit_dy=0.48, aim_dy=0.53,
         contact_w=0.0, contact_pet=0.30, contact_pad=20.0, hit_cool=1.3,
         die_flash=0.10, die_drop=0.45, die_total=1.15,
@@ -433,7 +451,9 @@ class Mob:
         self.flash = 1.0
         cx, _ = self.pet_center()
         away = 1.0 if self.x >= cx else -1.0
-        self.x += away * self.w * 0.55
+        # 震退只退一点点。以前 0.55 身位，一箭就是一次看得见的瞬移，
+        # 而且下一步又走回来，整体像在原地抽搐。
+        self.x += away * self.w * 0.18
         self.particles.flash(x - self.stage.vl, y - self.stage.vt,
                             max(4.0, self.w * 0.24))
         self.burst(x - self.stage.vl, y - self.stage.vt, 0.6)
@@ -465,7 +485,7 @@ class Mob:
         if sp.sprite.n > 1:
             idx = int(self.motion.visual().get("idx", 0)) % sp.sprite.n
             src = src.crop((0, idx * sp.sprite.fh, sp.sprite.fw, (idx + 1) * sp.sprite.fh))
-        if self.dir < 0:
+        if sp.sprite.facing(self.dir):
             src = src.transpose(Image.FLIP_LEFT_RIGHT)
         W, H = src.size
         cols = max(1, sp.gore_cols)
@@ -517,10 +537,11 @@ class Mob:
             return
         v = self.motion.visual()
         flash = round(self.flash, 1)
-        img = self.spec.sprite.frame(v.get("idx", 0), self.k, flip=(self.dir < 0),
+        flip = self.spec.sprite.facing(self.dir)
+        img = self.spec.sprite.frame(v.get("idx", 0), self.k, flip=flip,
                                      squash=v.get("squash", 1.0), flash=flash,
                                      lean=v.get("lean", 0.0))
-        tag = (self.spec.key, v.get("idx", 0), img.size, self.dir < 0,
+        tag = (self.spec.key, v.get("idx", 0), img.size, flip,
                round(v.get("squash", 1.0), 2), flash, round(v.get("lean", 0.0), 1))
         photo = self.stage.photo(img, tag)
         try:

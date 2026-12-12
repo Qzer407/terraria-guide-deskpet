@@ -203,6 +203,8 @@ class NymphEvent:
         # 一个人在那儿发抖：小幅呼吸 + 左右轻晃，别像贴纸一样钉着
         self.squash = 1.0 + 0.012 * math.sin(age * 3.4)
         self.lean = 1.5 * math.sin(age * 1.7)
+        # 谁过来就看着谁。以前 dir 是出生时定死的，向导绕到另一边她还朝老方向站着
+        self.dir = 1 if cx > self.x else -1
         if near and on_ground:
             pet.face_to(self.x)
             self._set_state("transform")
@@ -291,9 +293,9 @@ class NymphEvent:
             flash = max(0.0, 0.55 - (t - self.stage_t0) * 2.2)
         else:
             idx, flash = 0, 0.0
-        img = GIRL.frame(idx, self.k, flip=(self.dir < 0),
+        img = GIRL.frame(idx, self.k, flip=GIRL.facing(self.dir),
                          squash=self.squash, flash=flash, lean=self.lean)
-        tag = ("girl", idx, img.size, self.dir < 0, round(self.squash, 2),
+        tag = ("girl", idx, img.size, GIRL.facing(self.dir), round(self.squash, 2),
                round(flash, 1), round(self.lean, 1))
         photo = self.stage.photo(img, tag)
         canvas.itemconfig(self.girl_item, image=photo)
