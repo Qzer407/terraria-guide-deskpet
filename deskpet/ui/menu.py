@@ -1,0 +1,96 @@
+# -*- coding: utf-8 -*-
+"""右键菜单：一级只留常用项，设置类收进二级菜单。
+
+排菜单的规矩（改之前先看一眼）：
+    · 一级菜单：配色 / 动作 / 事件 / 接管 / 跟随鼠标 / 大小 / 设置 / 状态 / 关于 / 退出
+    · 勾选项（接管、跟随、随机刷新、总在最前、开机自启）用 BooleanVar，
+      勾完立刻把值写回 `pet` —— 别让菜单变量和实例状态各存一份
+    · 每项都指向 `pet` 上的门面方法，菜单不自己实现动作
+"""
+from __future__ import annotations
+
+import os
+import tkinter as tk
+
+import deskpet.art as pet_art
+from deskpet.paths import AUTOSTART_VBS
+
+MENU_FONT = ("Microsoft YaHei UI", 10)
+
+
+def _sub(pet, label):
+    """建一个二级菜单并挂到主菜单上。"""
+    sub = tk.Menu(pet.menu, tearoff=0, font=MENU_FONT)
+    pet.menu.add_cascade(label=label, menu=sub)
+    return sub
+
+
+def build_menu(pet):
+    """建好 `pet.menu`（右键弹出用），顺手把各个 BooleanVar 挂到 `pet` 上。"""
+    pet.menu = tk.Menu(pet.root, tearoff=0, font=MENU_FONT)
+
+    # ---------- 配色 ----------
+    form_menu = _sub(pet, "配色")
+    pet.form_var = tk.StringVar(value=pet.form)
+    for key in pet_art.FORM_ORDER:
+        form_menu.add_radiobutton(
+            label=pet_art.FORMS[key]["label"], value=key,
+            variable=pet.form_var, command=lambda k=key: pet.switch_form(k))
+    pet.menu.add_separator()
+
+    # ---------- 动作 ----------
+    act = _sub(pet, "动作")
+    act.add_command(label="摸摸头", command=pet.pet_head)
+    act.add_command(label="喂点吃的", command=pet.feed)
+    act.add_separator()
+    act.add_command(label="去散散步", command=pet.wander)
+    act.add_command(label="跑两步", command=pet.dash)
+    act.add_command(label="缩成一团", command=pet.curl_up)
+    act.add_command(label="打个滚", command=pet.roll)
+    act.add_command(label="跳一下", command=pet.jump)
+    act.add_command(label="跳上窗口", command=pet.menu_perch)
+    act.add_separator()
+    act.add_command(label="静立调息", command=pet.sleep)
+
+    # ---------- 事件 ----------
+    evt = _sub(pet, "事件")
+    evt.add_command(label="叫一只史莱姆来", command=pet.summon_slime)
+    pet.battle_var = tk.BooleanVar(value=pet.battle_on)
+    evt.add_checkbutton(label="随机刷新史莱姆", variable=pet.battle_var,
+                        command=pet._toggle_battle)
+    evt.add_separator()
+    evt.add_command(label="叫迷失女孩来", command=pet.summon_lost_girl)
+    pet.event_var = tk.BooleanVar(value=pet.event_on)
+    evt.add_checkbutton(label="随机刷新迷失女孩", variable=pet.event_var,
+                        command=pet._toggle_event)
+
+    pet.takeover_var = tk.BooleanVar(value=False)
+    pet.menu.add_checkbutton(label="接管", variable=pet.takeover_var,
+                             command=pet._toggle_takeover)
+
+    pet.menu.add_separator()
+    pet.follow_var = tk.BooleanVar(value=pet.follow)
+    pet.menu.add_checkbutton(label="跟随鼠标", variable=pet.follow_var,
+                             command=pet._toggle_follow)
+
+    # ---------- 大小 ----------
+    size = _sub(pet, "大小")
+    pet.size_var = tk.StringVar(value=pet.scale_name)
+    for name in pet.SIZES:
+        size.add_radiobutton(label=name, value=name, variable=pet.size_var,
+                             command=lambda n=name: pet.set_scale(n))
+
+    # ---------- 设置 ----------
+    cfg = _sub(pet, "设置")
+    pet.topmost_var = tk.BooleanVar(value=bool(pet.state.get("topmost", True)))
+    cfg.add_checkbutton(label="总在最前", variable=pet.topmost_var,
+                        command=pet._toggle_topmost)
+    pet.autostart_var = tk.BooleanVar(value=os.path.exists(AUTOSTART_VBS))
+    cfg.add_checkbutton(label="开机自启", variable=pet.autostart_var,
+                        command=pet._toggle_autostart)
+
+    pet.menu.add_separator()
+    pet.menu.add_command(label="看看状态", command=pet.show_status)
+    pet.menu.add_command(label="关于", command=pet.about)
+    pet.menu.add_command(label="退出", command=pet.quit)
+    return pet.menu

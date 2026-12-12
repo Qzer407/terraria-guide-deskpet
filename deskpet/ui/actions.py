@@ -1,0 +1,227 @@
+# -*- coding: utf-8 -*-
+"""菜单背后的动作：人点一下才会跑一次的那种。
+
+这里全是「一次性」逻辑 —— 摸头、投喂、散步、换色、改尺寸、开机自启。
+每帧要跑的循环（走路、下落、吃东西的进度）在 `deskpet/states.py`；
+窗口几何与平台在 `deskpet/perch.py`。
+
+每个函数第一个参数都是 `pet`（DeskPet 实例），DeskPet 上有同名门面转调过来。
+"""
+from __future__ import annotations
+
+import os
+import random
+import time
+
+from PIL import ImageTk
+from tkinter import messagebox
+
+import deskpet.art as pet_art
+from deskpet.paths import APP_NAME, AUTOSTART_VBS, CONFIG_PATH
+from deskpet.win32 import virtual_screen
+
+
+# --------------------------------------------------------------------------- #
+# 互动
+# --------------------------------------------------------------------------- #
+def pet_head(pet):
+    if pet.mode == "drag":
+        return
+    pet.mood = min(100.0, pet.mood + 4)
+    pet.intimacy += 1
+    pet.set_mode("pet", 1.1)
+
+
+def feed(pet):
+    if pet.mode == "eat":
+        return
+    pet.set_mode("eat", 1.5)
+    pet.hunger = min(100.0, pet.hunger + 26)
+    pet.mood = min(100.0, pet.mood + 8)
+    pet.intimacy += 1
+    # 投喂原版苹果（assets/food/apple/apple.png，24x26）：苹果先从手掌里出现，
+    # 跟着抬起来的手一路送到嘴边，到张嘴那一帧（EAT_BITE）消失。
+    apple = pet_art.apple_image(int(52 * pet.zoom))
+    pet._food_photo = ImageTk.PhotoImage(pet._to_photo(apple))
+    if pet.food_item:
+        pet.canvas.delete(pet.food_item)
+    pet.food_item = pet.canvas.create_image(
+        0, 0, image=pet._food_photo, anchor="center")
+    sync_food(pet, time.perf_counter())
+
+
+def sync_food(pet, t):
+    """苹果蹲在拳头上，跟着抬手的帧一路升到嘴边，张嘴那一下（EAT_BITE）吃掉。"""
+    if not pet.food_item or not getattr(pet, "_food_photo", None):
+        return
+    seq, fps, _loop, _pose = pet.CLIPS["eat"]
+    idx = min(len(seq) - 1, int((t - pet.mode_t0) * fps))
+    if idx >= pet.EAT_BITE:
+        pet.canvas.delete(pet.food_item)
+        pet.food_item = None
+        return
+    mx, my = pet_art.mouth_point()
+    aw, ah = pet._food_photo.width(), pet._food_photo.height()
+    w, _h = pet._win_size()
+    # 这一帧的拳头位置：抬手的 24→23→22 三帧拳头一路往上，苹果跟着走
+    ax, ay = pet._hand_at(seq[idx], aw, ah)
+    # 最后一帧往嘴边再靠一点，交代「送到嘴前了」
+    if idx == pet.EAT_BITE - 1:
+        sign = 1.0 if pet.dir > 0 else -1.0
+        if pet.dir > 0:
+            mx = 1.0 - mx
+        ax = mx * w + sign * aw * 0.46
+        ay = my * w + 0.02 * w + pet.HEADROOM * pet.zoom
+    pet.canvas.coords(pet.food_item, ax, ay)
+
+
+# --------------------------------------------------------------------------- #
+# 姿态
+# --------------------------------------------------------------------------- #
+def wander(pet, run=False):
+    if pet.mode in ("drag", "fall", "eat", "curl", "roll", "turn", "attack"):
+        return
+    if pet.battle.active:
+        return
+    vl, _vt, vr, _vb = virtual_screen()
+    w = pet._win_size()[0]
+    lo, hi = vl + 10, vr - w - 10
+    if hi <= lo:
+        return
+    pet.target_x = random.uniform(lo, hi)
+    new_dir = 1 if pet.target_x > pet.x else -1
+    mode = "run" if run else "walk"
+    # 目的地多半在身后，先转个身再走，看着自然些
+    if new_dir != pet.dir and random.random() < 0.55:
+        # 转身期间保持旧朝向，跳完落地那一刻才翻面
+        pet._pending_dir = new_dir
+        pet._after_turn = mode
+        pet.set_mode("turn", 0.62)
+    else:
+        pet.dir = new_dir
+        pet.set_mode(mode)
+    pet.next_wander = time.time() + random.uniform(20, 40)
+
+
+def dash(pet):
+    wander(pet, run=True)
+
+
+def curl_up(pet):
+    if pet.mode in ("drag", "fall"):
+        return
+    pet.set_mode("curl", random.uniform(3.5, 6.5))
+
+
+def roll(pet):
+    if pet.mode in ("drag", "fall"):
+        return
+    pet.set_mode("roll", 1.35)
+    pet.mood = min(100.0, pet.mood + 2)
+
+
+def sleep(pet, announce=True):
+    pet.set_mode("sleep")
+
+
+def switch_form(pet, key: str, announce: bool = True):
+    """换个配色：向导 / 霜色向导 / 赤岩向导。"""
+    if key == pet.form or key not in pet_art.FORMS:
+        return
+    pet.form = key
+    pet.form_var.set(key)
+    pet.clips.clear()
+    pet.sprite_item and pet.canvas.delete(pet.sprite_item)
+    pet.sprite_item = None
+    pet.state["form"] = key
+    # 换色特效：一圈光点 + 短暂抖动
+    pet.set_mode("transform", 0.75)
+    pet.spawn_sparks(10)
+    pet._prebake()
+
+
+# --------------------------------------------------------------------------- #
+# 窗口与设置
+# --------------------------------------------------------------------------- #
+def set_scale(pet, name):
+    old_w, old_h = pet._win_size()
+    pet.scale_name = name
+    pet.zoom = pet.SIZES.get(name, 1.0) * pet.ui
+    pet.clips.clear()
+    pet.battle.stop()
+    if pet.sprite_item is not None:
+        pet.canvas.delete(pet.sprite_item)
+        pet.sprite_item = None
+    w, h = pet._win_size()
+    pet.canvas.config(width=w, height=h)
+    # 以脚底和水平中心为基准缩放，别让人在半空中漂着
+    pet.x += (old_w - w) / 2
+    pet.y = pet.y + old_h - h
+    pet.y = min(pet.y, pet.ground - h)
+    pet._place()
+    pet.state["scale_name"] = name
+    pet._prebake()
+
+
+def toggle_follow(pet):
+    pet.follow = bool(pet.follow_var.get())
+
+
+def toggle_topmost(pet):
+    val = bool(pet.topmost_var.get())
+    pet.root.attributes("-topmost", val)
+    pet.state["topmost"] = val
+
+
+def toggle_autostart(pet):
+    # 自启脚本要拉起入口 app.py（它自带 __main__ 分支），别指向本文件
+    script = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                          "app.py")
+    try:
+        if pet.autostart_var.get():
+            exe = os.sys.executable
+            if exe.lower().endswith("python.exe"):
+                candid = exe[:-10] + "pythonw.exe"
+                if os.path.exists(candid):
+                    exe = candid
+            vbs = (
+                'Set s = CreateObject("WScript.Shell")\r\n'
+                f's.CurrentDirectory = "{os.path.dirname(script)}"\r\n'
+                f's.Run """{exe}"" ""{script}""", 0, False\r\n'
+            )
+            # 用 UTF-16 写，避免路径里带中文时 cscript 解析出错
+            with open(AUTOSTART_VBS, "w", encoding="utf-16") as f:
+                f.write(vbs)
+        else:
+            if os.path.exists(AUTOSTART_VBS):
+                os.remove(AUTOSTART_VBS)
+    except Exception as exc:
+        pet.autostart_var.set(os.path.exists(AUTOSTART_VBS))
+        messagebox.showwarning("设置失败", f"无法修改开机自启：{exc}")
+
+
+# --------------------------------------------------------------------------- #
+# 对话框
+# --------------------------------------------------------------------------- #
+def show_status(pet):
+    messagebox.showinfo(
+        "状态",
+        f"饱食 {int(pet.hunger)} · 心情 {int(pet.mood)} · 亲密 {pet.intimacy}\n"
+        f"金币 {pet.coins} 枚")
+
+
+def about(pet):
+    messagebox.showinfo(
+        f"关于{APP_NAME}",
+        f"{APP_NAME} v1.2\n\n"
+        "《泰拉瑞亚》向导像素桌宠，三种配色：向导 / 霜色向导 / 赤岩向导。\n"
+        "右键点它有菜单；左键单击摸头，按住可以把它拎起来，松手会往下掉。\n"
+        "菜单里勾「接管」后：A/D 左右跑、空格跳、左键朝鼠标射箭。\n"
+        "大小有 6 档：芝麻 / 袖珍 / 迷你 / 小 / 中 / 大。\n"
+        "偶尔会有史莱姆从屏幕边上跳过来找它打架，它会抬手射箭还击；\n"
+        "打赢了掉铜币，它会自己走过去捡。\n"
+        "偶尔还会遇到一个哭哭啼啼的迷失女孩，一靠近就变形成宁芙扑上来，\n"
+        "得用箭把她打退——她掉的钱比史莱姆多。\n"
+        "它还会跳到你正在用的窗口顶边站着，窗口动了也跟着晃。\n\n"
+        f"配置文件：{CONFIG_PATH}",
+    )

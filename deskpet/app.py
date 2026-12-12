@@ -13,8 +13,6 @@
 """
 from __future__ import annotations
 
-import json
-import math
 import os
 import random
 import sys
@@ -22,18 +20,19 @@ import time
 import tkinter as tk
 from tkinter import messagebox
 
-from PIL import ImageFont, ImageTk
+from PIL import ImageFont
 
 import deskpet.config as og
 import deskpet.input_hook as input_hook
 import deskpet.art as pet_art
 import deskpet.win32 as win32
-from deskpet import loot, perch, scenes, sprite, states
+from deskpet import fx, loot, perch, scenes, sprite, states, store
 from deskpet.body import jump_takeoff
 from deskpet.loot import (LOOT_LIFE, LOOT_MAX, PICKUP_ARM, PICKUP_CLIP,
                           PICKUP_FLY, PICKUP_FPS, PICKUP_GRAB, PICKUP_REACH,
                           PICKUP_TAKE)
 from deskpet.scenes import nymph, slime as battle
+from deskpet.ui import actions, menu
 from deskpet.win32 import (KEY, cursor_pos, enable_dpi_awareness,
                            foreground_window, make_noactivate, single_instance,
                            virtual_screen, window_rect, work_area)
@@ -45,15 +44,6 @@ __all__ = [
     "HEADROOM", "PICKUP_REACH", "PICKUP_ARM", "PICKUP_FLY", "PICKUP_CLIP",
     "PICKUP_FPS", "PICKUP_GRAB", "PICKUP_TAKE", "LOOT_MAX", "LOOT_LIFE",
 ]
-
-APP_NAME = "向导桌宠"
-# 沿用旧目录名：改了会读不到已有存档（尺寸档、配色、亲密度都在里面）
-CONFIG_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "DeskPet")
-CONFIG_PATH = os.path.join(CONFIG_DIR, "state.json")
-STARTUP_DIR = os.path.join(
-    os.environ.get("APPDATA", ""), r"Microsoft\Windows\Start Menu\Programs\Startup"
-)
-AUTOSTART_VBS = os.path.join(STARTUP_DIR, "DeskPet.vbs")
 
 PET_BASE = 240          # 角色绘制基准像素
 HEADROOM = 100          # 角色上方留给粒子和气泡的空间
@@ -295,75 +285,8 @@ class DeskPet:
         self.next_scene["event"] = value
 
     def _build_menu(self):
-        self.menu = tk.Menu(self.root, tearoff=0, font=("Microsoft YaHei UI", 10))
-
-        form_menu = tk.Menu(self.menu, tearoff=0, font=("Microsoft YaHei UI", 10))
-        self.form_var = tk.StringVar(value=self.form)
-        for key in pet_art.FORM_ORDER:
-            form_menu.add_radiobutton(
-                label=pet_art.FORMS[key]["label"], value=key,
-                variable=self.form_var, command=lambda k=key: self.switch_form(k))
-        self.menu.add_cascade(label="配色", menu=form_menu)
-        self.menu.add_separator()
-
-        # 动作
-        act_menu = tk.Menu(self.menu, tearoff=0, font=("Microsoft YaHei UI", 10))
-        act_menu.add_command(label="摸摸头", command=self.pet_head)
-        act_menu.add_command(label="喂点吃的", command=self.feed)
-        act_menu.add_separator()
-        act_menu.add_command(label="去散散步", command=self.wander)
-        act_menu.add_command(label="跑两步", command=self.dash)
-        act_menu.add_command(label="缩成一团", command=self.curl_up)
-        act_menu.add_command(label="打个滚", command=self.roll)
-        act_menu.add_command(label="跳一下", command=self.jump)
-        act_menu.add_command(label="跳上窗口", command=self.menu_perch)
-        act_menu.add_separator()
-        act_menu.add_command(label="静立调息", command=self.sleep)
-        self.menu.add_cascade(label="动作", menu=act_menu)
-
-        # 事件
-        evt_menu = tk.Menu(self.menu, tearoff=0, font=("Microsoft YaHei UI", 10))
-        evt_menu.add_command(label="叫一只史莱姆来", command=self.summon_slime)
-        self.battle_var = tk.BooleanVar(value=self.battle_on)
-        evt_menu.add_checkbutton(label="随机刷新史莱姆", variable=self.battle_var,
-                                 command=self._toggle_battle)
-        evt_menu.add_separator()
-        evt_menu.add_command(label="叫迷失女孩来", command=self.summon_lost_girl)
-        self.event_var = tk.BooleanVar(value=self.event_on)
-        evt_menu.add_checkbutton(label="随机刷新迷失女孩", variable=self.event_var,
-                                 command=self._toggle_event)
-        self.menu.add_cascade(label="事件", menu=evt_menu)
-
-        self.takeover_var = tk.BooleanVar(value=False)
-        self.menu.add_checkbutton(
-            label="接管", variable=self.takeover_var,
-            command=self._toggle_takeover)
-
-        self.menu.add_separator()
-        self.follow_var = tk.BooleanVar(value=self.follow)
-        self.menu.add_checkbutton(label="跟随鼠标", variable=self.follow_var,
-                                  command=self._toggle_follow)
-
-        size_menu = tk.Menu(self.menu, tearoff=0, font=("Microsoft YaHei UI", 10))
-        self.size_var = tk.StringVar(value=self.scale_name)
-        for name in SIZES:
-            size_menu.add_radiobutton(label=name, value=name, variable=self.size_var,
-                                      command=lambda n=name: self.set_scale(n))
-        self.menu.add_cascade(label="大小", menu=size_menu)
-
-        # 设置：置顶、开机自启这类低频开关收进二级菜单，一级菜单只留常用项
-        set_menu = tk.Menu(self.menu, tearoff=0, font=("Microsoft YaHei UI", 10))
-        self.topmost_var = tk.BooleanVar(value=bool(self.state.get("topmost", True)))
-        set_menu.add_checkbutton(label="总在最前", variable=self.topmost_var,
-                                 command=self._toggle_topmost)
-        self.autostart_var = tk.BooleanVar(value=os.path.exists(AUTOSTART_VBS))
-        set_menu.add_checkbutton(label="开机自启", variable=self.autostart_var,
-                                 command=self._toggle_autostart)
-        self.menu.add_cascade(label="设置", menu=set_menu)
-        self.menu.add_separator()
-        self.menu.add_command(label="看看状态", command=self.show_status)
-        self.menu.add_command(label="关于", command=self.about)
-        self.menu.add_command(label="退出", command=self.quit)
+        """菜单内容在 ui/menu.py；这里只留在 __init__ 里的调用点。"""
+        menu.build_menu(self)
 
     def _bind_events(self):
         c = self.canvas
@@ -560,8 +483,7 @@ class DeskPet:
         self.mood = min(100.0, self.mood + 6)
         self.intimacy += 1
 
-    # ---------------- 掉落物 ---------------- #
-    # ---------------- 掉落物 ---------------- #
+    # ---------------- 掉落物（实现在 loot.py） ---------------- #
     # 实现在 deskpet/loot.py。下面这几个名字是测试、诊断脚本一直在用的，留成只读门面；
     # 真正写状态都在 LootSystem 里，别在别处再存一份。
     @property
@@ -762,136 +684,42 @@ class DeskPet:
         """接管：实现在 states.takeover（和自动行走共用同一份下落 / 跳跃物理）。"""
         states.takeover(self, t, dt, ground_y)
 
-
+    # ---------------------------------------------------------------- #
+    # 互动与姿态（实现在 ui/actions.py）
+    # ---------------------------------------------------------------- #
     def pet_head(self):
-        if self.mode == "drag":
-            return
-        self.mood = min(100.0, self.mood + 4)
-        self.intimacy += 1
-        self.set_mode("pet", 1.1)
+        actions.pet_head(self)
 
     def switch_form(self, key: str, announce: bool = True):
-        """换个配色：向导 / 霜色向导 / 赤岩向导。"""
-        if key == self.form or key not in pet_art.FORMS:
-            return
-        self.form = key
-        self.form_var.set(key)
-        self.clips.clear()
-        self.sprite_item and self.canvas.delete(self.sprite_item)
-        self.sprite_item = None
-        self.state["form"] = key
-        # 换色特效：一圈光点 + 短暂抖动
-        self.set_mode("transform", 0.75)
-        self.spawn_sparks(10)
-        self._prebake()
+        actions.switch_form(self, key, announce)
 
     def feed(self):
-        if self.mode == "eat":
-            return
-        self.set_mode("eat", 1.5)
-        self.hunger = min(100.0, self.hunger + 26)
-        self.mood = min(100.0, self.mood + 8)
-        self.intimacy += 1
-        # 投喂原版苹果（assets/food/apple/apple.png，24x26）：苹果先从手掌里出现，
-        # 跟着抬起来的手一路送到嘴边，到张嘴那一帧（EAT_BITE）消失。
-        apple = pet_art.apple_image(int(52 * self.zoom))
-        self._food_photo = ImageTk.PhotoImage(self._to_photo(apple))
-        if self.food_item:
-            self.canvas.delete(self.food_item)
-        self.food_item = self.canvas.create_image(
-            0, 0, image=self._food_photo, anchor="center")
-        self._sync_food(time.perf_counter())
+        actions.feed(self)
 
     def _sync_food(self, t):
-        """苹果蹲在拳头上，跟着抬手的帧一路升到嘴边，张嘴那一下（EAT_BITE）吃掉。"""
-        if not self.food_item or not getattr(self, "_food_photo", None):
-            return
-        seq, fps, loop, _ = self.CLIPS["eat"]
-        idx = min(len(seq) - 1, int((t - self.mode_t0) * fps))
-        if idx >= self.EAT_BITE:
-            self.canvas.delete(self.food_item)
-            self.food_item = None
-            return
-        mx, my = pet_art.mouth_point()
-        aw, ah = self._food_photo.width(), self._food_photo.height()
-        w, _h = self._win_size()
-        # 这一帧的拳头位置：抬手的 24→23→22 三帧拳头一路往上，苹果跟着走
-        ax, ay = self._hand_at(seq[idx], aw, ah)
-        # 最后一帧往嘴边再靠一点，交代「送到嘴前了」
-        if idx == self.EAT_BITE - 1:
-            sign = 1.0 if self.dir > 0 else -1.0
-            if self.dir > 0:
-                mx = 1.0 - mx
-            ax = mx * w + sign * aw * 0.46
-            ay = my * w + 0.02 * w + HEADROOM * self.zoom
-        self.canvas.coords(self.food_item, ax, ay)
+        actions.sync_food(self, t)
 
     def wander(self, run=False):
-        if self.mode in ("drag", "fall", "eat", "curl", "roll", "turn", "attack"):
-            return
-        if self.battle.active:
-            return
-        vl, vt, vr, vb = virtual_screen()
-        w = self._win_size()[0]
-        lo, hi = vl + 10, vr - w - 10
-        if hi <= lo:
-            return
-        self.target_x = random.uniform(lo, hi)
-        new_dir = 1 if self.target_x > self.x else -1
-        mode = "run" if run else "walk"
-        # 目的地多半在身后，先转个身再走，看着自然些
-        if new_dir != self.dir and random.random() < 0.55:
-            # 转身期间保持旧朝向，跳完落地那一刻才翻面
-            self._pending_dir = new_dir
-            self._after_turn = mode
-            self.set_mode("turn", 0.62)
-        else:
-            self.dir = new_dir
-            self.set_mode(mode)
-        self.next_wander = time.time() + random.uniform(20, 40)
+        actions.wander(self, run)
 
     def dash(self):
-        self.wander(run=True)
+        actions.dash(self)
 
     def curl_up(self):
-        if self.mode in ("drag", "fall"):
-            return
-        self.set_mode("curl", random.uniform(3.5, 6.5))
+        actions.curl_up(self)
 
     def roll(self):
-        if self.mode in ("drag", "fall"):
-            return
-        self.set_mode("roll", 1.35)
-        self.mood = min(100.0, self.mood + 2)
+        actions.roll(self)
 
     def sleep(self, announce=True):
-        self.set_mode("sleep")
+        actions.sleep(self, announce)
 
     def show_status(self):
-        messagebox.showinfo(
-            "状态",
-            f"饱食 {int(self.hunger)} · 心情 {int(self.mood)} · 亲密 {self.intimacy}\n"
-            f"金币 {self.coins} 枚")
+        actions.show_status(self)
 
     def about(self):
-        messagebox.showinfo(
-            f"关于{APP_NAME}",
-            f"{APP_NAME} v1.2\n\n"
-            "《泰拉瑞亚》向导像素桌宠，三种配色：向导 / 霜色向导 / 赤岩向导。\n"
-            "右键点它有菜单；左键单击摸头，按住可以把它拎起来，松手会往下掉。\n"
-            "菜单里勾「接管」后：A/D 左右跑、空格跳、左键朝鼠标射箭。\n"
-            "大小有 6 档：芝麻 / 袖珍 / 迷你 / 小 / 中 / 大。\n"
-            "偶尔会有史莱姆从屏幕边上跳过来找它打架，它会抬手射箭还击；\n"
-            "打赢了掉铜币，它会自己走过去捡。\n"
-            "偶尔还会遇到一个哭哭啼啼的迷失女孩，一靠近就变形成宁芙扑上来，\n"
-            "得用箭把她打退——她掉的钱比史莱姆多。\n"
-            "它还会跳到你正在用的窗口顶边站着，窗口动了也跟着晃。\n\n"
-            f"配置文件：{CONFIG_PATH}",
-        )
+        actions.about(self)
 
-    # ------------------------------------------------------------------ #
-    # 变换
-    # ------------------------------------------------------------------ #
     def _place(self):
         w, h = self._win_size()
         vl, vt, vr, vb = virtual_screen()
@@ -905,55 +733,17 @@ class DeskPet:
         self.root.geometry(f"{w}x{h}+{int(self.x)}+{int(self.y)}")
 
     def set_scale(self, name):
-        old_w, old_h = self._win_size()
-        self.scale_name = name
-        self.zoom = SIZES.get(name, 1.0) * self.ui
-        self.clips.clear()
-        self.battle.stop()
-        if self.sprite_item is not None:
-            self.canvas.delete(self.sprite_item)
-            self.sprite_item = None
-        w, h = self._win_size()
-        self.canvas.config(width=w, height=h)
-        # 以脚底和水平中心为基准缩放，别让人在半空中漂着
-        self.x += (old_w - w) / 2
-        self.y = self.y + old_h - h
-        self.y = min(self.y, self.ground - h)
-        self._place()
-        self.state["scale_name"] = name
-        self._prebake()
+        actions.set_scale(self, name)
 
     def _toggle_follow(self):
-        self.follow = bool(self.follow_var.get())
+        actions.toggle_follow(self)
 
     def _toggle_topmost(self):
-        val = bool(self.topmost_var.get())
-        self.root.attributes("-topmost", val)
-        self.state["topmost"] = val
+        actions.toggle_topmost(self)
 
     def _toggle_autostart(self):
-        try:
-            if self.autostart_var.get():
-                exe = sys.executable
-                if exe.lower().endswith("python.exe"):
-                    candid = exe[:-10] + "pythonw.exe"
-                    if os.path.exists(candid):
-                        exe = candid
-                script = os.path.abspath(__file__)
-                vbs = (
-                    'Set s = CreateObject("WScript.Shell")\r\n'
-                    f's.CurrentDirectory = "{os.path.dirname(script)}"\r\n'
-                    f's.Run """{exe}"" ""{script}""", 0, False\r\n'
-                )
-                # 用 UTF-16 写，避免路径里带中文时 cscript 解析出错
-                with open(AUTOSTART_VBS, "w", encoding="utf-16") as f:
-                    f.write(vbs)
-            else:
-                if os.path.exists(AUTOSTART_VBS):
-                    os.remove(AUTOSTART_VBS)
-        except Exception as exc:
-            self.autostart_var.set(os.path.exists(AUTOSTART_VBS))
-            messagebox.showwarning("设置失败", f"无法修改开机自启：{exc}")
+        actions.toggle_autostart(self)
+
 
     # ------------------------------------------------------------------ #
     # 渲染（实现在 sprite.py）
@@ -961,6 +751,11 @@ class DeskPet:
     MOUTH_FRAME = sprite.MOUTH_FRAME
     EAT_BITE = sprite.EAT_BITE
     CLIPS = sprite.CLIPS
+    # 尺寸常量挂一份到类上：ui/actions.py 拿不到本模块的全局名（会循环导入），
+    # 让它按 pet.SIZES / pet.HEADROOM 读，和这里的定义同源。
+    PET_BASE = PET_BASE
+    HEADROOM = HEADROOM
+    SIZES = SIZES
 
     def _to_photo(self, img):
         return sprite.to_photo(img)
@@ -1003,79 +798,21 @@ class DeskPet:
     def clips(self):
         return self.sprite.clips
 
-    # ------------------------------------------------------------------ #
-    # 粒子
-    # ------------------------------------------------------------------ #
+    # ---------------------------------------------------------------- #
+    # 粒子（实现在 fx.py）
+    # ---------------------------------------------------------------- #
     def spawn_sparks(self, n=10):
-        """换配色时从脚下升起的光点。"""
-        colors = [(255, 226, 140, 255), (255, 176, 58, 255), (255, 255, 255, 255)]
-        w, h = self._win_size()
-        for i in range(n):
-            size = int(random.uniform(10, 22) * self.zoom)
-            img = pet_art.render_spark(size, random.choice(colors))
-            photo = ImageTk.PhotoImage(self._to_photo(img))
-            ang = random.uniform(0, math.tau)
-            r = random.uniform(w * 0.05, w * 0.3)
-            x = w * 0.5 + math.cos(ang) * r
-            y = h * 0.78 + math.sin(ang) * r * 0.5
-            item = self.canvas.create_image(x, y, image=photo, anchor="center")
-            self.particles.append({
-                "item": item, "photo": photo, "x": x, "y": y,
-                "vx": math.cos(ang) * 0.8 * self.zoom,
-                "vy": -random.uniform(1.4, 2.6) * self.zoom,
-                "life": random.uniform(0.8, 1.1),
-            })
+        fx.sparks(self, n)
 
     def spawn_dust(self, n=5):
-        """落地那一下从脚边扬起的一小撮灰：有这口灰，砸下来才有落地的分量。"""
-        w, h = self._win_size()
-        cx = w * 0.5
-        cy = h - 4.0 * self.zoom * 6
-        cols = ("#9a8f80", "#aea292", "#887d6f")
-        for _ in range(n):
-            r = max(1, int(random.uniform(1.2, 2.6) * self.ui))
-            side = random.choice((-1, 1))
-            x0 = cx + random.uniform(2.0, 11.0) * self.zoom * 3 * side
-            # 用矩形不用椭圆：_step_particles 每帧只给两个坐标，椭圆要四个会抛 TclError
-            item = self.canvas.create_rectangle(x0 - r, cy - r, x0 + r, cy + r,
-                                                fill=random.choice(cols), width=0)
-            self.particles.append({
-                "item": item, "photo": None, "x": x0, "y": cy, "r": r,
-                "vx": side * random.uniform(0.8, 2.4) * self.zoom * 2,
-                "vy": -random.uniform(0.5, 1.6) * self.zoom * 2,
-                "life": random.uniform(0.30, 0.55),
-            })
+        fx.dust(self, n)
 
     def spawn_zzz(self):
-        size = int(14 * self.zoom)
-        w, h = self._win_size()
-        x = w * 0.68 + random.uniform(-4, 4)
-        y = h * 0.42
-        item = self.canvas.create_text(x, y, text="Z", fill="#7a5236",
-                                       font=("Segoe UI", max(8, int(size * 0.9)), "bold"))
-        self.particles.append({"item": item, "photo": None, "x": x, "y": y,
-                               "vx": 0.35 * self.zoom, "vy": -0.9 * self.zoom, "life": 1.0})
+        fx.zzz(self)
 
     def _step_particles(self, dt):
-        alive = []
-        k = dt * 25.0          # 旧速度是按 40ms 一帧写的
-        for p in self.particles:
-            p["life"] -= dt * 0.55
-            if p["life"] <= 0:
-                self.canvas.delete(p["item"])
-                continue
-            p["x"] += p["vx"] * k
-            p["y"] += p["vy"] * k
-            p["vy"] += 0.30 * self.zoom * k
-            r = p.get("r")
-            if r:
-                # 扬灰是画布矩形，得给全四个坐标，给两个会抛 TclError
-                self.canvas.coords(p["item"], p["x"] - r, p["y"] - r,
-                                   p["x"] + r, p["y"] + r)
-            else:
-                self.canvas.coords(p["item"], p["x"], p["y"])
-            alive.append(p)
-        self.particles = alive
+        fx.step(self, dt)
+
 
     # ------------------------------------------------------------------ #
     # 主循环
@@ -1201,26 +938,8 @@ class DeskPet:
 
     # ------------------------------------------------------------------ #
     def save(self):
-        self.last_save = time.time()
-        data = {
-            "x": int(self.x), "y": int(self.y),
-            "scale_name": self.scale_name,
-            "form": self.form,
-            "follow": self.follow,
-            "topmost": bool(self.root.attributes("-topmost")),
-            "hunger": round(self.hunger, 1),
-            "mood": round(self.mood, 1),
-            "intimacy": self.intimacy,
-            "battle_on": bool(self.battle_on),
-            "event_on": bool(self.event_on),
-            "coins": int(self.coins),
-        }
-        try:
-            os.makedirs(CONFIG_DIR, exist_ok=True)
-            with open(CONFIG_PATH, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
-        except Exception:
-            pass
+        store.save(self)
+
 
     def quit(self):
         try:
@@ -1243,18 +962,15 @@ class DeskPet:
 
 
 def load_state():
-    try:
-        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
-        return {}
+    """读存档（实现在 store.py；这里留着老名字，工具脚本还在用）。"""
+    return store.load()
 
 
 def main():
     enable_dpi_awareness()
     if not single_instance():
         return
-    state = load_state()
+    state = store.load()
     pet = DeskPet(state)
     pet.root.mainloop()
 

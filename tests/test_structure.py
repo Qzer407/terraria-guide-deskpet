@@ -29,7 +29,7 @@ def main():
     check_true("根目录只有 main.py", not stray, "多余的：%s" % (stray or "无"))
 
     for d in ("deskpet", "deskpet/render", "deskpet/combat",
-              "deskpet/mobs", "deskpet/scenes"):
+              "deskpet/mobs", "deskpet/scenes", "deskpet/ui"):
         full = os.path.join(ROOT, d.replace("/", os.sep))
         check_true("%s 是包（有 __init__.py）" % d,
                    os.path.isfile(os.path.join(full, "__init__.py")))
