@@ -98,10 +98,12 @@ def main():
     check_true("走位没跑远", drift <= w * 8.0, "位移 %.1f px" % drift)
     info("被撞", "%d 次" % len(slaps))
 
-    # --- 打赢之后：先捡战利品，再挥手 ---
+    # --- 打赢之后：先捡战利品，再庆祝 ---
     # 以前 kill() 一调就 set_mode("pet", 1.1)，而掉落物要到 die_drop 才生成，
-    # 结果怪一倒先挥 1.1 秒、钱躺在地上没人捡。挥手必须排到拾取后面。
+    # 结果怪一倒先挥 1.1 秒、钱躺在地上没人捡。庆祝必须排到拾取后面。
+    # 这里自己补一枚硬币在脚边，别指望战场上剩的那几枚（有时已经被捡完了，测试会飘）。
     p.next_loot_at = time.time()
+    p.drop_loot(p.x + p._win_size()[0] / 2 + 8 * p.ui, p.ground, "coin")
     seq = []
     t1 = time.perf_counter()
     while time.perf_counter() - t1 < 15.0:
@@ -109,16 +111,17 @@ def main():
         time.sleep(0.004)
         if not seq or seq[-1] != p.mode:
             seq.append(p.mode)
-        if "pet" in seq and "pickup" in seq:
-            break
-        if "pet" in seq and not p.loot:
+        if "cheer" in seq:
             break
     info("收尾动作序列", " -> ".join(seq[-8:]))
     got = "pickup" in seq
     check_true("收尾先捡东西", got, "序列：" + " -> ".join(seq[-8:]))
-    if got and "pet" in seq:
-        check_true("挥手排在拾取之后", seq.index("pickup") < seq.index("pet"),
-                   "pickup@%d, pet@%d" % (seq.index("pickup"), seq.index("pet")))
+    if got:
+        check_true("庆祝排在拾取之后", "cheer" in seq and seq.index("pickup") < seq.index("cheer"),
+                   "pickup@%s, cheer@%s" % (seq.index("pickup") if "pickup" in seq else "-",
+                                            seq.index("cheer") if "cheer" in seq else "-"))
+        check_true("庆祝不摆摸头那套（会张嘴像在嚼空气）", "pet" not in seq,
+                   "序列：" + " -> ".join(seq[-8:]))
 
     close(p)
 

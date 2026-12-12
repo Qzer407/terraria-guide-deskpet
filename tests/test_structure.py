@@ -19,6 +19,7 @@ from harness import ROOT, check_true, finish, info, pet, close  # noqa: E402
 sys.path.insert(0, ROOT)
 
 from deskpet import mobs, scenes  # noqa: E402
+from deskpet import app as petapp  # noqa: E402
 
 
 def main():
@@ -48,7 +49,18 @@ def main():
                 bad_behavior.append("%s:%s" % (k, b))
     check_true("每只怪的行为都已注册", not bad_behavior, str(bad_behavior))
 
-    # ---------- 3. 场景表 ----------
+    # ---------- 3. 动作表规矩：张嘴帧只准吃东西用 ----------
+    # 精灵表第 19 帧是唯一一张张嘴的。挥手 / 庆祝 / 摸头一旦停在这一帧，
+    # 看着就是「嘴里在嚼、手上却没东西」——用户已经报过三次。
+    mouth = petapp.DeskPet.MOUTH_FRAME
+    bad_mouth = ["%s:%s" % (k, f) for k, (seq, _fps, _loop, _pose) in petapp.DeskPet.CLIPS.items()
+                 if k != "eat" and mouth in seq]
+    check_true("只有 eat 能用张嘴帧", not bad_mouth, str(bad_mouth))
+    check_true("打赢庆祝这套动作存在",
+               "cheer" in petapp.DeskPet.CLIPS,
+               str(sorted(petapp.DeskPet.CLIPS)))
+
+    # ---------- 4. 场景表 ----------
     p = pet()
     bad_attr = [r.key for r in scenes.RULES if not hasattr(p, r.attr)]
     bad_flag = [r.key for r in scenes.RULES if not hasattr(p, r.enabled)]

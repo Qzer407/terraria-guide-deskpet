@@ -817,7 +817,7 @@ class DeskPet:
 
         min_gap 是「差这么点就不走了」的死区，防止在目标点附近来回抖。
         """
-        if self.dragging or self.mode in ("drag", "fall", "eat"):
+        if self.dragging or self.mode in ("drag", "fall", "eat", "cheer"):
             return False      # 玩家正拎着它：任何 AI 想让它走都不算数
         w = self._win_size()[0]
         vl, vt, vr, vb = virtual_screen()
@@ -855,6 +855,11 @@ class DeskPet:
         """把欠着的那次挥手补上：手上没东西了才挥。"""
         if not self._cheer_pending:
             return
+        # 怪倒了但这场还没收场（尸体动画、掉落还没生成）时不能庆祝：
+        # 以前只看「地上有没有东西」，从死到掉钱之间那几帧是空的，
+        # 0.5 秒一到就当场挥起来 —— 打完怪先看见一个莫名其妙的动作。
+        if self.battle.active or self.event.active:
+            return
         if self.loot or self._flying:
             if t - self._cheer_since < 8.0:   # 一直有东西就等，但别无限等
                 return
@@ -864,7 +869,7 @@ class DeskPet:
             return
         self._cheer_pending = False
         if self.mode in ("idle", "walk", "run", "land"):
-            self.set_mode("pet", 1.1)
+            self.set_mode("cheer", 0.75)
 
     # ---------------- 掉落物 ---------------- #
     def drop_loot(self, sx, sy, kind="coin"):
@@ -1338,7 +1343,7 @@ class DeskPet:
     def perch_on_window(self, announce=False):
         """挑前台窗口的顶边跳上去；够不着或者窗口太小就放弃，并把原因记在 _perch_reason。"""
         self._perch_reason = ""
-        if self.mode in ("drag", "fall", "eat", "roll", "curl", "turn", "attack"):
+        if self.mode in ("drag", "fall", "eat", "cheer", "roll", "curl", "turn", "attack"):
             self._perch_reason = "它这会儿正忙（在拖 / 在跳 / 在吃 / 在打滚），等它站稳再试。"
             return False
         if self.perch or self._hop:
@@ -1566,7 +1571,7 @@ class DeskPet:
         # 捡东西同理 —— 动作一开始就被 walk/idle 覆盖，手上永远看不到东西。
         if self.mode == "pickup" and self._dir_pressed():
             self._abort_pickup()                 # 玩家要走：东西直接进兜，不拖着动作
-        if self.mode_until and self.mode in ("eat", "pet", "transform", "attack", "pickup"):
+        if self.mode_until and self.mode in ("eat", "pet", "cheer", "transform", "attack", "pickup"):
             if t < self.mode_until:
                 if self.mode == "eat":
                     self._sync_food(t)
@@ -1730,7 +1735,7 @@ class DeskPet:
         self.canvas.coords(self.food_item, ax, ay)
 
     def wander(self, run=False):
-        if self.mode in ("drag", "fall", "eat", "curl", "roll", "turn", "attack"):
+        if self.mode in ("drag", "fall", "eat", "cheer", "curl", "roll", "turn", "attack"):
             return
         if self.battle.active:
             return
@@ -1926,6 +1931,9 @@ class DeskPet:
     # 帧号对应原版精灵表：0-1 站立 / 2-13 行走 / 14-19 挥手 / 20-25 伸手
     # 待机只用帧 0：帧 1 是迈步姿势，混进待机会每 1.6 秒闪一下腿，像原地抽搐
     EAT_BITE = 3          # eat 序列到这一步（张嘴帧 19）咬下去，苹果该消失了
+    # 精灵表里唯一一张「张嘴」的帧。只有吃苹果能用到它：别的动作（挥手、庆祝、
+    # 摸头）一旦停在这一帧，看着就是「嘴里在嚼、手上却没东西」，用户已经报过三次。
+    MOUTH_FRAME = 19
     CLIPS = {
         "idle":  ([0], 1.0, True, _pose_none),
         "walk":  (list(range(2, 14)), 12.0, True, _pose_none),
@@ -1938,7 +1946,9 @@ class DeskPet:
         "drag":  ([0, 1] * 4, 8.0, True, _pose_drag),
         # 掉落用一条不循环的短序列：越掉越拉长，停在空中那段就一直保持拉长
         "fall":  ([0] * 6, 9.0, False, _pose_fall),
-        "pet":   ([14, 15, 16, 17, 18, 19], 9.0, False, _pose_none),
+        "pet":   ([14, 15, 16, 17, 18, 17], 9.0, False, _pose_none),
+        # 打赢庆祝：只甩 17/18 两帧（闭嘴、手在胸前挥），别碰 19
+        "cheer": ([17, 18, 17, 18, 17, 18], 7.0, False, _pose_none),
         # 吃：手从腰侧(24)抬到胸口(23)再到脸侧(22)，苹果跟着手一路上来，
         # 最后张嘴咬(19)，再用 19/0 交替表示咀嚼、停在闭嘴
         "eat":   ([24, 23, 22, 19, 0, 19, 0, 19, 0, 0], 9.0, False, _pose_none),
@@ -2236,7 +2246,7 @@ class DeskPet:
             if t - self.mode_t0 > 0.26:
                 self.set_mode("idle")
                 self.next_wander = time.time() + random.uniform(5, 12)
-        elif m in ("sleep", "eat", "pet", "transform", "roll", "curl", "attack", "pickup"):
+        elif m in ("sleep", "eat", "pet", "cheer", "transform", "roll", "curl", "attack", "pickup"):
             if self.mode_until and t > self.mode_until:
                 self.set_mode("idle")
             elif m == "sleep" and random.random() < 0.06:
