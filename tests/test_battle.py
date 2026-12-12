@@ -98,30 +98,31 @@ def main():
     check_true("走位没跑远", drift <= w * 8.0, "位移 %.1f px" % drift)
     info("被撞", "%d 次" % len(slaps))
 
-    # --- 打赢之后：先捡战利品，再庆祝 ---
-    # 以前 kill() 一调就 set_mode("pet", 1.1)，而掉落物要到 die_drop 才生成，
-    # 结果怪一倒先挥 1.1 秒、钱躺在地上没人捡。庆祝必须排到拾取后面。
-    # 这里自己补一枚硬币在脚边，别指望战场上剩的那几枚（有时已经被捡完了，测试会飘）。
+    # --- 打赢之后：把战利品捡走，**不要任何附赠动作** ---
+    # 这段动作前后改过三版（立刻挥 / 捡完再挥 / 握拳），用户三次都说「多余」。
+    # 现在打赢只记账不掉动作，收尾只允许「捡 → 走 → 站」。
     p.next_loot_at = time.time()
     p.drop_loot(p.x + p._win_size()[0] / 2 + 8 * p.ui, p.ground, "coin")
     seq = []
     t1 = time.perf_counter()
+    picked_at = None
     while time.perf_counter() - t1 < 15.0:
         p.root.update()
         time.sleep(0.004)
         if not seq or seq[-1] != p.mode:
             seq.append(p.mode)
-        if "cheer" in seq:
+        if "pickup" in seq and picked_at is None:
+            picked_at = time.perf_counter()
+        if picked_at and time.perf_counter() - picked_at > 2.5:
             break
     info("收尾动作序列", " -> ".join(seq[-8:]))
     got = "pickup" in seq
     check_true("收尾先捡东西", got, "序列：" + " -> ".join(seq[-8:]))
     if got:
-        check_true("庆祝排在拾取之后", "cheer" in seq and seq.index("pickup") < seq.index("cheer"),
-                   "pickup@%s, cheer@%s" % (seq.index("pickup") if "pickup" in seq else "-",
-                                            seq.index("cheer") if "cheer" in seq else "-"))
-        check_true("庆祝不摆摸头那套（会张嘴像在嚼空气）", "pet" not in seq,
-                   "序列：" + " -> ".join(seq[-8:]))
+        tail = seq[seq.index("pickup"):]
+        extra = [m for m in tail if m not in ("pickup", "idle", "walk", "run", "land", "turn")]
+        check_true("捡完之后没有多余动作", not extra,
+                   "序列：" + " -> ".join(tail) + "，多的：%s" % extra)
 
     close(p)
 

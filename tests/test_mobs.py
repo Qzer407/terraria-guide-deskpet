@@ -102,6 +102,11 @@ def main():
     _drive(p, demo.die_total + 0.3, shoot_tick)
     check_true("新怪死了会掉东西", len(p.loot) > loot0,
                "%d -> %d 件" % (loot0, len(p.loot)))
+    # 掉的钱必须落在向导脚下那条线上。以前用的是 mob.feet_y，怪在半空被打死时
+    # 硬币就挂在离地几十像素的空中，_same_level 判不过去，向导永远不去捡。
+    off = ["%.0fpx" % abs((d.base_y + d.size) - p.stand_feet()) for d in p.loot]
+    check_true("战利品落在脚下那条线上", all(p._same_level(d) for d in p.loot),
+               "偏差 %s" % (", ".join(off) or "无掉落"))
     check_true("新怪收场后会被判为走完", m.gone(time.perf_counter()))
 
     # ---------- 4. 走路的怪 ----------

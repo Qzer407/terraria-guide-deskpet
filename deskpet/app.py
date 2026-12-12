@@ -463,9 +463,6 @@ class DeskPet:
         self.hunger = float(state.get("hunger", 80))
         self.mood = float(state.get("mood", 82))
         self.intimacy = float(state.get("intimacy", 0))
-        # 打赢了要挥手，但地上还有战利品时先记账、捡完再挥
-        self._cheer_pending = False
-        self._cheer_since = 0.0
         self.last_save = time.time()
         self.last_decay = time.time()
 
@@ -817,7 +814,7 @@ class DeskPet:
 
         min_gap 是「差这么点就不走了」的死区，防止在目标点附近来回抖。
         """
-        if self.dragging or self.mode in ("drag", "fall", "eat", "cheer"):
+        if self.dragging or self.mode in ("drag", "fall", "eat"):
             return False      # 玩家正拎着它：任何 AI 想让它走都不算数
         w = self._win_size()[0]
         vl, vt, vr, vb = virtual_screen()
@@ -839,37 +836,15 @@ class DeskPet:
         return self.walk_to(tx)
 
     def cheer(self):
-        """打赢了，挥挥手 —— 但要**排在拾取后面**。
+        """打赢了只记账（心情 + 亲密度），**不额外播动作**。
 
-        以前 kill() 一调就立刻 set_mode("pet", 1.1)，而掉落物要到
-        die_drop 才生成：结果怪一倒先挥 1.1 秒，钱掉在地上没人捡，
-        打完怪的第一眼是「莫名其妙一个动作」。现在只记账，
-        等战利品收完（或确认没有掉落）再挥。
+        这里前后改过三版：一开始 kill() 一调就 set_mode("pet")，怪一倒先挥
+        1.1 秒、钱躺地上没人捡；后来改成欠着、等捡完再挥；再后来换成握拳。
+        用户连着三次把这段叫「多余的动作」—— 打赢之后他只想看到「把东西捡走」，
+        不想要任何附赠表演。所以动作取消，情绪数值照加。
         """
         self.mood = min(100.0, self.mood + 6)
         self.intimacy += 1
-        self._cheer_pending = True
-        self._cheer_since = time.perf_counter()
-
-    def _tick_cheer(self, t):
-        """把欠着的那次挥手补上：手上没东西了才挥。"""
-        if not self._cheer_pending:
-            return
-        # 怪倒了但这场还没收场（尸体动画、掉落还没生成）时不能庆祝：
-        # 以前只看「地上有没有东西」，从死到掉钱之间那几帧是空的，
-        # 0.5 秒一到就当场挥起来 —— 打完怪先看见一个莫名其妙的动作。
-        if self.battle.active or self.event.active:
-            return
-        if self.loot or self._flying:
-            if t - self._cheer_since < 8.0:   # 一直有东西就等，但别无限等
-                return
-            self._cheer_pending = False       # 等太久了（捡不到），算了不挥
-            return
-        if t - self._cheer_since < 0.5:       # 给 die_drop 一点时间把东西掉出来
-            return
-        self._cheer_pending = False
-        if self.mode in ("idle", "walk", "run", "land"):
-            self.set_mode("cheer", 0.75)
 
     # ---------------- 掉落物 ---------------- #
     def drop_loot(self, sx, sy, kind="coin"):
@@ -1343,7 +1318,7 @@ class DeskPet:
     def perch_on_window(self, announce=False):
         """挑前台窗口的顶边跳上去；够不着或者窗口太小就放弃，并把原因记在 _perch_reason。"""
         self._perch_reason = ""
-        if self.mode in ("drag", "fall", "eat", "cheer", "roll", "curl", "turn", "attack"):
+        if self.mode in ("drag", "fall", "eat", "roll", "curl", "turn", "attack"):
             self._perch_reason = "它这会儿正忙（在拖 / 在跳 / 在吃 / 在打滚），等它站稳再试。"
             return False
         if self.perch or self._hop:
@@ -1571,7 +1546,7 @@ class DeskPet:
         # 捡东西同理 —— 动作一开始就被 walk/idle 覆盖，手上永远看不到东西。
         if self.mode == "pickup" and self._dir_pressed():
             self._abort_pickup()                 # 玩家要走：东西直接进兜，不拖着动作
-        if self.mode_until and self.mode in ("eat", "pet", "cheer", "transform", "attack", "pickup"):
+        if self.mode_until and self.mode in ("eat", "pet", "transform", "attack", "pickup"):
             if t < self.mode_until:
                 if self.mode == "eat":
                     self._sync_food(t)
@@ -1735,7 +1710,7 @@ class DeskPet:
         self.canvas.coords(self.food_item, ax, ay)
 
     def wander(self, run=False):
-        if self.mode in ("drag", "fall", "eat", "cheer", "curl", "roll", "turn", "attack"):
+        if self.mode in ("drag", "fall", "eat", "curl", "roll", "turn", "attack"):
             return
         if self.battle.active:
             return
@@ -1947,8 +1922,6 @@ class DeskPet:
         # 掉落用一条不循环的短序列：越掉越拉长，停在空中那段就一直保持拉长
         "fall":  ([0] * 6, 9.0, False, _pose_fall),
         "pet":   ([14, 15, 16, 17, 18, 17], 9.0, False, _pose_none),
-        # 打赢庆祝：只甩 17/18 两帧（闭嘴、手在胸前挥），别碰 19
-        "cheer": ([17, 18, 17, 18, 17, 18], 7.0, False, _pose_none),
         # 吃：手从腰侧(24)抬到胸口(23)再到脸侧(22)，苹果跟着手一路上来，
         # 最后张嘴咬(19)，再用 19/0 交替表示咀嚼、停在闭嘴
         "eat":   ([24, 23, 22, 19, 0, 19, 0, 19, 0, 0], 9.0, False, _pose_none),
@@ -2246,7 +2219,7 @@ class DeskPet:
             if t - self.mode_t0 > 0.26:
                 self.set_mode("idle")
                 self.next_wander = time.time() + random.uniform(5, 12)
-        elif m in ("sleep", "eat", "pet", "cheer", "transform", "roll", "curl", "attack", "pickup"):
+        elif m in ("sleep", "eat", "pet", "transform", "roll", "curl", "attack", "pickup"):
             if self.mode_until and t > self.mode_until:
                 self.set_mode("idle")
             elif m == "sleep" and random.random() < 0.06:
@@ -2318,7 +2291,6 @@ class DeskPet:
             # 打着的时候不弯腰捡钱：以前这一句让「最后一箭正好在脚边」的硬币
             # 在战斗中就被顺手收走，收尾就看不到「先捡再挥」了（测试也随机翻车）
             self._check_pickup()
-        self._tick_cheer(t)            # 打赢的挥手排在拾取后面，捡完才挥
 
         # ---- 数值衰减 ----
         if time.time() - self.last_decay > 20:

@@ -121,8 +121,11 @@ class Drops(Behavior):
                 continue
             for _ in range(random.randint(lo, hi)):
                 try:
+                    # 落在**向导脚下那条线**上，不是怪的脚线：史莱姆常常在半空被打死，
+                    # 用 mob.feet_y 会把钱挂在离地几十像素的空中，
+                    # `_same_level` 判不过去，向导永远不捡，钱就在那儿飘着。
                     mob.pet.drop_loot(mob.x + random.uniform(-14, 14) * mob.pet.ui,
-                                      mob.feet_y, kind)
+                                      mob.pet.stand_feet(), kind)
                 except Exception:
                     pass
 

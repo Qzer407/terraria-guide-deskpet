@@ -56,9 +56,9 @@ def main():
     bad_mouth = ["%s:%s" % (k, f) for k, (seq, _fps, _loop, _pose) in petapp.DeskPet.CLIPS.items()
                  if k != "eat" and mouth in seq]
     check_true("只有 eat 能用张嘴帧", not bad_mouth, str(bad_mouth))
-    check_true("打赢庆祝这套动作存在",
-               "cheer" in petapp.DeskPet.CLIPS,
-               str(sorted(petapp.DeskPet.CLIPS)))
+    check_true("打赢之后不额外播动作",
+               "cheer" not in petapp.DeskPet.CLIPS,
+               "还有 %s" % [k for k in petapp.DeskPet.CLIPS if k == "cheer"])
 
     # ---------- 4. 场景表 ----------
     p = pet()
