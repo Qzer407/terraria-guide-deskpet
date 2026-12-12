@@ -29,7 +29,12 @@ import deskpet.config as og
 import deskpet.input_hook as input_hook
 import deskpet.art as pet_art
 from deskpet import scenes
+from deskpet.body import fall_step, is_airborne, jump_step, jump_takeoff
 from deskpet.scenes import nymph, slime as battle
+from deskpet.win32 import (KEY, KEY_RGB, cursor_pos, enable_dpi_awareness,
+                           foreground_window, make_click_through,
+                           make_noactivate, single_instance, virtual_screen,
+                           window_rect, window_under_cursor, work_area)
 
 APP_NAME = "向导桌宠"
 # 沿用旧目录名：改了会读不到已有存档（尺寸档、配色、亲密度都在里面）
@@ -39,10 +44,6 @@ STARTUP_DIR = os.path.join(
     os.environ.get("APPDATA", ""), r"Microsoft\Windows\Start Menu\Programs\Startup"
 )
 AUTOSTART_VBS = os.path.join(STARTUP_DIR, "DeskPet.vbs")
-
-# 透明色：取一个接近描边色、又不会出现在图案内部的深棕色
-KEY = "#965C38"
-KEY_RGB = (150, 92, 56)
 
 PET_BASE = 240          # 角色绘制基准像素
 HEADROOM = 100          # 角色上方留给粒子和气泡的空间
@@ -65,8 +66,6 @@ AUTO_PERCH = False
 
 # 掉落的加速度（px/s²，会乘 ui）。以前按「每帧加固定像素」写，掉下来一闪就到底；
 # 现在按时间积分，并且限一个终端速度，不然从屏幕顶上掉下来会越掉越快、后半段糊成一条线
-FALL_GRAVITY = 1500.0
-FALL_MAX_VY = 750.0
 
 # 掉落物：最多留几件、多久没人捡就消失
 LOOT_MAX = 6
@@ -100,167 +99,6 @@ FONT_CANDIDATES = [
     r"C:\Windows\Fonts\simhei.ttf",
     r"C:\Windows\Fonts\simsun.ttc",
 ]
-
-
-# --------------------------------------------------------------------------- #
-# Windows 小工具
-# --------------------------------------------------------------------------- #
-class _RECT(ctypes.Structure):
-    _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long),
-                ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
-
-
-def enable_dpi_awareness():
-    try:
-        ctypes.windll.shcore.SetProcessDpiAwareness(2)
-    except Exception:
-        try:
-            ctypes.windll.user32.SetProcessDPIAware()
-        except Exception:
-            pass
-
-
-def work_area():
-    """主屏工作区（排除任务栏）。"""
-    r = _RECT()
-    try:
-        ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(r), 0)
-        if r.right > 0 and r.bottom > 0:
-            return r.left, r.top, r.right, r.bottom
-    except Exception:
-        pass
-    w = ctypes.windll.user32.GetSystemMetrics(0)
-    h = ctypes.windll.user32.GetSystemMetrics(1)
-    return 0, 0, w, h
-
-
-def virtual_screen():
-    try:
-        g = ctypes.windll.user32.GetSystemMetrics
-        x, y = g(76), g(77)
-        return x, y, x + g(78), y + g(79)
-    except Exception:
-        return 0, 0, 1920, 1080
-
-
-def cursor_pos():
-    import ctypes.wintypes as wt
-
-    pt = wt.POINT()
-    ctypes.windll.user32.GetCursorPos(ctypes.byref(pt))
-    return pt.x, pt.y
-
-
-def window_rect(hwnd: int):
-    """窗口的真实可见矩形（DWM 扩展边框，去掉 Win10 那圈透明边）。"""
-    r = _RECT()
-    try:
-        # DWMWA_EXTENDED_FRAME_BOUNDS = 9
-        if ctypes.windll.dwmapi.DwmGetWindowAttribute(
-                hwnd, 9, ctypes.byref(r), ctypes.sizeof(r)) == 0 and r.right > r.left:
-            return r.left, r.top, r.right, r.bottom
-    except Exception:
-        pass
-    try:
-        if ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(r)):
-            return r.left, r.top, r.right, r.bottom
-    except Exception:
-        pass
-    return None
-
-
-def foreground_window():
-    """当前前台窗口：返回 (hwnd, (l, t, r, b))，拿不到就 None。"""
-    try:
-        u = ctypes.windll.user32
-        hwnd = u.GetForegroundWindow()
-        if not hwnd:
-            return None
-        if u.IsIconic(hwnd) or not u.IsWindowVisible(hwnd):
-            return None
-        if u.GetWindowTextLengthW(hwnd) <= 0:
-            return None
-        rect = window_rect(hwnd)
-        if rect is None:
-            return None
-        l, t, r, b = rect
-        if r - l < 320 or b - t < 160:
-            return None
-        return hwnd, rect
-    except Exception:
-        return None
-
-
-def window_under_cursor():
-    """鼠标指针底下那个顶层窗口（会被我们自己的窗口挡住，调用方自己排掉）。"""
-    try:
-        import ctypes.wintypes as wt
-        u = ctypes.windll.user32
-        pt = wt.POINT()
-        u.GetCursorPos(ctypes.byref(pt))
-        hwnd = u.WindowFromPoint(pt)
-        if not hwnd:
-            return None
-        GA_ROOT = 2
-        hwnd = u.GetAncestor(hwnd, GA_ROOT) or hwnd
-        if not u.IsWindowVisible(hwnd):
-            return None
-        rect = window_rect(hwnd)
-        if rect is None:
-            return None
-        l, t, r, b = rect
-        if r - l < 320 or b - t < 160:
-            return None
-        return hwnd, rect
-    except Exception:
-        return None
-
-
-def single_instance() -> bool:
-    """用命名互斥量保证只跑一个实例。"""
-    try:
-        kernel32 = ctypes.windll.kernel32
-        kernel32.CreateMutexW(None, False, "TerrariaGuideDeskPetMutex")
-        return kernel32.GetLastError() != 183
-    except Exception:
-        return True
-
-
-def make_noactivate(hwnd: int):
-    """置为不抢焦点的工具窗口，点击桌宠不会打断正在打字的程序。"""
-    try:
-        GWL_EXSTYLE = -20
-        WS_EX_NOACTIVATE = 0x08000000
-        WS_EX_TOOLWINDOW = 0x00000080
-        u = ctypes.windll.user32
-        style = u.GetWindowLongW(hwnd, GWL_EXSTYLE)
-        u.SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)
-    except Exception:
-        pass
-
-
-def make_click_through(hwnd: int, key_rgb=KEY_RGB):
-    """掉落物窗口不吃鼠标：透传点击，且不进任务栏、不抢焦点。
-
-    坑：改完扩展样式必须把透明色键重新设一遍。SetWindowLong 动过样式之后，
-    原来 Tk 设的 SetLayeredWindowAttributes 会失效，窗口直接变成一块黑方块。
-    """
-    try:
-        GWL_EXSTYLE = -20
-        WS_EX_LAYERED = 0x00080000
-        WS_EX_TRANSPARENT = 0x00000020
-        WS_EX_TOOLWINDOW = 0x00000080
-        WS_EX_NOACTIVATE = 0x08000000
-        LWA_COLORKEY = 0x00000001
-        u = ctypes.windll.user32
-        style = u.GetWindowLongW(hwnd, GWL_EXSTYLE)
-        u.SetWindowLongW(hwnd, GWL_EXSTYLE,
-                         style | WS_EX_LAYERED | WS_EX_TRANSPARENT
-                         | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
-        colorref = key_rgb[0] | (key_rgb[1] << 8) | (key_rgb[2] << 16)
-        u.SetLayeredWindowAttributes(hwnd, colorref, 0, LWA_COLORKEY)
-    except Exception:
-        pass
 
 
 # --------------------------------------------------------------------------- #
@@ -1475,7 +1313,7 @@ class DeskPet:
         self.jz = 0.0
         self._ignore_land = None      # 主动跳：上一块平台照样能落回去
         # 原版基础跳高 6.27 格 = 100.33 游戏像素，换算成等效初速度（见 original.py）
-        self.jv = og.v(og.JUMP_V_EQ, self.zoom)
+        self.jv = jump_takeoff(self.zoom)
         self.set_mode("jump")
 
     # ---------------- 接管操控 ----------------
@@ -1561,8 +1399,7 @@ class DeskPet:
         # 后面，接管时永远轮不到 —— 不自己走一遍物理就会「啪」一下瞬移落地。
         if self.mode == "fall":
             prev_feet = self.y + h
-            self.vy = min(FALL_MAX_VY * self.ui, self.vy + FALL_GRAVITY * self.ui * dt)
-            self.y += self.vy * dt
+            self.y, self.vy = fall_step(self.y, self.vy, dt, self.ui)
             feet = self.y + h
             if self.y >= ground_y:
                 self.y = ground_y
@@ -1585,7 +1422,7 @@ class DeskPet:
         if self._jump_queued:
             self._jump_queued = False
             if self.jz <= 0.5 and self.mode != "drag":
-                self.jv = og.v(og.JUMP_V_EQ, self.zoom)
+                self.jv = jump_takeoff(self.zoom)
 
         ax = (1 if (input_hook.VK_D in keys or input_hook.VK_RIGHT in keys) else 0) \
              - (1 if (input_hook.VK_A in keys or input_hook.VK_LEFT in keys) else 0)
@@ -1596,11 +1433,9 @@ class DeskPet:
 
         # 竖直：v -= g·dt；落回地面时压一下（精确积分，30fps 下跳高才不会少算）
         landed_other = False
-        if self.jz > 0.0 or self.jv != 0.0:
+        if is_airborne(self.jz, self.jv):
             prev_feet = self.y + h
-            _g = og.acc(og.GRAVITY, self.zoom)
-            self.jz += self.jv * dt - 0.5 * _g * dt * dt
-            self.jv -= _g * dt
+            self.jz, self.jv = jump_step(self.jz, self.jv, dt, self.zoom)
             if self.jz <= 0.0:
                 self.jz = 0.0
                 self.jv = 0.0
@@ -2176,8 +2011,7 @@ class DeskPet:
         elif m == "fall":
             # 按时间积分，别按帧加固定像素：后者在 24ms 的主循环里会快到像瞬移
             prev_feet = self.y + h
-            self.vy = min(FALL_MAX_VY * self.ui, self.vy + FALL_GRAVITY * self.ui * dt)
-            self.y += self.vy * dt
+            self.y, self.vy = fall_step(self.y, self.vy, dt, self.ui)
             feet = self.y + h
             if self.y >= ground_y:
                 impact = abs(self.vy)
@@ -2192,10 +2026,8 @@ class DeskPet:
                 self.set_mode("land", 0.2)
             self._place()
         elif m == "jump":
-            _g = og.acc(og.GRAVITY, self.zoom)
             prev_feet = self.y + h
-            self.jz += self.jv * dt - 0.5 * _g * dt * dt
-            self.jv -= _g * dt
+            self.jz, self.jv = jump_step(self.jz, self.jv, dt, self.zoom)
             if self.jz <= 0.0:
                 self.jz = 0.0
                 self.jv = 0.0
