@@ -409,6 +409,9 @@ class DeskPet:
         self.clips = {}
         self.particles = []
         self.food_item = None
+        # 拿到手里的那件（拾取动作第二阶段）：画在**主画布**上，不靠掉落物那个小窗口
+        self._hand_item = None
+        self._hand_photo = None
         self._click_job = None
         self._fleeing = False
 
@@ -954,6 +957,12 @@ class DeskPet:
         if time.time() - getattr(dot, "born", 0.0) < PICKUP_ARM:
             return                                # 刚落地，先让它停稳
         dot.in_flight = True
+        # 飞过来的路上先把它提到最上层：主窗口和掉落物窗口都是 topmost，
+        # 谁后激活谁在上面，点一下桌宠硬币就被压在身下
+        try:
+            dot.win.lift()
+        except Exception:
+            pass
         if dot is self.loot_target:
             self.loot_target = None
         # 站住再吸：走动时手在摆，东西没法对准，先回 idle 定住
@@ -970,12 +979,40 @@ class DeskPet:
         })
 
     def _hold_in_hand(self, dot):
-        """到手之后：每帧把东西摆到「当前这一帧」的手心上，跟着手动。"""
+        """到手之后：每帧把东西摆到「当前这一帧」的手心上，跟着手动。
+
+        这里改成画在**主画布**上（和吃苹果那个一样），不再移动掉落物那个小窗口。
+        原因是两个窗口都是 topmost：点一下桌宠、拖一下它，主窗口就跑到小窗口上面，
+        硬币立刻变成「压在手下」。画在画布上再 tag_raise 到立绘之上，
+        不管谁被激活，它在手里永远是最上面那层。
+        """
         t = time.perf_counter()
         seq = self.CLIPS["pickup"][0]
         frame = seq[self._clip_pos(t, "pickup")] if self.mode == "pickup" else seq[-1]
         hx, hy = self._hand_at(frame, dot.size, dot.size)
-        dot.move_to(self.x + hx - dot.size / 2, self.y + hy - dot.size / 2)
+        if self._hand_item is None:
+            try:
+                dot.win.withdraw()          # 小窗口收起来，改由画布上的这一件顶班
+            except Exception:
+                pass
+            self._hand_photo = dot.photo
+            self._hand_item = self.canvas.create_image(
+                hx, hy, image=self._hand_photo, anchor="center")
+        else:
+            self.canvas.itemconfig(self._hand_item, image=dot.photo)
+            self._hand_photo = dot.photo
+            self.canvas.coords(self._hand_item, hx, hy)
+        self.canvas.tag_raise(self._hand_item)
+
+    def _drop_hand_item(self):
+        """手里那件收掉（进了兜 / 被打断 / 到点定格结束）。"""
+        if self._hand_item is not None:
+            try:
+                self.canvas.delete(self._hand_item)
+            except Exception:
+                pass
+            self._hand_item = None
+        self._hand_photo = None
 
     def _tick_pickups(self, t):
         """① 吸到手边 → ② 抬手抓（东西跟手） → ③ 定格收掉。"""
@@ -986,6 +1023,7 @@ class DeskPet:
         for f in self._flying:
             dot = f["dot"]
             if dot not in self.loot:      # 飞行途中被清掉了（超时 / 被顶掉）就别再动它
+                self._drop_hand_item()
                 continue
             if f["stage"] == 1:
                 k = (t - f["t0"]) / f["fly"]
@@ -993,6 +1031,12 @@ class DeskPet:
                     e = 1.0 - (1.0 - k) ** 2      # 先快后慢，贴到手边时慢下来
                     dot.move_to(f["x0"] + (f["reach"][0] - f["x0"]) * e,
                                 f["y0"] + (f["reach"][1] - f["y0"]) * e)
+                    # 飞过来的这一段还在独立小窗口里（它可能在主窗口外面），
+                    # 每帧提一次，免得被激活过的主窗口压到身下
+                    try:
+                        dot.win.lift()
+                    except Exception:
+                        pass
                     keep.append(f)
                     continue
                 # 东西已经到手边：现在才抬手，物品跟手一起升到抓取帧
@@ -1008,6 +1052,7 @@ class DeskPet:
 
     def _finish_pickup(self, dot):
         """到手了：收掉图标，按种类结算。"""
+        self._drop_hand_item()
         if dot in self.loot:
             self.loot.remove(dot)
         dot.destroy()
@@ -2276,15 +2321,19 @@ class DeskPet:
         photo = self._frame_for(t)
         if self.sprite_item is None:
             self.sprite_item = self.canvas.create_image(w / 2, h, image=photo, anchor="s")
-            # 立绘是后建的就会盖住先建的苹果，必须把苹果重新提到最上层
+            # 立绘是后建的就会盖住先建的苹果 / 手里那件，必须重新提到最上层
             if self.food_item:
                 self.canvas.tag_raise(self.food_item)
+            if self._hand_item:
+                self.canvas.tag_raise(self._hand_item)
         if photo is not self.sprite_photo:
             self.canvas.itemconfig(self.sprite_item, image=photo)
             self.canvas.coords(self.sprite_item, w / 2, h)
             self.sprite_photo = photo
             if self.food_item:
                 self.canvas.tag_raise(self.food_item)
+            if self._hand_item:
+                self.canvas.tag_raise(self._hand_item)
 
         if self.particles:
             self._step_particles(dt)

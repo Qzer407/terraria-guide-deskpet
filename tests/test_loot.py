@@ -80,6 +80,27 @@ def main_():
     check("吸的时长", petapp.PICKUP_FLY, fly_seen or -1, 0.01, "s",
           "fly 必须 == PICKUP_FLY")
 
+    # --- 手里那件必须画在立绘**之上** ---
+    # 掉落物原本是个独立的 topmost 小窗口：点一下桌宠 / 拖一下它，主窗口就跑到
+    # 小窗口上面，硬币变成「压在手下」。现在 stage2 改成画在主画布上并 tag_raise。
+    c5 = p.drop_loot(cx + 6, p.ground, "coin")
+    t6 = time.perf_counter()
+    above = False
+    layer_note = "没等到 stage2"
+    while c5 in p.loot and time.perf_counter() - t6 < 2.5:
+        p.root.update()
+        time.sleep(0.004)
+        if p._hand_item is not None and p.sprite_item is not None:
+            order = list(p.canvas.find_all())
+            if p._hand_item in order and p.sprite_item in order:
+                hi = order.index(p._hand_item)
+                si = order.index(p.sprite_item)
+                above = hi > si
+                layer_note = "hand@%d sprite@%d" % (hi, si)
+                if above:
+                    break
+    check_true("手里那件画在立绘之上", above, layer_note)
+
     # --- 掉两枚：一次抬手只抓一件，剩下的排队（不再一起飞） ---
     c1 = p.drop_loot(cx + 8, p.ground, "coin")
     c2 = p.drop_loot(cx + 16, p.ground, "coin")
