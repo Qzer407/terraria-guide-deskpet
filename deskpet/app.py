@@ -28,13 +28,24 @@ from PIL import Image, ImageFont, ImageTk
 import deskpet.config as og
 import deskpet.input_hook as input_hook
 import deskpet.art as pet_art
-from deskpet import scenes
+from deskpet import loot, scenes
 from deskpet.body import fall_step, is_airborne, jump_step, jump_takeoff
+from deskpet.loot import (LOOT_LIFE, LOOT_MAX, PICKUP_ARM, PICKUP_CLIP,
+                          PICKUP_FLY, PICKUP_FPS, PICKUP_GRAB, PICKUP_REACH,
+                          PICKUP_TAKE)
 from deskpet.scenes import nymph, slime as battle
 from deskpet.win32 import (KEY, KEY_RGB, cursor_pos, enable_dpi_awareness,
-                           foreground_window, make_click_through,
-                           make_noactivate, single_instance, virtual_screen,
-                           window_rect, window_under_cursor, work_area)
+                           foreground_window, make_noactivate, single_instance,
+                           virtual_screen, window_rect, window_under_cursor,
+                           work_area)
+
+# 测试和工具脚本一直按 `from deskpet.app import PICKUP_CLIP` 这么用，
+# 这些名字只是从各子系统重新导出，本模块内部不再自己算第二份。
+__all__ = [
+    "DeskPet", "main", "enable_dpi_awareness", "window_rect", "PET_BASE",
+    "HEADROOM", "PICKUP_REACH", "PICKUP_ARM", "PICKUP_FLY", "PICKUP_CLIP",
+    "PICKUP_FPS", "PICKUP_GRAB", "PICKUP_TAKE", "LOOT_MAX", "LOOT_LIFE",
+]
 
 APP_NAME = "向导桌宠"
 # 沿用旧目录名：改了会读不到已有存档（尺寸档、配色、亲密度都在里面）
@@ -64,34 +75,7 @@ ATTACH_TOL = 64.0
 # 自动跳窗口（自己随机跑别人标题栏上站着）：关掉，只在菜单里手动触发
 AUTO_PERCH = False
 
-# 掉落的加速度（px/s²，会乘 ui）。以前按「每帧加固定像素」写，掉下来一闪就到底；
-# 现在按时间积分，并且限一个终端速度，不然从屏幕顶上掉下来会越掉越快、后半段糊成一条线
-
-# 掉落物：最多留几件、多久没人捡就消失
-LOOT_MAX = 6
-LOOT_LIFE = 120.0
-
-# 走到多近才开始吸：按「身位」算，0.55 个身位差不多是手能够到的距离。
-# 以前是固定 150*ui（芝麻档约 187px = 2.4 个身位），人物还隔着老远东西就飞起来了，
-# 看着像「人没走到、东西自己先飘过来」，飞行动画和走路动作对不上。
-PICKUP_REACH = 0.55
-# 东西掉在地上先搁这么久再伸手，别一落地就扑
-PICKUP_ARM = 0.12
-# 第一段「吸」的时长：东西从地上飞到**手边**（人还没抬手）。
-# 这段不能省 —— 掉落物在战斗层地面上，跟手差好几百像素，
-# 要是抬手的同时东西还在半路，就会出现「空手举到嘴边」的样子。
-PICKUP_FLY = 0.22
-# 捡东西的动作：腰侧(24) 伸手 → 抬(23) → 抓(22)，就这三帧。
-# 后面的 19/0 是「把手放下」，手位会突然横移 15px（身前 → 身侧），
-# 东西跟着手走会一格一格地瞬移，所以不收进动作里 —— 抓到手就定格，
-# 最后一起回 idle，看着是「拿起来收进兜了」。
-PICKUP_CLIP = (24, 23, 22)
-PICKUP_FPS = 9.0
-# 第几帧算「手到位、东西进手」。吸附的飞行时长**由它推出来**，
-# 这样「东西到手」和「手抬到那一格」永远是同一帧 —— 不再各算各的时间。
-PICKUP_GRAB = 2
-# 到手之后手举着东西定格多久，然后才消失回 idle
-PICKUP_TAKE = 0.10
+# 掉落与拾取的参数（掉多少件、多久消失、吸多久、抓的哪三帧）都在 deskpet/loot.py。
 
 FONT_CANDIDATES = [
     r"C:\Windows\Fonts\msyh.ttc",
@@ -99,51 +83,6 @@ FONT_CANDIDATES = [
     r"C:\Windows\Fonts\simhei.ttf",
     r"C:\Windows\Fonts\simsun.ttc",
 ]
-
-
-# --------------------------------------------------------------------------- #
-# 掉落物：每件掉落在自己的一小块透明窗口里，落在桌面地上
-# --------------------------------------------------------------------------- #
-class LootDot:
-    """桌面上一件掉落物。窗口只有图标那么大，用透明色键抠掉底色。"""
-
-    def __init__(self, root, kind, x, y, size, photo):
-        self.kind = kind
-        self.size = size
-        self.photo = photo          # 必须留引用，不然 PhotoImage 会被回收
-        self.x = float(x)
-        self.y = float(y)
-        self.base_y = float(y)
-        self.born = time.time()
-        self.in_flight = False      # 正被吸向手里：位置交给 _tick_pickups，别在 _tick_loot 里抖
-        self.win = tk.Toplevel(root)
-        self.win.overrideredirect(True)
-        self.win.attributes("-topmost", True)
-        self.win.config(bg=KEY)
-        try:
-            self.win.wm_attributes("-transparentcolor", KEY)
-        except Exception:
-            pass
-        cv = tk.Canvas(self.win, width=size, height=size, bg=KEY,
-                       highlightthickness=0, bd=0)
-        cv.pack()
-        cv.create_image(size / 2, size / 2, image=photo)
-        self.win.geometry(f"{size}x{size}+{int(self.x)}+{int(self.y)}")
-        self.win.update_idletasks()
-        try:
-            make_click_through(self.win.winfo_id())
-        except Exception:
-            pass
-
-    def move_to(self, x, y):
-        self.x, self.y = float(x), float(y)
-        self.win.geometry(f"{self.size}x{self.size}+{int(self.x)}+{int(self.y)}")
-
-    def destroy(self):
-        try:
-            self.win.destroy()
-        except Exception:
-            pass
 
 
 # --------------------------------------------------------------------------- #
@@ -247,25 +186,12 @@ class DeskPet:
         self.clips = {}
         self.particles = []
         self.food_item = None
-        # 拿到手里的那件（拾取动作第二阶段）：画在**主画布**上，不靠掉落物那个小窗口
-        self._hand_item = None
-        self._hand_photo = None
         self._click_job = None
         self._fleeing = False
 
         # 掉落物：史莱姆死后掉在地上的铜币 / 凝胶，向导会自己走过去捡
-        self.loot = []
-        self.loot_target = None
-        self.next_loot_at = 0.0
-        self._loot_tick = 0.0
-        self._flying = []           # 正在被吸向手里的掉落物（吸附飞行）
-        # 掉落物种类 → 到手之后的结算。加新掉落物：这里加一行 + pet_art.loot_image 加图标，
-        # 吸附动画是共用的，不用动
-        self._loot_take = {
-            "coin": self._take_coin,
-            "coin_silver": self._take_silver,
-            "coin_gold": self._take_gold,
-        }
+        # （账本和拾取动画都在 deskpet/loot.py）
+        self.loot_sys = loot.LootSystem(self)
         self.coins = int(state.get("coins", 0))
 
         # 站到窗口标题栏上：perch 是当前站着的窗口，_hop 是一次跳跃的插值
@@ -685,53 +611,40 @@ class DeskPet:
         self.intimacy += 1
 
     # ---------------- 掉落物 ---------------- #
+    # ---------------- 掉落物 ---------------- #
+    # 实现在 deskpet/loot.py。下面这几个名字是测试、诊断脚本一直在用的，留成只读门面；
+    # 真正写状态都在 LootSystem 里，别在别处再存一份。
+    @property
+    def loot(self):
+        return self.loot_sys.dots
+
+    @property
+    def loot_target(self):
+        return self.loot_sys.target
+
+    @property
+    def next_loot_at(self):
+        return self.loot_sys.next_at
+
+    @next_loot_at.setter
+    def next_loot_at(self, when):
+        # 测试和诊断脚本用它「按暂停」：把下一次出发时间推远，人就不会自己走去捡
+        self.loot_sys.next_at = when
+
+    @property
+    def _flying(self):
+        return self.loot_sys.flying
+
+    @property
+    def _hand_item(self):
+        return self.loot_sys.hand_item
+
     def drop_loot(self, sx, sy, kind="coin"):
-        """在 (sx, sy) 掉一件原版掉落物，等向导自己走过去捡。
+        """在 (sx, sy) 掉一件掉落物（怪死时由 mobs/abilities.py 调）。"""
+        return self.loot_sys.drop(sx, sy, kind)
 
-        kind 就是 pet_art.LOOT_PATHS 里的键：coin / coin_silver / coin_gold。
-        新种类要同时补 pet_art.LOOT_PATHS 的图标和 self._loot_take 的结算。
-        """
-        if kind not in pet_art.LOOT_PATHS:
-            kind = "coin"
-        # 银币、金币的原图更高一点，按同一基准缩放，看着才有大小差
-        base = {"coin": 22.0, "coin_silver": 24.0, "coin_gold": 26.0}.get(kind, 22.0)
-        size = int(max(14, base * self.zoom))
-        photo = ImageTk.PhotoImage(pet_art.loot_image(kind, size))
-        vl, vt, vr, vb = virtual_screen()
-        x = max(vl + 6, min(sx - size / 2, vr - size - 6))
-        # 掉在「怪脚下那条线」上：人在窗口 / 任务栏上打怪时，钱别掉回屏幕底部
-        y = (sy if sy else self.stand_feet()) - size
-        dot = LootDot(self.root, kind, x, y, size, photo)
-        self.loot.append(dot)
-        # 掉太多就收走最早那件，别把桌面铺满
-        while len(self.loot) > LOOT_MAX:
-            old = self.loot.pop(0)
-            old.destroy()
-        self.next_loot_at = min(self.next_loot_at, time.time() + 0.8)
-        return dot
-
-    def _tick_loot(self, t):
-        """掉落物的呼吸式上下浮动，超时没捡就消失。"""
-        if not self.loot:
-            return
-        if t - self._loot_tick < 0.1:
-            return
-        self._loot_tick = t
-        alive = []
-        for dot in self.loot:
-            if dot.in_flight:
-                # 飞行中的位置由 _tick_pickups 算，这里别再用浮动去抢
-                alive.append(dot)
-                continue
-            if time.time() - dot.born > LOOT_LIFE:
-                dot.destroy()
-                if dot is self.loot_target:
-                    self.loot_target = None
-                continue
-            bob = abs(math.sin(t * 2.6 + dot.x * 0.02)) * 3.0 * self.ui
-            dot.move_to(dot.x, dot.base_y - bob)
-            alive.append(dot)
-        self.loot = alive
+    def _same_level(self, dot, tol: float = 40.0) -> bool:
+        return self.loot_sys.same_level(dot, tol)
 
     def _hand_at(self, frame, iw, ih):
         """某一精灵帧上拳头的位置（中心点，画布坐标）。
@@ -748,229 +661,11 @@ class DeskPet:
         w, _h = self._win_size()
         return hx * w + sign * iw * 0.18, hy * w - ih * 0.42 + HEADROOM * self.zoom
 
-    def _hand_anchor(self, iw, ih):
-        """「手里」在哪儿：吃苹果动画第 0 帧（手停在腰侧那帧）苹果出现的位置。
-
-        以后说「手里 / 手心」一律指这个锚点，换算别在别处重写（见 docs/手中锚点.md）。
-        """
-        return self._hand_at(self.CLIPS["eat"][0][0], iw, ih)
-
-    def _start_pickup(self, dot):
-        """伸手把地上的东西抓到手里。
-
-        分两段，顺序不能反：
-          ① 先「吸」：人站着不动，东西从地上飞到**手边**（PICKUP_FLY）；
-             掉落物在战斗层地面上，跟手差两三百像素，要是抬手的同时
-             东西还在半路，看上去就是「空着手举到嘴边」。
-          ② 东西到手边了，**才**抬手（24→23→22），东西跟着手上到抓取帧；
-             到手的时刻和手抬到位是同一帧。
-          ③ 到手后每帧按当前帧的手心重算位置，定格 PICKUP_TAKE 再收进兜。
-        """
-        if getattr(dot, "in_flight", False) or dot not in self.loot:
-            return
-        if self._flying:                          # 上一件还没收完，排在后面
-            return
-        if self.mode == "pickup":                 # 动作已经在放了，别叠第二次
-            return
-        if time.time() - getattr(dot, "born", 0.0) < PICKUP_ARM:
-            return                                # 刚落地，先让它停稳
-        dot.in_flight = True
-        # 飞过来的路上先把它提到最上层：主窗口和掉落物窗口都是 topmost，
-        # 谁后激活谁在上面，点一下桌宠硬币就被压在身下
-        try:
-            dot.win.lift()
-        except Exception:
-            pass
-        if dot is self.loot_target:
-            self.loot_target = None
-        # 站住再吸：走动时手在摆，东西没法对准，先回 idle 定住
-        if self.mode in ("walk", "run"):
-            self.set_mode("idle")
-        # 第一段终点：起手帧(24，腰侧)那只手边；第二段才跟手到 22
-        hx0, hy0 = self._hand_at(PICKUP_CLIP[0], dot.size, dot.size)
-        self._flying.append({
-            "dot": dot, "x0": dot.x, "y0": dot.y,
-            "t0": time.perf_counter(), "fly": PICKUP_FLY,
-            "reach": (self.x + hx0 - dot.size / 2,      # 掉落物窗口左上角
-                      self.y + hy0 - dot.size / 2),
-            "stage": 1, "release": None,
-        })
-
-    def _hold_in_hand(self, dot):
-        """到手之后：每帧把东西摆到「当前这一帧」的手心上，跟着手动。
-
-        这里改成画在**主画布**上（和吃苹果那个一样），不再移动掉落物那个小窗口。
-        原因是两个窗口都是 topmost：点一下桌宠、拖一下它，主窗口就跑到小窗口上面，
-        硬币立刻变成「压在手下」。画在画布上再 tag_raise 到立绘之上，
-        不管谁被激活，它在手里永远是最上面那层。
-        """
-        t = time.perf_counter()
-        seq = self.CLIPS["pickup"][0]
-        frame = seq[self._clip_pos(t, "pickup")] if self.mode == "pickup" else seq[-1]
-        hx, hy = self._hand_at(frame, dot.size, dot.size)
-        if self._hand_item is None:
-            try:
-                dot.win.withdraw()          # 小窗口收起来，改由画布上的这一件顶班
-            except Exception:
-                pass
-            self._hand_photo = dot.photo
-            self._hand_item = self.canvas.create_image(
-                hx, hy, image=self._hand_photo, anchor="center")
-        else:
-            self.canvas.itemconfig(self._hand_item, image=dot.photo)
-            self._hand_photo = dot.photo
-            self.canvas.coords(self._hand_item, hx, hy)
-        self.canvas.tag_raise(self._hand_item)
-
-    def _drop_hand_item(self):
-        """手里那件收掉（进了兜 / 被打断 / 到点定格结束）。"""
-        if self._hand_item is not None:
-            try:
-                self.canvas.delete(self._hand_item)
-            except Exception:
-                pass
-            self._hand_item = None
-        self._hand_photo = None
-
-    def _tick_pickups(self, t):
-        """① 吸到手边 → ② 抬手抓（东西跟手） → ③ 定格收掉。"""
-        if not self._flying:
-            return
-        clip_len = len(PICKUP_CLIP) / PICKUP_FPS
-        keep = []
-        for f in self._flying:
-            dot = f["dot"]
-            if dot not in self.loot:      # 飞行途中被清掉了（超时 / 被顶掉）就别再动它
-                self._drop_hand_item()
-                continue
-            if f["stage"] == 1:
-                k = (t - f["t0"]) / f["fly"]
-                if k < 1.0:
-                    e = 1.0 - (1.0 - k) ** 2      # 先快后慢，贴到手边时慢下来
-                    dot.move_to(f["x0"] + (f["reach"][0] - f["x0"]) * e,
-                                f["y0"] + (f["reach"][1] - f["y0"]) * e)
-                    # 飞过来的这一段还在独立小窗口里（它可能在主窗口外面），
-                    # 每帧提一次，免得被激活过的主窗口压到身下
-                    try:
-                        dot.win.lift()
-                    except Exception:
-                        pass
-                    keep.append(f)
-                    continue
-                # 东西已经到手边：现在才抬手，物品跟手一起升到抓取帧
-                f["stage"] = 2
-                f["release"] = t + clip_len + PICKUP_TAKE
-                self.set_mode("pickup", clip_len + PICKUP_TAKE)
-            self._hold_in_hand(dot)
-            if t >= f["release"]:
-                self._finish_pickup(dot)
-            else:
-                keep.append(f)
-        self._flying = keep
-
-    def _finish_pickup(self, dot):
-        """到手了：收掉图标，按种类结算。"""
-        self._drop_hand_item()
-        if dot in self.loot:
-            self.loot.remove(dot)
-        dot.destroy()
-        if dot is self.loot_target:
-            self.loot_target = None
-        self._collect_loot(dot)
-
-    def _collect_loot(self, dot):
-        take = self._loot_take.get(dot.kind)
-        if take:
-            take(dot)
-
-    def _abort_pickup(self):
-        """玩家按方向键要走：手上的东西直接进兜，别拿动作把人钉在原地。"""
-        for f in list(self._flying):
-            self._finish_pickup(f["dot"])
-        self._flying = []
-        if self.mode == "pickup":
-            self.set_mode("idle")
-
     def _dir_pressed(self):
+        """方向键正被按着吗（接管时用来打断吃东西 / 捡东西这些一次性动作）。"""
         k = self.keys
         return any(x in k for x in (input_hook.VK_A, input_hook.VK_D,
                                     input_hook.VK_LEFT, input_hook.VK_RIGHT))
-
-    def _take_coin(self, dot):
-        self.coins += 1
-        self.mood = min(100.0, self.mood + 0.8)
-
-    def _take_silver(self, dot):
-        self.coins += 10
-        self.mood = min(100.0, self.mood + 2.0)
-
-    def _take_gold(self, dot):
-        self.coins += 100
-        self.mood = min(100.0, self.mood + 4.0)
-
-    def _same_level(self, dot, tol: float = 40.0) -> bool:
-        """这件掉落物是不是掉在「我脚下这条线」上。
-
-        以前只比水平距离：人站在窗口上，地面上那枚硬币横向正好在脚边，
-        也会被判成「够得着」，于是伸手去抓一个二十几层楼下的东西。
-        """
-        return abs((dot.base_y + dot.size) - self.stand_feet()) <= tol * self.ui
-
-    def _nearest_loot(self):
-        w, _h = self._win_size()
-        cx = self.x + w / 2
-        best, bestd = None, 1e9
-        for dot in self.loot:
-            if dot.in_flight or not self._same_level(dot):
-                continue
-            d = abs(dot.x + dot.size / 2 - cx)
-            if d < bestd:
-                best, bestd = dot, d
-        return best, bestd
-
-    def _check_pickup(self):
-        """走到手边（约 0.55 个身位）才伸手，且一次只捡最近的一件。
-
-        以前是把范围内所有东西同时启动吸附：掉三个金币会一起飞，
-        一次抬手收三件，动作和物品对不上。现在串行 —— 捡完一件
-        才轮到下一件，每件都有自己的伸手动作。
-        """
-        w, _h = self._win_size()
-        cx = self.x + w / 2
-        reach = max(w * PICKUP_REACH, 38.0 * self.ui)
-        best, bestd = None, 1e9
-        for dot in self.loot:
-            if dot.in_flight or not self._same_level(dot):
-                continue
-            d = abs(dot.x + dot.size / 2 - cx)
-            if d < reach and d < bestd:
-                best, bestd = dot, d
-        if best is not None:
-            self._start_pickup(best)
-
-    def _go_loot(self):
-        """挑最近的一件掉落物走过去；走不到（贴边）就隔几秒再试。"""
-        if time.time() < self.next_loot_at:
-            return
-        dot, _dist = self._nearest_loot()
-        if dot is None:
-            return
-        w, _h = self._win_size()
-        vl, vt, vr, vb = virtual_screen()
-        tx = max(vl + 6, min(dot.x + dot.size / 2 - w / 2, vr - w - 6))
-        # 站在窗口 / 任务栏上时只在平台范围内挪：为了一枚硬币走出边缘会直接掉下去
-        if self.perch is not None:
-            rect = window_rect(self.perch["hwnd"])
-            if rect is not None:
-                tx = max(rect[0] + 2, min(tx, rect[2] - w - 2))
-        if abs(tx - self.x) < 4:
-            self._start_pickup(dot)
-            return
-        self.loot_target = dot
-        self.target_x = tx
-        self.dir = 1 if tx > self.x else -1
-        self.set_mode("run" if abs(tx - self.x) > 220 * self.ui else "walk")
-        self.next_loot_at = time.time() + 3.0
 
     # ---------------- 站到窗口标题栏 ----------------
     def _own_hwnds(self):
@@ -1382,7 +1077,7 @@ class DeskPet:
         # 接管不能把它顶掉：否则苹果刚生成、下一帧就被切回 idle（看着就是「出现了但不吃」），
         # 捡东西同理 —— 动作一开始就被 walk/idle 覆盖，手上永远看不到东西。
         if self.mode == "pickup" and self._dir_pressed():
-            self._abort_pickup()                 # 玩家要走：东西直接进兜，不拖着动作
+            self.loot_sys.abort()                # 玩家要走：东西直接进兜，不拖着动作
         if self.mode_until and self.mode in ("eat", "pet", "transform", "attack", "pickup"):
             if t < self.mode_until:
                 if self.mode == "eat":
@@ -1955,7 +1650,7 @@ class DeskPet:
             # 把整个平台上的人都排除在外，打赢了钱就躺在脚边没人要）
             if (self.loot and not self.dragging and not fighting
                     and not self.follow and not self.takeover):
-                self._go_loot()
+                self.loot_sys.go()
             # 隔一阵子跳到前台窗口的标题栏上站一会儿（AUTO_PERCH 关着就只剩菜单手动触发）
             elif (AUTO_PERCH and time.time() > self.next_perch and not self.dragging
                     and not fighting and not self.perch and not self.follow
@@ -1979,7 +1674,7 @@ class DeskPet:
             dx = self.target_x - self.x
             if abs(dx) < 3:
                 self._fleeing = False
-                self.loot_target = None
+                self.loot_sys.target = None
                 self.set_mode("idle")
                 self.next_wander = time.time() + random.uniform(6, 16)
             else:
@@ -2115,13 +1810,13 @@ class DeskPet:
                 self.dir = 1 if tx - self.x > 0 else -1
 
         # ---- 掉落物：浮动、超时清理、顺手捡 ----
-        self._tick_loot(t)
-        self._tick_pickups(t)          # 吸附飞行每帧都要走，别跟着 _tick_loot 的 0.1s 节流
+        self.loot_sys.tick_bob(t)
+        self.loot_sys.tick_pickups(t)   # 吸附飞行每帧都要走，别跟着浮动那 0.1s 的节流
         if self.loot and not self.dragging and not fighting \
                 and self.mode in ("idle", "walk", "run", "land"):
             # 打着的时候不弯腰捡钱：以前这一句让「最后一箭正好在脚边」的硬币
             # 在战斗中就被顺手收走，收尾就看不到「先捡再挥」了（测试也随机翻车）
-            self._check_pickup()
+            self.loot_sys.check_pickup()
 
         # ---- 数值衰减 ----
         if time.time() - self.last_decay > 20:
