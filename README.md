@@ -112,7 +112,9 @@
 ```
 desktoppet/
 ├─ main.py                     窗口 / 状态机 / 菜单 / 粒子 / 存档
+├─ original.py                 原版数值层（移动 / 跳跃 / 重力 / 弓箭常量 + 换算）
 ├─ battle.py                   史莱姆战斗事件（全屏透明战斗层）
+├─ nymph.py                    迷失女孩 → 宁芙事件
 ├─ pet_art.py                  精灵帧渲染（镜像/挤压/旋转）+ 苹果/光点
 ├─ input_hook.py               接管操控用的全局键盘 / 鼠标旁听
 ├─ assets/source/guide_official.png   原版精灵表（40×56 × 26 帧）
@@ -122,6 +124,7 @@ desktoppet/
 ├─ assets/source/wooden_arrow.png     原版木箭（14×32）
 ├─ assets/source/Guide.svg     官方矢量版（备用，可任意放大）
 ├─ docs/                       预览图：动作 / 尺寸 / 配色 / 战斗演示 / 走跑挥手动图
+├─ tests/                      离屏测试（改完数值不用重启桌宠，见 tests/README.md）
 ├─ tools/                      开发辅助脚本（帧预览、抠图）
 ├─ 启动向导桌宠.vbs            静默启动
 └─ 调试启动.bat                带控制台的启动
@@ -132,7 +135,9 @@ desktoppet/
 - **换精灵**：任意 40×56×N 帧的竖排表替换 `assets/source/guide_official.png`，按需改 `pet_art.py` 里的 `FW/FH/N_FRAMES`。
 - **改动作帧位**：`main.py` 的 `CLIPS`，每项是 `(帧序列, fps, 是否循环, pose 函数)`；帧号即原版精灵表的帧号。
 - **调幅度**：各 `_pose_*` 函数里的 `squash`（挤压）、`legs`（跳起）、`curl`（蜷缩）、`roll`（翻滚）、`flip`（镜像）。
-- **改战斗**：`battle.py` 顶部的 `CYCLE`（跳跃节奏）、`ATTACK_RANGE`（开火距离）、`SLIME_HP`；事件间隔改 `main.py` 顶部的 `BATTLE_FIRST`（首次 10~25 秒）和 `BATTLE_GAP`（之后 40~100 秒）。
+- **改战斗**：跳跃节奏、起跳速度、血量已经搬到 `original.py`（原版 AI_001_Slimes 的 -6/-8、2 秒/3.33 秒间隔），`battle.py` 里只剩 `ATTACK_RANGE`（开火距离）和 `SLIME_HP`；事件间隔改 `main.py` 顶部的 `BATTLE_FIRST`（首次 10~25 秒）和 `BATTLE_GAP`（之后 40~100 秒）。
+- **改数值**：所有「原版是多少」都在 `original.py`，改那里等于改整个桌面的物理；换算公式与出处见 `docs/原版数值对照.md`。
+- **改完怎么验**：跑 `python tests\run_all.py`。用例建的是离屏实例，不碰你正在用的那只，也不写存档；详见 `tests/README.md`。
 - **换台词**：已移除对话气泡，`CHAT_*` 常量不再使用。
 
 ## 关于「矢量」

@@ -1,0 +1,42 @@
+# -*- coding: utf-8 -*-
+"""一次跑完所有测试：python tests/run_all.py
+
+每个用例单独开进程（tkinter 在同一进程里反复建 Tk 不稳定），
+全部通过退出码 0，否则 1 —— 可以直接接 CI 或 git hook。
+"""
+import os
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CASES = [
+    ("尺寸与挂点", "test_sizes.py"),
+    ("物理", "test_physics.py"),
+    ("战斗节奏", "test_battle.py"),
+    ("迷失女孩", "test_nymph.py"),
+]
+
+
+def main() -> int:
+    bad = []
+    for name, fn in CASES:
+        print("\n===== %s (%s) =====" % (name, fn))
+        t0 = time.perf_counter()
+        r = subprocess.run([sys.executable, os.path.join(HERE, fn)],
+                           cwd=HERE, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace")
+        out = (r.stdout or "") + (r.stderr or "")
+        print(out.rstrip())
+        print("-- %.1fs，退出码 %d" % (time.perf_counter() - t0, r.returncode))
+        if r.returncode != 0:
+            bad.append(name)
+    print("\n===== 汇总 =====")
+    if bad:
+        print("失败：%s" % "、".join(bad))
+        return 1
+    print("全部通过（%d 组）" % len(CASES))
+    return 0
+
+
+sys.exit(main())

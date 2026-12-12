@@ -26,6 +26,7 @@ import tkinter as tk
 from PIL import Image, ImageDraw, ImageTk
 
 import battle
+import original as og
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ASSETS = os.path.join(HERE, "assets", "source")
@@ -48,15 +49,12 @@ SPAWN_T = 0.40
 TRIGGER = 250.0
 
 # 战斗
+# 原版宁芙 300 HP、木弓 5 伤要 60 箭，桌面上打不动；桌面版按「5 箭打死」配。
 HP = 5                  # 5 箭打死
-CHASE_SPEED = 150.0     # px/s，会乘 zoom
-DASH_SPEED = 380.0
-LUNGE_GAP = 200.0       # 进到这个距离开始蓄力（会乘 zoom）
-WINDUP = 0.22
-DASH_T = 0.28
-RECOVER = 0.35
-HIT_COOL = 1.3          # 撞到人的冷却
-SHOOT_GAP = 1.0         # 向导自动射箭间隔
+# 速度走原版 Fighter AI：最大水平速度 2 px/tick，见 original.py
+# 原版宁芙只有贴身接触伤害，没有突进/冲刺，所以这里也不再留 DASH_SPEED
+HIT_COOL = 1.3          # 撞到人的冷却（原版接触伤害每 20 tick 判定一次）
+SHOOT_GAP = 0.9         # 向导自动射箭间隔（与史莱姆战斗一致，0.52 秒拉弓 + 间隙）
 
 # 掉落的金币：必掉铜币，小概率银币 / 金币
 COIN_DROP = (("coin", 1, 3, 1.00), ("coin_silver", 1, 1, 0.12), ("coin_gold", 1, 1, 0.03))
@@ -350,45 +348,23 @@ class NymphEvent:
         self.flash = max(0.0, self.flash - dt * 6.0)
         self.cool = max(0.0, self.cool - dt)
 
-        # ---- 追 / 蓄力 / 突进 / 硬直 ----
+        # ---- 贴身追击（原版 Fighter AI：上限 2 px/tick，没有突进）----
+        # 泰拉瑞亚的宁芙只会走过来撞人，接触伤害就是她的全部攻击方式；
+        # 原来那套「蓄力 → 冲刺」是自创的，这里按原版去掉，只用走向前 + 接触判定。
         prev_x = self.x
-        if self.fight == "chase":
-            self.lean = 0.0
-            speed = min(abs(dx) * 1.6, CHASE_SPEED * pet.zoom)
-            step = math.copysign(min(speed, abs(dx) - 6) if abs(dx) > 6 else 0.0, dx)
-            self.x -= step * dt
-            if abs(dx) < LUNGE_GAP * pet.ui:
-                self.fight = "wind"
-                self.fight_t0 = t
-        elif self.fight == "wind":
-            k = min(1.0, (t - self.fight_t0) / WINDUP)
-            self.squash = 1.0 - 0.18 * math.sin(k * math.pi * 0.5)
-            self.lean = -6.0 * k
-            if k >= 1.0:
-                self.fight = "dash"
-                self.fight_t0 = t
-        elif self.fight == "dash":
-            self.squash = 1.0
-            self.lean = 8.0
-            self.x -= math.copysign(DASH_SPEED * pet.zoom, dx) * dt
-            # 撞到向导（接管时只计数不打断，向导的动作全归玩家）
-            if self.cool <= 0 and abs(self.x - cx) < (w * 0.30 + 20 * pet.zoom):
-                self.cool = HIT_COOL
-                if not pet.takeover:
-                    pet.hit_by_slime(self.x - cx)
-                self._burst(4)
-                self.fight = "recover"
-                self.fight_t0 = t
-            elif t - self.fight_t0 > DASH_T:
-                self.fight = "recover"
-                self.fight_t0 = t
-        else:  # recover
-            k = min(1.0, (t - self.fight_t0) / RECOVER)
-            self.squash = 0.86 + 0.14 * k
-            self.lean = 8.0 * (1.0 - k)
-            if k >= 1.0:
-                self.squash = 1.0
-                self.fight = "chase"
+        self.fight = "chase"
+        self.lean = 0.0
+        self.squash = 1.0
+        speed = og.v(og.FIGHT_VMAX, pet.zoom)
+        gap = abs(dx) - (w * 0.30 + 8 * pet.zoom)     # 还差多少才贴到身上
+        if gap > 1.0:
+            self.x -= math.copysign(min(speed * dt, gap), dx)
+        # 撞到向导（接管时只计数不打断，向导的动作全归玩家）
+        if self.cool <= 0 and abs(self.x - cx) < (w * 0.30 + 20 * pet.zoom):
+            self.cool = HIT_COOL
+            if not pet.takeover:
+                pet.hit_by_slime(self.x - cx)
+            self._burst(3)
 
         # 别穿到屏幕外
         pad = 30 * pet.ui

@@ -28,6 +28,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageTk
 import battle
 import input_hook
 import nymph
+import original as og
 import pet_art
 
 APP_NAME = "向导桌宠"
@@ -671,8 +672,12 @@ class DeskPet:
         return time.perf_counter()
 
     def _speed(self):
-        """像素/秒。乘以 zoom 让不同尺寸下手感一致。"""
-        return 72.0 * self.zoom
+        """像素/秒。走速取原版城镇 NPC 的上限：1 px/tick = 225*zoom px/s。
+
+        原来按 72*zoom 写，折算下来只有 0.32 px/tick，是原版的三分之一，
+        看起来像慢动作。换回原版后同一屏走过去的时间才对得上游戏里的观感。
+        """
+        return og.v(og.TOWN_VMAX, self.zoom)
 
     # ---------------- 战斗相关 ---------------- #
     def face_to(self, x):
@@ -683,12 +688,16 @@ class DeskPet:
             self.dir = want
 
     def hand_pos(self):
-        """持弓那只手（也就是弓）在屏幕上的位置。"""
+        """持弓那只手（也就是弓）在屏幕上的位置。
+
+        直接用渲染时给弓用的那个锚点（pet_art.hand_tip），所以箭一定是从弓心射出去的；
+        以前这里另写了一套 0.21 身位的偏移，箭会比弓低一截、偏一手宽。
+        """
         w, h = self._win_size()
-        body_h = PET_BASE * self.zoom * 0.875
-        hx = self.x + w / 2 + (0.21 * body_h if self.dir > 0 else -0.21 * body_h)
-        hy = self.y + h - body_h * 0.38
-        return hx, hy
+        ax, ay = pet_art.hand_tip(21)          # 21 就是射箭用的举弓帧
+        if self.dir < 0:
+            ax = 1.0 - ax
+        return self.x + ax * w, self.y + ay * h
 
     def hit_by_slime(self, dx=0.0):
         """被史莱姆扑到，晃一下。"""
@@ -1197,7 +1206,8 @@ class DeskPet:
 
     def _start_jump(self):
         self.jz = 0.0
-        self.jv = 1150.0 * self.ui * math.sqrt(max(0.05, self.zoom))
+        # 原版基础跳高 6.27 格 = 100.33 游戏像素，换算成等效初速（见 original.py）
+        self.jv = og.v(og.JUMP_V_EQ, self.zoom)
         self.set_mode("jump")
 
     # ---------------- 接管操控 ----------------
@@ -1247,12 +1257,12 @@ class DeskPet:
     def _fire_at(self, tx, ty):
         """朝鼠标射一箭：方向取「手部 → 鼠标」的初始朝向。"""
         now = self.now()
-        if now < self.next_shot:          # 攻速限速，别一秒钟泼出去一片
+        if now < self.next_shot:          # 攻速限速：原版木弓 useTime 30 tick = 0.5 秒一箭
             return
-        self.next_shot = now + 0.42
+        self.next_shot = now + og.BOW_USE
         w = self._win_size()[0]
         self.dir = 1 if tx > self.x + w / 2 else -1
-        self.attack_until = now + 0.34
+        self.attack_until = now + og.BOW_USE
         hx, hy = self.hand_pos()
         self.battle.shoot_at(hx, hy, tx, ty)
 
@@ -1279,18 +1289,20 @@ class DeskPet:
         if self._jump_queued:
             self._jump_queued = False
             if self.jz <= 0.5 and self.mode != "drag":
-                self.jv = 1150.0 * self.ui * math.sqrt(max(0.05, self.zoom))
+                self.jv = og.v(og.JUMP_V_EQ, self.zoom)
 
         ax = (1 if (input_hook.VK_D in keys or input_hook.VK_RIGHT in keys) else 0) \
              - (1 if (input_hook.VK_A in keys or input_hook.VK_LEFT in keys) else 0)
         if ax:
             self.dir = ax
-            self.x += ax * 250.0 * self.zoom * dt
+            # 手操就是原版玩家跑速 3 px/tick
+            self.x += ax * og.v(3.0, self.zoom) * dt
 
-        # 竖直：v -= g·dt；落回地面时压一下
+        # 竖直：v -= g·dt；落回地面时压一下（精确积分，30fps 下跳高才不会少算）
         if self.jz > 0.0 or self.jv != 0.0:
-            self.jv -= 1900.0 * self.ui * dt
-            self.jz += self.jv * dt
+            _g = og.acc(og.GRAVITY, self.zoom)
+            self.jz += self.jv * dt - 0.5 * _g * dt * dt
+            self.jv -= _g * dt
             if self.jz <= 0.0:
                 self.jz = 0.0
                 self.jv = 0.0
@@ -1314,7 +1326,7 @@ class DeskPet:
 
         if want != self.mode:
             if want == "attack":
-                self.set_mode("attack", 0.34)
+                self.set_mode("attack", og.BOW_USE)
             elif want == "land":
                 self.set_mode("land", 0.18)
             else:
@@ -1796,7 +1808,7 @@ class DeskPet:
                 else:
                     self.next_wander = time.time() + random.uniform(10, 22)
         elif m in ("walk", "run"):
-            boost = 1.9 if m == "run" else 1.0
+            boost = og.RUN_BOOST if m == "run" else 1.0
             if self._fleeing:
                 boost *= 1.8
             speed = self._speed() * boost * (1.6 if t - self.mode_t0 < 0.2 else 1.0)
@@ -1846,8 +1858,9 @@ class DeskPet:
                 self.set_mode("land", 0.26)
             self._place()
         elif m == "jump":
-            self.jv -= 1900.0 * self.ui * dt
-            self.jz += self.jv * dt
+            _g = og.acc(og.GRAVITY, self.zoom)
+            self.jz += self.jv * dt - 0.5 * _g * dt * dt
+            self.jv -= _g * dt
             if self.jz <= 0.0:
                 self.jz = 0.0
                 self.jv = 0.0

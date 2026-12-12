@@ -1,0 +1,117 @@
+# -*- coding: utf-8 -*-
+"""迷失女孩事件：出场 -> 靠近触发变身 -> 宁芙追击 -> 挨箭倒下 -> 掉金币。
+
+宁芙按原版 Fighter AI：上限 2 px/tick，只有接触伤害，没有远程、没有冲刺。
+所以这里量的是「走过来的速度」和「贴身多久打你一次」。
+
+注意：金币掉了之后向导会立刻去捡（PICKUP_RADIUS 内），所以别在 p.loot 里找，
+直接看 p.coins 有没有增加。
+"""
+import sys
+import time
+
+from harness import ROOT, check, check_true, close, finish, info, pet, pump  # noqa: E402
+
+sys.path.insert(0, ROOT)
+
+import nymph  # noqa: E402
+import original as og  # noqa: E402
+
+
+def main():
+    p = pet()
+    p.x = 800.0
+    pump(p, 0.3)
+
+    ev = p.event
+    states = []
+    orig_set = ev._set_state
+
+    def spy_set(s):
+        states.append((s, round(time.perf_counter(), 2)))
+        return orig_set(s)
+
+    ev._set_state = spy_set
+
+    dropped = []
+    orig_drop = p.drop_loot
+
+    def spy_drop(x, y, kind="coin"):
+        got = orig_drop(x, y, kind)
+        dropped.append(kind)
+        return got
+    p.drop_loot = spy_drop
+
+    coins0 = p.coins
+    check_true("事件能启动", ev.start() or ev.active)
+
+    # 主动凑过去：原版是「玩家走近才变身」，这里把向导挪到女孩身边
+    p.x = max(60.0, ev.x - 120)
+    t0 = time.perf_counter()
+    while ev.state != "fight" and time.perf_counter() - t0 < 5.0:
+        p.root.update()
+        time.sleep(0.004)
+    check_true("靠近触发变身", ev.state in ("fight", "die", "done"), "状态 %s" % ev.state)
+
+    # ---- 追击速度：只量「还离得远」的那一段，贴到身上就会被 gap 钳住 ----
+    cx = p.x + p._win_size()[0] / 2.0
+    ev.x = cx + 260
+    samples = []
+    t0 = time.perf_counter()
+    while (time.perf_counter() - t0 < 2.6 and ev.state == "fight"
+           and abs(ev.x - cx) > 60):
+        p.root.update()
+        time.sleep(0.002)
+        # 只在真的位移了才记一笔：主循环 30fps，采样 500Hz，多数采样落在同一帧
+        if not samples or ev.x != samples[-1][1]:
+            samples.append((time.perf_counter(), ev.x))
+    if len(samples) > 10:
+        # 逐帧差分取中位数：最后几帧会被 gap 钳住慢慢收尾，平均速度会被拉低
+        vel = sorted(abs(b[1] - a[1]) / max(1e-6, b[0] - a[0])
+                     for a, b in zip(samples, samples[1:]))
+        v = vel[len(vel) // 2]
+        check("宁芙走速", og.v(og.FIGHT_VMAX, p.zoom), v,
+              og.v(og.FIGHT_VMAX, p.zoom) * 0.06, "px/s", "原版 2 px/tick")
+    else:
+        check_true("采到宁芙位移", False, "%d 帧" % len(samples))
+
+    # ---- 挨箭：HP 血，0.9 秒一箭 ----
+    hps = []
+    t0 = time.perf_counter()
+    slaps = 0
+    orig_hit = p.hit_by_slime
+
+    def spy_hit(d=0.0):
+        nonlocal slaps
+        slaps += 1
+        return orig_hit(d)
+    p.hit_by_slime = spy_hit
+
+    last = ev.hp
+    while ev.active and time.perf_counter() - t0 < 22.0:
+        p.root.update()
+        time.sleep(0.004)
+        if ev.hp != last:
+            hps.append((round(time.perf_counter() - t0, 2), ev.hp))
+            last = ev.hp
+    total = time.perf_counter() - t0
+    p.hit_by_slime = orig_hit
+
+    info("状态轨迹", " -> ".join("%s@%.1f" % (s, t - t0) for s, t in states))
+    info("挨箭", "%d 下  用时 %.1fs  撞向导 %d 次" % (len(hps), total, slaps))
+    check_true("HP 条真的清空", bool(hps) and hps[-1][1] <= 0, "hp %s" % (hps[-1][1] if hps else ev.hp))
+    if len(hps) > 2:
+        gaps = sorted(b[0] - a[0] for a, b in zip(hps, hps[1:]))
+        check("挨箭间隔(中位)", nymph.SHOOT_GAP, gaps[len(gaps) // 2], 0.2, "s")
+
+    pump(p, 1.2)
+    info("掉落", "%s" % (dropped,))
+    check_true("掉金币", bool(dropped), "实际 %d 件" % len(dropped))
+    info("金币", "%s -> %s" % (coins0, p.coins))
+
+    ev._set_state = orig_set
+    close(p)
+
+
+main()
+sys.exit(finish())

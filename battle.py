@@ -19,6 +19,8 @@ import tkinter as tk
 
 from PIL import Image, ImageDraw, ImageTk
 
+import original as og
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ASSETS = os.path.join(HERE, "assets", "source")
 SLIME_PATH = os.path.join(ASSETS, "blue_slime.png")
@@ -30,13 +32,18 @@ KEY_RGB = (255, 0, 254)
 
 SLIME_W, SLIME_H = 32, 22
 
-CYCLE = 0.92          # 一次完整弹跳
-LUNGE = 0.24          # 蓄力（压扁）
-AIR = 0.56            # 腾空
-LAND = 0.12           # 落地回弹
+# 弹跳节奏全部来自原版 AI_001_Slimes，见 original.py：
+#   普通跳 -6 px/tick、水平 +2；大跳 -8、水平 +3；落地后站 2 秒（大跳后 3.33 秒），
+#   起跳前 30 tick 抖动。这里只留一个「大跳间隔」和血量。
+SLIME_BIG_EVERY = og.SLIME_BIG_EVERY
+# 原版的「站 2 秒再跳」在游戏里有地形和其它怪垫着，桌面上就它一个，站两秒显得发呆。
+# 这里只压等待时间（跳高、跳距、起跳速度全部保持原版），节奏按 0.6 倍走：站 1.2 秒。
+SLIME_PACE = 0.6
+# 原版蓝史莱姆 14 HP、木弓 5 伤 ≈ 3 箭。桌面版射箭间隔 0.9 秒，4 箭打 3.6 秒，
+# 正好赶上它跳两次、撞一次。
+SLIME_HP = 4
 
 ATTACK_RANGE = 165.0  # 进到这个距离向导开始射
-SLIME_HP = 3
 
 
 # --------------------------------------------------------------------------- #
@@ -241,8 +248,14 @@ class BattleScene:
         sw, sh = self._metrics()
         self.sw, self.sh = sw, sh
         # 开火距离、出现距离都跟着角色大小走，小档位下才不会显得离着老远就开打
-        self.range = max(56.0, sw * 1.35)
-        far = max(200.0, min(620.0, 620.0 * (sw / 120.0)))
+        # 射程要比「一跳」远一点：史莱姆一跳 1 个身位，射程太近它会直接越过开火线冲脸
+        self.range = max(72.0, sw * 1.7)
+        # 两箭之间的间隔：原版 useTime 0.5 秒是「玩家手速上限」，向导 NPC 本来不射箭，
+        # 0.5 秒连发在桌面上就是打靶；0.9 秒刚好是「拉弓 0.52 + 收手 0.38」，看着是一瞄一射
+        self.shoot_gap = 0.9
+        # 原版史莱姆一跳只前进约 60 游戏像素（1 个身位），而且两次跳之间要站 2 秒，
+        # 平均下来只有 29*zoom px/s；出现距离按这个节奏收短，不然得等七八秒才开打
+        far = max(140.0, min(520.0, 520.0 * (sw / 120.0)))
         cx, ground = self._pet_center()
 
         side = random.choice((-1, 1))
@@ -260,8 +273,14 @@ class BattleScene:
             "y": float(ground),
             "vmax": max(34.0, min(230.0, min(dist / 3.4, sw * 1.45))),
             "move": 0.0,
-            "t": 0.0,
+            # 一落地就起跳：出场那一下是从屏幕边「蹦」出来的，不用先站两秒
+            "t": og.SLIME_REST,
             "air": False,
+            "vy": 0.0,               # 原版给出的竖直速度（px/s）
+            "vx": 0.0,               # 起跳瞬间定的水平速度，空中不再变
+            "hops": 0,               # 这一轮已经跳了几次，够 4 次来一次大跳
+            "last_big": False,
+            "landed": 0.0,
             "hop": 0.0,
             "hp": SLIME_HP,
             "flash": 0.0,
@@ -343,8 +362,8 @@ class BattleScene:
         d = math.hypot(dx, dy)
         if d < 1e-3:
             dx, dy, d = float(1 if self.pet.dir >= 0 else -1), 0.0, 1.0
-        speed = 1450.0 * max(0.65, self.pet.zoom)
-        length = max(12, int(56 * self.pet.zoom))
+        speed = og.v(og.ARROW_V_TOTAL, self.pet.zoom)
+        length = max(12, int(og.dist(og.ARROW_LEN, self.pet.zoom)))
         img = arrow_frame_aim(length, dx, dy)
         ang = int(round(math.degrees(math.atan2(dy, dx)) / 6.0)) * 6
         photo = photo_of(img, ("aim", length, ang))
@@ -395,40 +414,55 @@ class BattleScene:
         cx, ground = self._pet_center()
         w, h = pet._win_size()
 
-        # ---- 弹跳 ----
-        s["t"] += dt
-        if s["t"] > CYCLE:
-            s["t"] -= CYCLE
-            s["air"] = False
-
-        ph = s["t"] / CYCLE
-        squash = 1.0
-        hop = 0.0
-
+        # ---- 弹跳（原版 AI_001_Slimes 的抛物线）----
+        # 原版史莱姆的移动方式不是「一直平移」，而是一跳一跳挪：
+        # 落地后站着攒 2 秒（大跳后 3.33 秒），起跳前 30 tick 抖一下，
+        # 起跳那一刻才拿到水平速度，整个空中速度不变，落地就被地面磨掉。
         dist = s["x"] - cx
-        gap = abs(dist) - self.sw * 0.35      # 还差多少才贴到身上
-        if gap < self.sw * 0.35:
-            s["move"] = 0.0
-        else:
-            # 朝向导的方向：dist 为正是史莱姆在右，该往左走
-            s["move"] = math.copysign(
-                min(s["vmax"], max(self.sw * 0.5, 14.0, gap * 0.55)), -dist)
+        s["t"] += dt
+        squash = 1.0
+        zoom = pet.zoom
 
-        if ph < LUNGE / CYCLE:
-            k = ph / (LUNGE / CYCLE)
-            squash = 1.0 - 0.24 * math.sin(k * math.pi * 0.5)
-        elif ph < (LUNGE + AIR) / CYCLE:
-            k = (ph * CYCLE - LUNGE) / AIR
-            hop = self.sh * 1.30 * math.sin(math.pi * k)
-            squash = 1.05 + 0.10 * math.sin(math.pi * k)
-            if not s["dead"]:
-                s["x"] += s["move"] * dt / AIR
-            s["air"] = True
-        else:
-            k = (ph * CYCLE - LUNGE - AIR) / LAND
-            squash = 0.80 + 0.20 * min(1.0, max(0.0, k))
+        if s["air"]:
+            # 精确积分（y += v·dt + ½a·dt²）：主循环只有 30fps，
+            # 用朴素的「先加再走」每帧都会少算一点，跳高会矮 10% 以上
+            g = og.acc(og.GRAVITY, zoom)
+            s["y"] += s["vy"] * dt + 0.5 * g * dt * dt
+            s["vy"] += g * dt
+            s["x"] += s["vx"] * dt
+            if s["y"] >= ground:
+                s["y"] = ground
+                s["air"] = False
+                s["vy"] = 0.0
+                s["vx"] = 0.0
+                s["t"] = 0.0
+                s["hops"] += 1
+                s["landed"] = 0.10          # 落地压一下，0.1 秒回弹
+                squash = 0.78
+        elif not s["dead"]:
+            big = s["hops"] >= SLIME_BIG_EVERY
+            rest = (og.SLIME_BIG_REST if s["last_big"] else og.SLIME_REST) * SLIME_PACE
+            s["landed"] = max(0.0, s["landed"] - dt)
+            if s["landed"] > 0:
+                squash = 0.78 + 0.22 * (1.0 - s["landed"] / 0.10)
+            t0 = max(0.0, rest - og.SLIME_WINDUP * SLIME_PACE)
+            if s["t"] >= t0:                     # 起跳前抖动（原版 aiAction = 1）
+                k = min(1.0, (s["t"] - t0) / og.SLIME_WINDUP)
+                squash = 0.82 + 0.06 * math.sin(k * math.pi * 6.0)
+            if s["t"] >= rest:
+                jump_v = og.SLIME_BIG_V if big else og.SLIME_JUMP_V
+                run_v = og.SLIME_BIG_VX if big else og.SLIME_JUMP_VX
+                s["vy"] = -og.v(jump_v, zoom)
+                s["vx"] = math.copysign(og.v(run_v, zoom),
+                                        -dist if abs(dist) > 1.0 else 1.0)
+                s["last_big"] = big
+                if big:
+                    s["hops"] = 0
+                s["air"] = True
+                s["t"] = 0.0
+                squash = 1.08
 
-        s["hop"] = hop
+        hop = ground - s["y"]
 
         # 扑到身上：两边都抖一下
         s["cool"] = max(0.0, s["cool"] - dt)
@@ -447,17 +481,16 @@ class BattleScene:
         self.canvas.itemconfig(self.item, image=photo)
         self.canvas.coords(self.item, s["x"] - self.vl, ground - hop - self.vt)
 
-        # ---- 走位 / 还手 ----
-        # 到点就先射一箭，射完还贴脸才往后撤，这样是「射—退—射」的拉扯，不是一路狂奔
-        # 接管状态下这些都是玩家的事，自动行为一律不做
-        can_act = pet.mode in ("idle", "attack") and not getattr(pet, "takeover", False)
+        # ---- 还手 ----
+        # 这里不能再用 mode in ("idle", "attack") 当条件：一旦走位插进来，mode 变成 walk，
+        # 开火节奏就被打断，实际会变成两秒多才射出一箭的抽风节奏（实测开火间隔 2.6s）。
+        # 现在只排除「被拖拽 / 在坠落 / 接管操控」这三种情况，射箭走独立冷却。
+        can_act = pet.mode not in ("drag", "fall") and not getattr(pet, "takeover", False)
         if not s["dead"] and can_act and abs(dist) < self.range and now >= self.next_shot:
             pet.face_to(s["x"])
-            self.next_shot = now + 1.55
+            self.next_shot = now + self.shoot_gap
             pet.set_mode("attack", 0.52)
             self.pending = now + 0.17
-        elif not s["dead"] and can_act and abs(dist) < self.range * 0.78 and now >= self.kite_cd:
-            self._kite(s, cx, now)
 
         if self.pending and now >= self.pending:
             self.pending = None
@@ -504,9 +537,9 @@ class BattleScene:
         ty = s["y"] - self.sh * 0.75
         dx, dy = tx - hx, ty - hy
         d = math.hypot(dx, dy) or 1.0
-        speed = 1500.0 * max(0.65, self.pet.zoom)
+        speed = og.v(og.ARROW_V_TOTAL, self.pet.zoom)
         vx, vy = dx / d * speed, dy / d * speed
-        length = max(12, int(52 * self.pet.zoom))
+        length = max(12, int(og.dist(og.ARROW_LEN, self.pet.zoom)))
         right = dx >= 0
         img = arrow_frame(length, right)
         photo = photo_of(img, ("arrow", length, right))
@@ -517,7 +550,11 @@ class BattleScene:
 
     def _step_arrows(self, dt, s):
         keep = []
+        # 原版箭是带重力的（只是很弱，0.5 秒的飞行里下坠不到一个身位），
+        # 所以箭出去之后 vy 会慢慢变大，飞远了会看出来是条弧线
+        grav = og.acc(og.ARROW_G, self.pet.zoom)
         for a in self.arrows:
+            a["vy"] += grav * dt
             dx = a["vx"] * dt
             dy = a["vy"] * dt
             dist = math.hypot(dx, dy)
