@@ -16,7 +16,7 @@ import original as og  # noqa: E402
 import pet_art  # noqa: E402
 
 UI = 1.2512          # 本机 DPI（harness 里已 DPI-aware）
-FRAME = 21           # 射箭用的举弓帧
+FRAME = pet_art.ATTACK_FRAME   # 射箭用的持弓帧
 
 for scale, s in (("芝麻", 0.26), ("中", 1.0), ("大", 1.32)):
     zoom = s * UI
@@ -26,10 +26,11 @@ for scale, s in (("芝麻", 0.26), ("中", 1.0), ("大", 1.32)):
     info("%s 档" % scale, "画布 %d 角色高 %.0f 1 游戏像素=%.2f 桌面像素" % (size, body_h, k))
 
     bow_px = pet_art.BOW_SRC_H * (body_h / 56.0)
-    arrow_px = og.dist(og.ARROW_LEN, zoom)
+    arrow_px = og.dist(og.ARROW_DRAW, zoom)
 
-    check("%s 弓长/身高" % scale, 40 / 56.0, bow_px / body_h, 0.03)
-    check("%s 箭长/身高" % scale, 32 / 56.0, arrow_px / body_h, 0.02)
+    # 弓不能压到人：原版 0.79 倍身高，桌面缩到 0.5 倍，箭/弓 保持 0.7~0.85
+    check("%s 弓长/身高" % scale, 0.5, bow_px / body_h, 0.05)
+    check("%s 箭长/弓长" % scale, 0.79, arrow_px / bow_px, 0.06)
 
     # 弓不能被画布裁掉：按 render 里的锚点算一次上边缘
     img = pet_art.render("ash", FRAME, size=size, bow=True)

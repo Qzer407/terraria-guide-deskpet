@@ -86,11 +86,21 @@ def main():
     b.shoot_at(hx, hy, hx + 900, hy)
     a = b.arrows[-1]
     bh = b.canvas.bbox(a["item"])
-    check("箭长", og.dist(og.ARROW_LEN, zoom), bh[2] - bh[0], 1.5, "px")
-    x0, y0, t0 = a["x"], a["y"], time.perf_counter()
-    pump(p, 0.30)
-    dt = time.perf_counter() - t0
-    v = (a["x"] - x0) / dt
+    check("箭长", og.dist(og.ARROW_DRAW, zoom), bh[2] - bh[0], 1.5, "px")
+    # 逐帧差分取中位数：首帧和末帧的计时各差半帧，拿总位移除总时间会偏 5%~10%
+    x0, y0 = a["x"], a["y"]
+    trace = []
+    t0 = time.perf_counter()
+    while time.perf_counter() - t0 < 0.30:
+        p.root.update()
+        time.sleep(0.002)
+        if not trace or a["x"] != trace[-1][1]:
+            trace.append((time.perf_counter(), a["x"]))
+    t0 = trace[0][0]
+    dt = trace[-1][0] - t0
+    vel = sorted((b[1] - a_[1]) / max(1e-6, b[0] - a_[0])
+                 for a_, b in zip(trace, trace[1:]))
+    v = vel[len(vel) // 2]
     check("箭初速", og.v(og.ARROW_V_TOTAL, zoom), v, og.v(og.ARROW_V_TOTAL, zoom) * 0.08, "px/s")
     drop_expect = 0.5 * og.acc(og.ARROW_G, zoom) * dt * dt
     check("箭下坠", drop_expect, a["y"] - y0, max(2.0, drop_expect * 0.8), "px",

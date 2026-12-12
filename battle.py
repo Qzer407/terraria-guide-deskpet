@@ -247,9 +247,10 @@ class BattleScene:
 
         sw, sh = self._metrics()
         self.sw, self.sh = sw, sh
-        # 开火距离、出现距离都跟着角色大小走，小档位下才不会显得离着老远就开打
-        # 射程要比「一跳」远一点：史莱姆一跳 1 个身位，射程太近它会直接越过开火线冲脸
-        self.range = max(72.0, sw * 1.7)
+        # 射程要容得下「走位半步」：贴脸时往一侧挪 0.85 个身位，人还得在射程里，
+        # 否则一走位就脱离射程、停火不动，看着像卡住了（上一版就是这么废掉走位的）
+        self.range = max(150.0, sw * 3.4)
+        # 站桩挨打不像原版玩家：贴到半个射程就侧移半步，节奏是「打一箭、退一步」
         # 两箭之间的间隔：原版 useTime 0.5 秒是「玩家手速上限」，向导 NPC 本来不射箭，
         # 0.5 秒连发在桌面上就是打靶；0.9 秒刚好是「拉弓 0.52 + 收手 0.38」，看着是一瞄一射
         self.shoot_gap = 0.9
@@ -292,6 +293,7 @@ class BattleScene:
         self.finished_at = None
         self.next_shot = 0.0
         self.kite_cd = 0.0
+        self.home_x = pet.x        # 走位围着出发位置来回，别一路退到屏幕边
         self.pending = None
 
         self.canvas.delete("all")
@@ -363,14 +365,18 @@ class BattleScene:
         if d < 1e-3:
             dx, dy, d = float(1 if self.pet.dir >= 0 else -1), 0.0, 1.0
         speed = og.v(og.ARROW_V_TOTAL, self.pet.zoom)
-        length = max(12, int(og.dist(og.ARROW_LEN, self.pet.zoom)))
+        length = max(12, int(og.dist(og.ARROW_DRAW, self.pet.zoom)))
         img = arrow_frame_aim(length, dx, dy)
         ang = int(round(math.degrees(math.atan2(dy, dx)) / 6.0)) * 6
         photo = photo_of(img, ("aim", length, ang))
-        item = self.canvas.create_image(hx - self.vl, hy - self.vt,
+        # 箭尾搭在弓心：箭整体沿飞行方向前推半个身位，否则箭的后半截会压在脸上
+        ux, uy = dx / d, dy / d
+        ax = hx + ux * length * 0.5
+        ay = hy + uy * length * 0.5
+        item = self.canvas.create_image(ax - self.vl, ay - self.vt,
                                         image=photo, anchor="center")
-        self.arrows.append({"x": hx, "y": hy,
-                            "vx": dx / d * speed, "vy": dy / d * speed,
+        self.arrows.append({"x": ax, "y": ay,
+                            "vx": ux * speed, "vy": uy * speed,
                             "item": item, "trav": 0.0})
         if self.job is None:
             self._t = time.perf_counter()
@@ -492,6 +498,14 @@ class BattleScene:
             pet.set_mode("attack", 0.52)
             self.pending = now + 0.17
 
+        # ---- 走位：史莱姆贴到半个射程就侧移半步 ----
+        # 边走边射才是原版玩家打近战怪的样子。只挪 0.85 个身位，
+        # 挪完还在射程里，所以下一箭不会断；挪太远（上一版 1.25 倍射程外撤）
+        # 史莱姆永远追不上，整场就成打靶了。
+        if not s["dead"] and can_act and now >= self.kite_cd \
+                and abs(dist) < self.range * 0.5:
+            self._kite(s, cx, now)
+
         if self.pending and now >= self.pending:
             self.pending = None
             self._shoot(s)
@@ -516,20 +530,32 @@ class BattleScene:
 
     # ---------------- 细节 ---------------- #
     def _kite(self, s, cx, now):
-        """史莱姆贴脸了，往空的一侧挪一段。"""
+        """史莱姆贴脸了，往空的一侧挪半步。
+
+        挪的距离是「0.85 个身位」，不是「射程的多少倍」：
+        前者是玩家侧移一步的量，挪完人还在射程里，射箭不中断；
+        后者会直接撤出射程，史莱姆追不上，战斗变成打靶。
+        """
         pet = self.pet
         w = pet._win_size()[0]
         left = pet.x - self.vl
         right = (self.vl + self.vw) - (pet.x + w)
         away = -1.0 if s["x"] >= cx else 1.0
-        if away < 0 and left < self.range:
+        # 那边贴着屏幕边就换一边
+        if away < 0 and left < w:
             away = 1.0
-        elif away > 0 and right < self.range:
+        elif away > 0 and right < w:
             away = -1.0
-        if pet.flee_to(pet.x + away * self.range * 1.25):
-            self.kite_cd = now + 0.55
+        # 从出发点飘太远就往回走：这一趟的落点比现在还远就不走了
+        drift = pet.x - self.home_x
+        step = away * w * 0.85
+        if abs(drift) > w * 1.3 and abs(drift + step) > abs(drift):
+            away = -away
+            step = away * w * 0.85
+        if pet.flee_to(pet.x + step):
+            self.kite_cd = now + 1.15
         else:
-            self.kite_cd = now + 0.35
+            self.kite_cd = now + 0.45
 
     def _shoot(self, s):
         hx, hy = self.pet.hand_pos()
@@ -539,13 +565,16 @@ class BattleScene:
         d = math.hypot(dx, dy) or 1.0
         speed = og.v(og.ARROW_V_TOTAL, self.pet.zoom)
         vx, vy = dx / d * speed, dy / d * speed
-        length = max(12, int(og.dist(og.ARROW_LEN, self.pet.zoom)))
+        length = max(12, int(og.dist(og.ARROW_DRAW, self.pet.zoom)))
         right = dx >= 0
         img = arrow_frame(length, right)
         photo = photo_of(img, ("arrow", length, right))
-        item = self.canvas.create_image(hx - self.vl, hy - self.vt,
+        # 箭尾搭在弓心，箭整体前推半个身位（同 shoot_at，不然后半截压在脸上）
+        ax = hx + dx / d * length * 0.5
+        ay = hy + dy / d * length * 0.5
+        item = self.canvas.create_image(ax - self.vl, ay - self.vt,
                                         image=photo, anchor="center")
-        self.arrows.append({"x": hx, "y": hy, "vx": vx, "vy": vy,
+        self.arrows.append({"x": ax, "y": ay, "vx": vx, "vy": vy,
                             "item": item, "trav": 0.0})
 
     def _step_arrows(self, dt, s):

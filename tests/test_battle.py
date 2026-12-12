@@ -64,7 +64,12 @@ def main():
     check_true("把史莱姆打死", bool(hits) and b.slime is None or not (b.slime or {}).get("hp"),
                "剩血 %s" % ((b.slime or {}).get("hp")))
     check("战斗总时长", 4.9, total, 2.6, "s", "4 箭 + 倒下 1 秒")
-    check_true("向导没被推走", drift < 40.0, "位移 %.1f px" % drift)
+
+    # 走位：贴脸就往一侧挪 0.85 个身位。挪太少等于没走，挪太多会一路退到屏幕外。
+    w = p._win_size()[0]
+    check_true("战斗中会走位", drift >= w * 0.4, "位移 %.1f px（0.85 身位=%.0f）" % (drift, w * 0.85))
+    check_true("没有退到屏幕外", drift <= w * 2.2, "位移 %.1f px" % drift)
+    info("被撞", "%d 次（走位拉开距离后基本撞不到，想让它撞就把 SLIME_HP 加上去）" % len(slaps))
 
     close(p)
 

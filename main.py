@@ -688,16 +688,21 @@ class DeskPet:
             self.dir = want
 
     def hand_pos(self):
-        """持弓那只手（也就是弓）在屏幕上的位置。
+        """持弓那只手（也就是弓心）在屏幕上的位置。
 
         直接用渲染时给弓用的那个锚点（pet_art.hand_tip），所以箭一定是从弓心射出去的；
         以前这里另写了一套 0.21 身位的偏移，箭会比弓低一截、偏一手宽。
+
+        坐标要按**立绘正方形边长**算，不能用窗口高度：立绘是 anchor="s" 贴在窗口底边，
+        上方还给气泡留了 HEADROOM，窗口比立绘高 100*zoom。之前乘的是窗口高度，
+        箭口比弓心高出约 20px（芝麻档），看着就像「从脸上射出去的」。
         """
         w, h = self._win_size()
-        ax, ay = pet_art.hand_tip(21)          # 21 就是射箭用的举弓帧
-        if self.dir < 0:
+        ax, ay = pet_art.hand_tip(pet_art.ATTACK_FRAME)
+        if self.dir > 0:                 # 原版精灵朝左，朝右时整帧镜像，手也跟着翻
             ax = 1.0 - ax
-        return self.x + ax * w, self.y + ay * h
+        top = h - w                      # 立绘顶边在窗口里的 y（立绘宽高相等）
+        return self.x + ax * w, self.y + top + ay * w
 
     def hit_by_slime(self, dx=0.0):
         """被史莱姆扑到，晃一下。"""
@@ -1613,8 +1618,9 @@ class DeskPet:
         # 吃：手从腰侧(24)抬到胸口(23)再到脸侧(22)，苹果跟着手一路上来，
         # 最后张嘴咬(19)，再用 19/0 交替表示咀嚼、停在闭嘴
         "eat":   ([24, 23, 22, 19, 0, 19, 0, 19, 0, 0], 9.0, False, _pose_none),
-        # 射箭：先从腰侧(17)抬到举弓(21)，举住等箭出去 —— 弓挂在手心，举起来才看得见
-        "attack": ([17, 21, 21, 21], 7.7, False, _pose_none),
+        # 射箭：持弓定格在胸前(22)，举 0.52 秒等箭出去。
+        # 只能用同一帧：弓的锚点按帧号查表，帧一变弓就跟着跳一格，看着像弓在抖。
+        "attack": ([22], 1.0, False, _pose_none),
         "land":  ([0] * 6, 20.0, False, _pose_land),
         "transform": ([0] * 8, 16.0, False, _pose_transform),
     }
