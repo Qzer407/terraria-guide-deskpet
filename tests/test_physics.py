@@ -51,19 +51,21 @@ def main():
     x0 = 0.0
     peak = 0.0
     t0 = time.perf_counter()
+    # 重构后史莱姆是 mobs.Mob（对象不是 dict）：feet_y / motion.air / x
     while time.perf_counter() - t0 < 9.0 and len(hops) < 3:
         p.root.update()
         time.sleep(0.004)
-        hop_h = ground - s["y"]
-        if s["air"] and not was_air:
+        air = s.motion.air
+        hop_h = ground - s.feet_y
+        if air and not was_air:
             air_t0 = time.perf_counter()
-            x0 = s["x"]
+            x0 = s.x
             peak = 0.0
-        if s["air"]:
+        if air:
             peak = max(peak, hop_h)
-        if was_air and not s["air"]:
-            hops.append((time.perf_counter() - air_t0, peak, abs(s["x"] - x0)))
-        was_air = s["air"]
+        if was_air and not air:
+            hops.append((time.perf_counter() - air_t0, peak, abs(s.x - x0)))
+        was_air = air
 
     if hops:
         durs, peaks, dxs = zip(*hops)

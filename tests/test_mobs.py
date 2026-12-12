@@ -1,0 +1,144 @@
+# -*- coding: utf-8 -*-
+"""扩展性：给一份新参数，能不能直接长出一只会动、会挨打、会掉钱的怪。
+
+这一组**不测现有怪物**，测的是「加一只怪的门槛」：只写一个 MobSpec（参数）
++ 一张素材，不改任何逻辑代码，就该能跑起来。
+
+如果哪天有人往 mobs.py 里塞「这只怪专用」的分支，这一组就会开始变形 —— 那是提醒。
+"""
+import sys
+import time
+
+from harness import ROOT, check, check_true, close, finish, info, pet, pump  # noqa: E402
+
+sys.path.insert(0, ROOT)
+
+import arena  # noqa: E402
+import guide_ai  # noqa: E402
+import mobs  # noqa: E402
+import projectile  # noqa: E402
+
+
+def _drive(p, secs, tick):
+    """按真实时间跑一会儿，每帧回调 tick(dt, now)。"""
+    last = time.perf_counter()
+    t0 = last
+    while time.perf_counter() - t0 < secs:
+        p.root.update()
+        time.sleep(0.004)
+        now = time.perf_counter()
+        dt = min(0.06, max(0.001, now - last))
+        last = now
+        tick(dt, now)
+
+
+def main():
+    p = pet()
+    p.x = 700.0
+    pump(p, 0.2)
+
+    stage = arena.Stage(p)
+    if not stage.ensure():
+        check_true("舞台能建", False)
+        close(p)
+        return
+    parts = arena.Particles(stage)
+    arrows = projectile.Arrows(stage, p)
+    ground_c = p.ground - stage.vt
+
+    # ---------- 1. 名册 ----------
+    check_true("名册里有史莱姆和宁芙", {"slime", "nymph"} <= set(mobs.SPECS),
+               "现有 %s" % sorted(mobs.SPECS))
+    check_true("运动方式可插拔", {"hop", "chase"} <= set(mobs.MOTIONS),
+               "现有 %s" % sorted(mobs.MOTIONS))
+
+    # ---------- 2. 一只从没见过的怪：只给参数 ----------
+    # 换了眼睛位置、跳得矮（4，比原版 6 矮）、站得短（rest=1 秒）、只打 2 箭就死
+    # 单位：速度是 px/tick 的**正值**（内部往上翻符号），时间是**秒**
+    demo = mobs.MobSpec(
+        key="demo_hop",
+        sprite=mobs.Sprite(mobs.asset("blue_slime.png"), 32, 22, n=1,
+                           eyes=((10, 7, 2, 3), (18, 7, 2, 3))),
+        hp=2, w_ratio=32 / 56, motion="hop",
+        params=dict(jump_v=4.0, jump_vx=1.0, rest=1.0, pace=0.5, big_every=99),
+        hit_w=0.55, hit_h=0.95, hit_dy=0.55, aim_dy=0.75,
+        drops=(("coin", 1, 1, 1.00),),
+    )
+    m = mobs.Mob(demo, p, stage, parts, p.x + 260, p.ground)
+    check_true("新怪一出场就有贴图", m.item is not None and m.w > 0, "宽 %d px" % m.w)
+
+    stat = {"air": False, "peak": 0.0}
+
+    def hop_tick(dt, now):
+        m.step(dt, now)
+        m.draw()
+        parts.step(dt, ground_c)
+        if m.motion.air:
+            stat["air"] = True
+        stat["peak"] = max(stat["peak"], p.ground - m.feet_y)
+
+    _drive(p, 3.0, hop_tick)
+    check_true("新怪按自己的参数跳", stat["air"] and stat["peak"] > 5.0,
+               "最高离地 %.1f px" % stat["peak"])
+
+    # ---------- 3. 挨箭、死亡、掉东西 ----------
+    hx, hy = p.hand_pos()
+
+    def shoot_tick(dt, now):
+        m.step(dt, now)
+        m.draw()
+        arrows.step(dt, [] if m.dead else [m], p.ground)
+        parts.step(dt, ground_c)
+
+    for _ in range(4):
+        if m.dead:
+            break
+        arrows.shoot_at(hx, hy, m.x, m.aim_y())
+        _drive(p, 0.40, shoot_tick)
+    check_true("新怪能挨箭打死", m.dead, "剩血 %d / %d" % (m.hp, demo.hp))
+
+    loot0 = len(p.loot)
+    _drive(p, demo.die_total + 0.3, shoot_tick)
+    check_true("新怪死了会掉东西", len(p.loot) > loot0,
+               "%d -> %d 件" % (loot0, len(p.loot)))
+    check_true("新怪收场后会被判为走完", m.gone(time.perf_counter()))
+
+    # ---------- 4. 走路的怪 ----------
+    walker = mobs.MobSpec(
+        key="demo_walk",
+        sprite=mobs.Sprite(mobs.asset("nymph_sheet.png"), 38, 56, n=14, foot_pad=2),
+        hp=3, w_ratio=38 / 56, motion="chase",
+        params=dict(vmax=2, stride=1.15, frames=14),
+    )
+    w2 = mobs.Mob(walker, p, stage, parts, p.x + 320, p.ground)
+    cx = p.x + p._win_size()[0] / 2.0
+    d0 = abs(w2.x - cx)
+
+    def walk_tick(dt, now):
+        w2.step(dt, now)
+        w2.draw()
+
+    _drive(p, 1.2, walk_tick)
+    d1 = abs(w2.x - cx)
+    check_true("走路的怪会自己靠近", d1 < d0 - 40,
+               "%.0f -> %.0f px" % (d0, d1))
+
+    # ---------- 5. 向导那只手对所有怪都通用 ----------
+    ai = guide_ai.GuideFighter(p, arrows, shoot_gap=0.5)
+    ai.range = 400.0
+    ai.reset()
+    ai.tick(time.perf_counter(), w2)
+    check_true("向导对任意怪都能开火", ai.pending is not None)
+
+    ai.reset()
+    p.takeover = True
+    ai.tick(time.perf_counter(), w2)
+    check_true("接管时向导绝不自动开火", ai.pending is None)
+    p.takeover = False
+
+    info("新怪", "只写了一条 MobSpec，没改任何逻辑代码")
+    close(p)
+
+
+main()
+sys.exit(finish())

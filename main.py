@@ -673,6 +673,15 @@ class DeskPet:
     def now(self):
         return time.perf_counter()
 
+    @property
+    def scene(self):
+        """当前在打的那一层：宁芙事件优先，否则史莱姆场。
+
+        接管时点左键射箭要射在**正在用**的那一层的画布上，
+        以前写死 `self.battle.shoot_at`，宁芙战里射出去的箭画在另一层，打不到她。
+        """
+        return self.event if self.event.active else self.battle
+
     def _speed(self):
         """像素/秒。走速取原版城镇 NPC 的上限：1 px/tick = 225*zoom px/s。
 
@@ -1278,7 +1287,7 @@ class DeskPet:
         self.dir = 1 if tx > self.x + w / 2 else -1
         self.attack_until = now + og.BOW_USE
         hx, hy = self.hand_pos()
-        self.battle.shoot_at(hx, hy, tx, ty)
+        self.scene.shoot_at(hx, hy, tx, ty)
 
     def _tick_takeover(self, t, dt, ground_y):
         w, h = self._win_size()

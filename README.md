@@ -123,22 +123,31 @@
 desktoppet/
 ├─ main.py                     窗口 / 状态机 / 菜单 / 粒子 / 存档
 ├─ original.py                 原版数值层（移动 / 跳跃 / 重力 / 弓箭常量 + 换算）
-├─ battle.py                   史莱姆战斗事件（全屏透明战斗层）
-├─ nymph.py                    迷失女孩 → 宁芙事件
+├─ arena.py                    全屏透明穿透层 + 粒子（所有战斗共用一层）
+├─ projectile.py               木箭：飞行 / 重力 / 命中回调
+├─ guide_ai.py                 向导的手：射程 / 射速 / 走位 / 接管闭嘴
+├─ mobs.py                     怪物骨架 + 名册（★ 加新怪只改这里）
+├─ battle.py                   史莱姆上门的剧本
+├─ nymph.py                    迷失女孩 → 宁芙的剧本
 ├─ pet_art.py                  精灵帧渲染（镜像/挤压/旋转）+ 苹果/光点
 ├─ input_hook.py               接管操控用的全局键盘 / 鼠标旁听
 ├─ assets/source/guide_official.png   原版精灵表（40×56 × 26 帧）
 ├─ assets/source/blue_slime.png       原版蓝史莱姆身体（32×22）
+├─ assets/source/lost_girl_sheet.png  原版迷失女孩（20×46 × 7 帧）
+├─ assets/source/nymph_sheet.png      原版宁芙（38×56 × 14 帧）
 ├─ assets/source/apple.png            原版苹果图标（24×26，投喂用）
 ├─ assets/source/copper_coin.png      原版铜币图标（12×12，战利品）
 ├─ assets/source/wooden_arrow.png     原版木箭（14×32）
 ├─ assets/source/Guide.svg     官方矢量版（备用，可任意放大）
-├─ docs/                       预览图：动作 / 尺寸 / 配色 / 战斗演示 / 走跑挥手动图
+├─ docs/                       预览图 + 原版数值对照 + 怪物接入指南
 ├─ tests/                      离屏测试（改完数值不用重启桌宠，见 tests/README.md）
 ├─ tools/                      开发辅助脚本（帧预览、抠图）
 ├─ 启动向导桌宠.vbs            静默启动
 └─ 调试启动.bat                带控制台的启动
 ```
+
+分层就一句话：**怪长什么样、多硬、怎么动 → `mobs.py`；什么时候出场 → 剧本文件；
+向导怎么打 → `guide_ai.py`。** 加一只新怪的完整步骤见 `docs/怪物接入指南.md`。
 
 ## 换形象 / 调手感
 
@@ -147,7 +156,8 @@ desktoppet/
 - **调幅度**：各 `_pose_*` 函数里的 `squash`（挤压）、`legs`（跳起）、`curl`（蜷缩）、`roll`（翻滚）、`flip`（镜像）。
 - **改战斗**：跳跃节奏、起跳速度、血量已经搬到 `original.py`（原版 AI_001_Slimes 的 -6/-8、2 秒/3.33 秒间隔）；`battle.py` 里剩下的是 `SLIME_PACE`（只压「站着攒劲」的时间，0.35 = 站 0.7 秒）、走位（`_kite`：进到 0.3 个射程往一侧挪 0.55 身位，散步速度）和 `SLIME_HP`；事件间隔改 `main.py` 顶部的 `BATTLE_FIRST`（首次 10~25 秒）和 `BATTLE_GAP`（之后 40~100 秒）。
 - **改拾取**：`main.py` 顶部 `PICKUP_REACH`（走到几个身位才吸，默认 0.55）、`PICKUP_FLY`（飞行时长 0.12~0.28 秒）、`PICKUP_HOLD`（到手攥多久，0.1 秒）。
-- **改宁芙**：`nymph.py` 顶部 `TRIGGER`（变身线 250×ui，向导走进去就变）、`SHOOT_GAP`（0.9 秒一箭）、`HP`（5 箭）；还手射程和走位幅度在 `_tick_fight` 里（`max(150, w*1.9)`、`w*0.55`，和 `battle._kite` 对齐）。向导走向女孩靠 `main.walk_to()`，走位、凑近都是它。
+- **改宁芙**：`nymph.py` 顶部 `TRIGGER`（变身线 250×ui，向导走进去就变）、`SHOOT_GAP`（0.9 秒一箭）；宁芙本身的血量、速度、命中盒、掉落全在 `mobs.SPECS["nymph"]`。还手射程和走位幅度在 `guide_ai`（`max(150, w*1.9)`、`w*0.55`）。
+- **加新怪**：`mobs.py` 末尾 `SPECS` 加一条 `MobSpec`（素材 + 参数），再写个出场剧本。完整 checklist 见 `docs/怪物接入指南.md`，跑 `tests\test_mobs.py` 验通。
 - **改持弓姿势**：`pet_art.ATTACK_FRAME`（现在 22：握拳在胸前，脸和站立帧逐像素一致）+ `pet_art.HAND_OVERRIDE`（弓心位置，默认按肤色自动找）。弓长 `BOW_SRC_H` 28、箭长 `original.ARROW_DRAW` 22，改完跑 `tests\test_aim.py` 看有没有压到脸。
 - **改数值**：所有「原版是多少」都在 `original.py`，改那里等于改整个桌面的物理；换算公式与出处见 `docs/原版数值对照.md`。
 - **改完怎么验**：跑 `python tests\run_all.py`。用例建的是离屏实例，不碰你正在用的那只，也不写存档；详见 `tests/README.md`。

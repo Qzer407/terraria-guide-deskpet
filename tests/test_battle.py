@@ -13,6 +13,9 @@ from harness import ROOT, check, check_true, close, finish, info, pet, pump  # n
 
 sys.path.insert(0, ROOT)
 
+import mobs  # noqa: E402
+import projectile  # noqa: E402
+
 
 def main():
     p = pet()
@@ -23,47 +26,55 @@ def main():
     shots = []
     hits = []
     slaps = []
-    orig_shoot, orig_dmg, orig_hit = b._shoot, b._damage, p.hit_by_slime
+    # 重构后箭和命中都收进了通用层，spy 打在类上，实例照常走原逻辑
+    orig_shoot = projectile.Arrows.shoot_at
+    orig_hit = mobs.Mob.on_hit
 
-    def spy_shoot(s):
+    def spy_shoot(self, hx, hy, tx, ty):
         shots.append(time.perf_counter())
-        return orig_shoot(s)
+        return orig_shoot(self, hx, hy, tx, ty)
 
-    def spy_dmg(s, x, y):
+    def spy_hit(self, x, y):
         hits.append(time.perf_counter())
-        return orig_dmg(s, x, y)
+        return orig_hit(self, x, y)
 
-    def spy_hit(dist):
+    def spy_slap(dist):
         slaps.append(time.perf_counter())
-        return orig_hit(dist)
+        return orig_slap(dist)
 
-    b._shoot, b._damage, p.hit_by_slime = spy_shoot, spy_dmg, spy_hit
+    orig_slap = p.hit_by_slime
+    projectile.Arrows.shoot_at = spy_shoot
+    mobs.Mob.on_hit = spy_hit
+    p.hit_by_slime = spy_slap
 
-    # 走位：位移量会被「被撞到」打断，不稳定，所以直接数 flee_to 成功调用了几次
+    # 走位：位移量会被「被撞到」打断，不稳定，所以直接数 walk_to 成功调用了几次
+    # （走位、凑近都走 walk_to；这一场里只有走位会调它）
     kites = []
-    orig_flee = p.flee_to
+    orig_walk = p.walk_to
 
-    def spy_flee(tx):
-        ok = orig_flee(tx)
+    def spy_walk(tx, min_gap=24.0):
+        ok = orig_walk(tx, min_gap)
         if ok:
             kites.append(tx)
         return ok
-    p.flee_to = spy_flee
+    p.walk_to = spy_walk
 
     x_at_start = p.x
     t0 = time.perf_counter()
     b.start()
-    dist0 = abs(b.slime["x"] - (p.x + p._win_size()[0] / 2))
+    dist0 = abs(b.mob.x - (p.x + p._win_size()[0] / 2))
     while b.active and time.perf_counter() - t0 < 25.0:
         p.root.update()
         time.sleep(0.004)
     total = time.perf_counter() - t0
     drift = abs(p.x - x_at_start)
 
-    b._shoot, b._damage, p.hit_by_slime = orig_shoot, orig_dmg, orig_hit
-    p.flee_to = orig_flee
+    projectile.Arrows.shoot_at = orig_shoot
+    mobs.Mob.on_hit = orig_hit
+    p.hit_by_slime = orig_slap
+    p.walk_to = orig_walk
 
-    info("出场距离", "%.0f px（射程 %.0f）" % (dist0, b.range))
+    info("出场距离", "%.0f px（射程 %.0f）" % (dist0, b.ai.range))
     info("开火次数", "%d  命中 %d  撞到向导 %d 次" % (len(shots), len(hits), len(slaps)))
     if len(shots) > 1:
         gaps = sorted(b - a for a, b in zip(shots, shots[1:]))
@@ -73,8 +84,8 @@ def main():
     else:
         check_true("至少开两枪", False, "只开了 %d 枪" % len(shots))
 
-    check_true("把史莱姆打死", bool(hits) and b.slime is None or not (b.slime or {}).get("hp"),
-               "剩血 %s" % ((b.slime or {}).get("hp")))
+    dead = b.mob is None or b.mob.dead
+    check_true("把史莱姆打死", len(hits) > 0 and dead, "剩血 %s" % (b.mob.hp if b.mob else "已收场"))
     check("战斗总时长", 4.9, total, 2.6, "s", "4 箭 + 倒下 1 秒")
 
     # 走位：贴脸就往一侧挪 0.55 个身位，散步速度（0.6 秒走完）。

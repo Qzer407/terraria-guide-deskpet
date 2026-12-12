@@ -17,6 +17,7 @@ CASES = [
     ("战斗节奏", "test_battle.py"),
     ("拾取", "test_loot.py"),
     ("迷失女孩", "test_nymph.py"),
+    ("加新怪", "test_mobs.py"),
 ]
 
 
