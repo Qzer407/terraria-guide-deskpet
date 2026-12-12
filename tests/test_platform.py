@@ -16,14 +16,14 @@ from harness import ROOT, check, check_true, close, finish, pet, pump  # noqa: E
 
 sys.path.insert(0, ROOT)
 
-from deskpet import app as appmod  # noqa: E402
+from deskpet import win32 as win32mod  # noqa: E402
 from deskpet import mobs  # noqa: E402
 
 FAKE_A = 700001          # 假窗口句柄：真机不一定有，行为只认 window_rect 的返回
 FAKE_B = 700002
 PLAT_A = (200, 500, 900, 540)
 PLAT_B = (200, 300, 900, 340)
-REAL_WINDOW_RECT = appmod.window_rect
+REAL_WINDOW_RECT = win32mod.window_rect
 
 
 def main():
@@ -37,7 +37,7 @@ def main():
           "两值都该是 %s" % p.ground)
 
     # --- 2. 站平台上，脚线就是平台顶边 ---
-    appmod.window_rect = lambda hwnd: PLAT_A if hwnd == FAKE_A else None
+    win32mod.window_rect = lambda hwnd: PLAT_A if hwnd == FAKE_A else None
     p.perch = {"hwnd": FAKE_A, "rect": PLAT_A, "until": time.time() + 60}
     check("站平台上脚线=顶边", PLAT_A[1], p.stand_feet(), 0.01, "px")
     p.perch = None
@@ -53,7 +53,7 @@ def main():
     check("没平台时怪瞄准回地面", p.ground, feet, 0.01, "px")
 
     # --- 4. 下落跨过下面的顶边：踩住，不要穿过去 ---
-    appmod.window_rect = lambda hwnd: {FAKE_A: PLAT_A, FAKE_B: PLAT_B}.get(hwnd)
+    win32mod.window_rect = lambda hwnd: {FAKE_A: PLAT_A, FAKE_B: PLAT_B}.get(hwnd)
     p.x = 300.0
     p.perch = None
     p._perch_candidates = lambda: [(FAKE_B, PLAT_B)]
@@ -87,7 +87,7 @@ def main():
     p.loot.clear()
 
     # --- 8. 拖动时怪不消失（以前 slime._step 直接 stop 整场戏） ---
-    appmod.window_rect = REAL_WINDOW_RECT
+    win32mod.window_rect = REAL_WINDOW_RECT
     p.perch = None
     b = p.battle
     b.start()
@@ -111,7 +111,7 @@ def main():
     b.stop()
 
     # --- 9. 按 S 下来：不能落一帧又被同一块平台接住 ---
-    appmod.window_rect = lambda hwnd: PLAT_A if hwnd == FAKE_A else None
+    win32mod.window_rect = lambda hwnd: PLAT_A if hwnd == FAKE_A else None
     p._perch_candidates = lambda: []
     p.perch = {"hwnd": FAKE_A, "rect": PLAT_A, "until": time.time() + 60}
     p.x = 300.0
@@ -133,7 +133,7 @@ def main():
     check("按 S 落到地面不回弹", p._ground_y(), p.y, 6.0, "px",
           "mode=%s" % p.mode)
     p.takeover = False
-    appmod.window_rect = REAL_WINDOW_RECT
+    win32mod.window_rect = REAL_WINDOW_RECT
 
     # --- 10. 跳过界落到平台：以前只在落回原地那一帧问一次，永远判不到 ---
     from deskpet import config as og     # noqa: E402
@@ -141,7 +141,7 @@ def main():
     p.y = float(p._ground_y())
     top_j = p.stand_feet() - 14.0      # 只有 14px 高：跳高（约 20px）之内，一定够得着
     PLAT_J = (200, int(top_j), 900, int(top_j + 40))
-    appmod.window_rect = lambda hwnd: PLAT_J if hwnd == FAKE_A else None
+    win32mod.window_rect = lambda hwnd: PLAT_J if hwnd == FAKE_A else None
     p._perch_candidates = lambda: [(FAKE_A, PLAT_J)]
     p._start_jump()
     t3 = time.perf_counter()

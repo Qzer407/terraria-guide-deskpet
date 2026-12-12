@@ -1,0 +1,230 @@
+# -*- coding: utf-8 -*-
+"""精灵视图：把原版精灵表按状态烘焙成一组 Tk 图片，每帧挑一张贴到画布上。
+
+从 DeskPet 里搬出来的第三块。搬的理由很实际：帧表（CLIPS）、姿态函数、烘焙缓存
+（clips 字典）是一套完整的机制，却和窗口、物理、寻找平台写在一起；而且
+「张嘴帧只有 eat 能用」这条规则被写错过三次，得让它和帧表待在一起。
+
+约定：
+* 原版精灵朝左；朝右走时 `flip=True` 镜像整张图。
+* 稳态零渲染：一个（动作, 配色, 缩放, 朝向）只烘焙一次，之后只是换 itemconfig 的图。
+* 待机只用帧 0：帧 1 是迈步姿势，混进去会每 1.6 秒闪一下腿，像原地抽搐。
+"""
+from __future__ import annotations
+
+import math
+import time
+
+from PIL import Image, ImageTk
+
+import deskpet.art as pet_art
+from deskpet.loot import PICKUP_CLIP, PICKUP_FPS
+from deskpet.win32 import KEY_RGB
+
+
+# --------------------------------------------------------------------------- #
+# 姿态：原帧上叠的几何变换
+# --------------------------------------------------------------------------- #
+def pose_none(i, n):
+    return {}
+
+
+def pose_sleep(i, n):
+    ph = 2 * math.pi * i / n
+    return dict(squash=0.86 + 0.015 * math.sin(ph))
+
+
+def pose_curl(i, n):
+    ph = 2 * math.pi * i / n
+    return dict(curl=1.0, squash=0.88 + 0.035 * math.sin(2 * ph))
+
+
+def pose_roll(i, n):
+    return dict(roll=360.0 * i / n)
+
+
+def pose_turn(i, n):
+    k = i / max(1, n - 1)
+    jump = math.sin(math.pi * k)
+    return dict(squash=1.0 + 0.05 * jump, legs=3.2 * jump)
+
+
+def pose_jump(i, n):
+    # 腾空时人拉长一点，落地压缩交给 land
+    return dict(squash=1.07, legs=0.0)
+
+
+def pose_drag(i, n):
+    ph = 2 * math.pi * i / n
+    return dict(hold=True, legs=0.7 * abs(math.sin(ph)))
+
+
+def pose_fall(i, n):
+    # 越掉越拉长、脚往上收一点、身体轻微歪：一眼看得出是在空中掉，
+    # 而不是一张站着的图被人往下搬
+    k = i / max(1, n - 1)
+    return dict(squash=1.0 + 0.16 * k, legs=1.2 * k, lean=3.5 * k)
+
+
+def pose_land(i, n):
+    k = i / max(1, n - 1)
+    return dict(squash=0.84 + 0.16 * k)
+
+
+def pose_transform(i, n):
+    return dict(squash=1 + 0.13 * math.sin(math.pi * i / max(1, n - 1)))
+
+
+# eat 序列到这一步（张嘴帧 19）咬下去，苹果该消失了
+EAT_BITE = 3
+
+# 精灵表里唯一一张「张嘴」的帧。只有吃苹果能用到它：别的动作（挥手、庆祝、
+# 摸头）一旦停在这一帧，看着就是「嘴里在嚼、手上却没东西」，用户已经报过三次。
+MOUTH_FRAME = 19
+
+# mode: (帧序列, fps, 是否循环, pose 函数)
+# 帧号对应原版精灵表：0-1 站立 / 2-13 行走 / 14-19 挥手 / 20-25 伸手
+CLIPS = {
+    "idle":  ([0], 1.0, True, pose_none),
+    "walk":  (list(range(2, 14)), 12.0, True, pose_none),
+    "run":   (list(range(2, 14)), 20.0, True, pose_none),
+    "turn":  ([0] * 8, 13.0, False, pose_turn),
+    "jump":  ([0], 8.0, True, pose_jump),
+    "curl":  ([0, 1] * 4, 3.0, True, pose_curl),
+    "roll":  ([0] * 12, 18.0, True, pose_roll),
+    "sleep": ([0], 1.5, True, pose_sleep),
+    "drag":  ([0, 1] * 4, 8.0, True, pose_drag),
+    # 掉落用一条不循环的短序列：越掉越拉长，停在空中那段就一直保持拉长
+    "fall":  ([0] * 6, 9.0, False, pose_fall),
+    "pet":   ([14, 15, 16, 17, 18, 17], 9.0, False, pose_none),
+    # 吃：手从腰侧(24)抬到胸口(23)再到脸侧(22)，苹果跟着手一路上来，
+    # 最后张嘴咬(19)，再用 19/0 交替表示咀嚼、停在闭嘴
+    "eat":   ([24, 23, 22, 19, 0, 19, 0, 19, 0, 0], 9.0, False, pose_none),
+    # 射箭：持弓定格在胸前(22)，举 0.52 秒等箭出去。
+    # 只能用同一帧：弓的锚点按帧号查表，帧一变弓就跟着跳一格，看着像弓在抖。
+    "attack": ([22], 1.0, False, pose_none),
+    # 捡东西：伸手 → 抬 → 抓 → 收。飞行时长按 PICKUP_GRAB 那一帧倒推，
+    # 所以「东西进手」和「手抬到位」是同一帧（改帧率/帧号见 loot.py 顶部常量）
+    "pickup": (list(PICKUP_CLIP), PICKUP_FPS, False, pose_none),
+    "land":  ([0] * 6, 20.0, False, pose_land),
+    "transform": ([0] * 8, 16.0, False, pose_transform),
+}
+
+IDLE_POSE = dict(squash=1.0, lean=0.0, legs=0.0)
+HOVER_POSE = dict(squash=1.02, lean=0.0, legs=0.0)
+
+
+def to_photo(img: Image.Image) -> Image.Image:
+    """把带透明通道的图压到透明色底上（Tk 不认 alpha，靠色键抠洞）。"""
+    base = Image.new("RGBA", img.size, KEY_RGB + (255,))
+    base.alpha_composite(img)
+    return base.convert("RGB")
+
+
+class SpriteView:
+    """精灵帧的烘焙缓存 + 画布上那一张图。
+
+    缓存键带上配色 / 缩放 / 朝向：换配色、改大小、转身各是一套图，互不串味。
+    """
+
+    def __init__(self, pet):
+        self.pet = pet
+        self.clips = {}         # key -> (frames, fps, loop) 或单张 PhotoImage
+        self.item = None        # 画布上立绘那张 item
+        self.photo = None       # 当前显示的那张（用来判断要不要 itemconfig）
+        self.food_item = None   # 吃苹果时嘴边那个苹果
+
+    # ---------------- 烘焙 ---------------- #
+    def bake(self, frame_index, pose):
+        pet = self.pet
+        size = pet._win_size()[0]
+        return ImageTk.PhotoImage(
+            to_photo(pet_art.render(form=pet.form, frame_index=frame_index,
+                                    size=size, **pose)))
+
+    def clip(self, mode):
+        """取（必要时先烘焙）某个动作的一组帧。"""
+        pet = self.pet
+        right = pet.dir > 0          # 原版精灵朝左，向右走时镜像
+        key = ("clip", mode, pet.form, round(pet.zoom, 3), right)
+        got = self.clips.get(key)
+        if got is None:
+            seq, fps, loop, poser = CLIPS[mode]
+            frames = []
+            for i, idx in enumerate(seq):
+                pose = dict(flip=right)
+                pose.update(poser(i, len(seq)))
+                if mode == "attack":
+                    pose["bow"] = True     # 抬手射箭时手上要有弓
+                frames.append(self.bake(idx, pose))
+            got = (frames, fps, loop)
+            self.clips[key] = got
+        return got
+
+    def single(self, name, pose):
+        pet = self.pet
+        key = (name, pet.form, round(pet.zoom, 3), pet.dir > 0)
+        img = self.clips.get(key)
+        if img is None:
+            img = self.bake(0, dict(pose, flip=pet.dir > 0))
+            self.clips[key] = img
+        return img
+
+    def clip_pos(self, t, mode=None):
+        """当前动作播到第几个（列表下标）。**只在这里算，别的地方别重写公式。**"""
+        pet = self.pet
+        m = mode or (pet.mode if pet.mode in CLIPS else "idle")
+        if m not in CLIPS:
+            m = "idle"
+        seq, fps, loop, _poser = CLIPS[m]
+        idx = int((t - pet.mode_t0) * fps)
+        return idx % len(seq) if loop else min(idx, len(seq) - 1)
+
+    def frame_for(self, t):
+        """当前应显示的帧。"""
+        pet = self.pet
+        m = pet.mode
+        if m not in CLIPS:
+            m = "idle"
+        # 悬停要持续一小会儿才算，否则窗口自己移动时鼠标在边缘反复进出，
+        # 帧会在 hover 和 idle 之间来回跳，看着像抽搐
+        if (pet.hover and m == "idle" and not pet.dragging
+                and time.time() - pet.hover_since > 0.15):
+            return self.single("hover", HOVER_POSE)
+        frames, fps, loop = self.clip(m)
+        return frames[self.clip_pos(t, m)]
+
+    def prebake(self, modes=None):
+        """空闲时把其余动画帧烘焙好，避免切换状态时卡一下。"""
+        pet = self.pet
+        modes = list(modes if modes is not None else
+                     [m for m in CLIPS if ("clip", m, round(pet.zoom, 3)) not in self.clips])
+        if not modes:
+            return
+        self.clip(modes[0])
+        pet.root.after(120, lambda: self.prebake(modes[1:]))
+
+    # ---------------- 贴到画布 ---------------- #
+    def draw(self, t):
+        """每帧一次：把该显示的那张立绘贴上去，并把它上面的东西重新提上一层。
+
+        立绘是后建的会盖住先建的苹果 / 手里那件，所以换图之后要再 tag_raise 一次。
+        """
+        pet = self.pet
+        w, h = pet._win_size()
+        photo = self.frame_for(t)
+        if self.item is None:
+            self.item = pet.canvas.create_image(w / 2, h, image=photo, anchor="s")
+            self._raise_overlays()
+        if photo is not self.photo:
+            pet.canvas.itemconfig(self.item, image=photo)
+            pet.canvas.coords(self.item, w / 2, h)
+            self.photo = photo
+            self._raise_overlays()
+
+    def _raise_overlays(self):
+        pet = self.pet
+        if self.food_item:
+            pet.canvas.tag_raise(self.food_item)
+        if pet.loot_sys.hand_item:
+            pet.canvas.tag_raise(pet.loot_sys.hand_item)

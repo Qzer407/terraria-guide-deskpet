@@ -13,7 +13,6 @@
 """
 from __future__ import annotations
 
-import ctypes
 import json
 import math
 import os
@@ -23,21 +22,21 @@ import time
 import tkinter as tk
 from tkinter import messagebox
 
-from PIL import Image, ImageFont, ImageTk
+from PIL import ImageFont, ImageTk
 
 import deskpet.config as og
 import deskpet.input_hook as input_hook
 import deskpet.art as pet_art
-from deskpet import loot, scenes
+import deskpet.win32 as win32
+from deskpet import loot, perch, scenes, sprite
 from deskpet.body import fall_step, is_airborne, jump_step, jump_takeoff
 from deskpet.loot import (LOOT_LIFE, LOOT_MAX, PICKUP_ARM, PICKUP_CLIP,
                           PICKUP_FLY, PICKUP_FPS, PICKUP_GRAB, PICKUP_REACH,
                           PICKUP_TAKE)
 from deskpet.scenes import nymph, slime as battle
-from deskpet.win32 import (KEY, KEY_RGB, cursor_pos, enable_dpi_awareness,
+from deskpet.win32 import (KEY, cursor_pos, enable_dpi_awareness,
                            foreground_window, make_noactivate, single_instance,
-                           virtual_screen, window_rect, window_under_cursor,
-                           work_area)
+                           virtual_screen, window_rect, work_area)
 
 # 测试和工具脚本一直按 `from deskpet.app import PICKUP_CLIP` 这么用，
 # 这些名字只是从各子系统重新导出，本模块内部不再自己算第二份。
@@ -181,9 +180,7 @@ class DeskPet:
         self.form = pet_art.LEGACY_FORMS.get(form, form)
         if self.form not in pet_art.FORMS:
             self.form = "ash"
-        self.sprite_item = None
-        self.sprite_photo = None
-        self.clips = {}
+        self.sprite = sprite.SpriteView(self)
         self.particles = []
         self.food_item = None
         self._click_job = None
@@ -192,6 +189,7 @@ class DeskPet:
         # 掉落物：史莱姆死后掉在地上的铜币 / 凝胶，向导会自己走过去捡
         # （账本和拾取动画都在 deskpet/loot.py）
         self.loot_sys = loot.LootSystem(self)
+        self.perch_sys = perch.PerchSystem(self)
         self.coins = int(state.get("coins", 0))
 
         # 站到窗口标题栏上：perch 是当前站着的窗口，_hop 是一次跳跃的插值
@@ -208,7 +206,6 @@ class DeskPet:
         self.next_shot = 0.0
         self._jump_queued = False
         self._down_queued = False    # 接管时按 S：从平台上下去
-        self._ignore_land = None     # (hwnd, 顶边, 截止时间)：刚按 S 下来的那块平台
         self._click = None
         self.hook = input_hook.InputHook(self._on_key, self._on_click)
 
@@ -265,7 +262,7 @@ class DeskPet:
         跳跃、下坠、走路都得用这个，不然一站在窗口上跳一下就会掉到屏幕底下。
         """
         if self.perch is not None:
-            rect = window_rect(self.perch["hwnd"])
+            rect = win32.window_rect(self.perch["hwnd"])
             if rect is not None:
                 return float(rect[1] - self._win_size()[1])
         return float(self._ground_y())
@@ -278,50 +275,6 @@ class DeskPet:
         """
         return self._stand_y() + self._win_size()[1]
 
-    def _try_land_platform(self, prev_feet, feet):
-        """这一帧下落有没有跨过某条能站的顶边（窗口标题栏 / 任务栏）。
-
-        以前只有「当前 perch」和「地面」两条落脚线：从任务栏往上一跳，
-        会直接穿过下面的窗口掉回桌面 —— 明明那块标题栏是可以站的。
-        跨过就踩上去，返回 True。
-        """
-        cx = self.x + self._win_size()[0] / 2.0
-        # 刚从这块平台上按 S 下来：脚正好贴着它的顶边，不排除掉的话
-        # 下一帧就会被判成「又踩住了」，人原地不动、只在原地冒灰
-        skip = None
-        ig = self._ignore_land
-        if ig is not None:
-            if time.time() > ig[2]:
-                self._ignore_land = None
-            elif prev_feet <= ig[1] + 2.0:
-                skip = ig[0]
-            else:
-                self._ignore_land = None
-        best = None
-        for hwnd, (l, tt, r, b) in self._perch_candidates():
-            if self.perch and hwnd == self.perch["hwnd"]:
-                continue
-            if hwnd == skip:
-                continue
-            if not (l <= cx <= r):
-                continue
-            if prev_feet - 1.0 <= tt <= feet:
-                if best is None or tt < best[1]:
-                    best = (hwnd, tt, (l, tt, r, b))
-        if best is None:
-            return False
-        hwnd, tt, rect = best
-        h = self._win_size()[1]
-        self._ignore_land = None            # 踩到别处了，刚离开的那块不用再记
-        self.perch = {"hwnd": hwnd, "rect": rect,
-                      "until": time.time() + random.uniform(25, 55)}
-        self.y = float(tt - h)
-        self.vy = 0.0
-        self.jz = 0.0
-        self.jv = 0.0
-        self._place()
-        self.spawn_dust(3)
-        return True
 
     # ------------------------------------------------------------------ #
     # 菜单与事件
@@ -442,7 +395,7 @@ class DeskPet:
     def on_menu(self, event):
         # 菜单一弹出来，前台窗口可能就变成自己了；先把它记下来，菜单里的
         # 「跳上窗口」才有目标可站
-        self._fg_before_menu = foreground_window()
+        self.perch_sys.fg_before_menu = foreground_window()
         # 菜单往下、往右挪一点，张开时光标不会正好压在第一个菜单项上，
         # 免得“点一下想关掉菜单”反而选中了「配色」「大小」。
         try:
@@ -500,7 +453,7 @@ class DeskPet:
         # 拖着它的时候别把它从窗口上摘下来：只要还落在这个窗口上方，就掉回窗口顶边；
         # 拖远了才当真掉到地面
         if self.perch is not None:
-            rect = window_rect(self.perch["hwnd"])
+            rect = win32.window_rect(self.perch["hwnd"])
             if not rect or not (rect[0] - 40 <= self.x + w / 2 <= rect[2] + 40) \
                     or not (rect[1] - 420 <= feet <= rect[1] + 80):
                 self.perch = None
@@ -667,313 +620,52 @@ class DeskPet:
         return any(x in k for x in (input_hook.VK_A, input_hook.VK_D,
                                     input_hook.VK_LEFT, input_hook.VK_RIGHT))
 
-    # ---------------- 站到窗口标题栏 ----------------
-    def _own_hwnds(self):
-        """自己和掉落物、战斗层的窗口句柄，判断前台窗口时要排掉。"""
-        own = set()
-        try:
-            own.add(int(self.root.winfo_id()))
-            own.add(int(self.root.frame(), 16))
-        except Exception:
-            pass
-        for dot in self.loot:
-            try:
-                own.add(dot.win.winfo_id())
-            except Exception:
-                pass
-        try:
-            if getattr(self.battle, "win", None) is not None:
-                own.add(self.battle.win.winfo_id())
-        except Exception:
-            pass
-        try:
-            if getattr(self.event, "win", None) is not None:
-                own.add(self.event.win.winfo_id())
-        except Exception:
-            pass
-        return own
-
+    # ---------------- 站到窗口标题栏（实现在 perch.py） ---------------- #
     def _body_h(self):
         """角色本体（不含头顶那块留白）在屏幕上的高度，判断「顶边上方放不放得下」。"""
         return PET_BASE * self.zoom * 0.875
-
-    def _covered_at(self, hwnd, x, y):
-        """屏幕点 (x, y) 上最上层的窗口是不是别人（自己家的窗口不算遮挡）。
-
-        用 WindowFromPoint 取命中窗口再归一化到顶层：点击穿透的透明像素会自动落到下面那层，
-        所以「窗口被另一个窗口盖住」这件事能直接问出来。自己进程的窗口（桌宠本体、菜单、
-        掉落物、战斗层、弹窗）一律不算遮挡，否则右键菜单一压在目标标题栏上就全废了。
-        """
-        try:
-            import ctypes.wintypes as wt
-            u = ctypes.windll.user32
-            hit = u.WindowFromPoint(wt.POINT(int(x), int(y)))
-            if not hit:
-                return False
-            GA_ROOT = 2
-            root = u.GetAncestor(hit, GA_ROOT) or hit
-            if root == hwnd:
-                return False
-            if root in self._own_hwnds():
-                return False
-            pid = ctypes.c_ulong(0)
-            u.GetWindowThreadProcessId(root, ctypes.byref(pid))
-            return pid.value != os.getpid()
-        except Exception:
-            return False
-
-    def _perchable(self, hwnd):
-        """这个窗口能不能站：可见、没最小化、有标题、够大、顶边在屏幕上、标题栏没被盖住。
-
-        例外是 Windows 任务栏（Shell_TrayWnd）：它没有标题、贴在屏幕边上，
-        普通窗口那几条筛子都不适用，但它顶上那条边正好能站人。
-        """
-        if not hwnd:
-            return None
-        try:
-            if hwnd in self._own_hwnds():
-                return None
-            u = ctypes.windll.user32
-            if not u.IsWindowVisible(hwnd) or u.IsIconic(hwnd):
-                return None
-            GA_ROOT = 2
-            if (u.GetAncestor(hwnd, GA_ROOT) or hwnd) != hwnd:
-                return None
-            cls = ctypes.create_unicode_buffer(128)
-            u.GetClassNameW(hwnd, cls, 128)
-            rect = window_rect(hwnd)
-            if rect is None:
-                return None
-            l, t, r, b = rect
-            if cls.value == "Shell_TrayWnd":
-                # 任务栏：横着的一条，够长就算；顶边在屏幕中部以下才有地方站
-                if r - l < 320 or b - t < 20:
-                    return None
-                vl, vt, vr, vb = virtual_screen()
-                if t - self._body_h() < vt + 2:
-                    return None          # 任务栏贴在屏幕上沿，站不下整只人
-                return hwnd, rect
-            if cls.value in ("Progman", "WorkerW",
-                             "Windows.UI.Core.CoreWindow"):
-                return None
-            if u.GetWindowTextLengthW(hwnd) <= 0:
-                return None
-            if r - l < 320 or b - t < 160:
-                return None
-            vl, vt, vr, vb = virtual_screen()
-            # 顶边上方要放得下整只角色：放不下就别选它，否则一站上去人就压在标题栏上、
-            # 脑袋还顶出屏幕（以前只挡了 40px，矮窗口照样被选中）
-            if t - self._body_h() < vt + 2:
-                return None
-            if t > vb - 120:
-                return None
-            # 标题栏得要露在外面：被别的窗口压住的不能当平台
-            if self._covered_at(hwnd, (l + r) / 2, t + 4):
-                return None
-            return hwnd, rect
-        except Exception:
-            return None
-
-    def _z_order_windows(self):
-        """屏幕上从最前到最后的顶层窗口句柄。"""
-        out = []
-        try:
-            import ctypes.wintypes as wt
-            u = ctypes.windll.user32
-            # 回调得挂住，不然被 gc 掉了枚举会中断
-            self._enum_cb = ctypes.WINFUNCTYPE(ctypes.c_bool, wt.HWND, wt.LPARAM)(
-                lambda h, _l: (out.append(h), True)[1])
-            u.EnumWindows(self._enum_cb, 0)
-        except Exception:
-            pass
-        return out
-
-    def _candidate_hwnds(self):
-        """候选窗口句柄，按可信度排：当前前台 → 菜单弹出前记下的 → 鼠标底下 → 从最上层往下扫。"""
-        cands = []
-        fg = foreground_window()
-        if fg:
-            cands.append(fg[0])
-        cached = getattr(self, "_fg_before_menu", None)
-        if cached:
-            cands.append(cached[0])
-        hit = window_under_cursor()
-        if hit:
-            cands.append(hit[0])
-        cands.extend(self._z_order_windows())
-        return cands
-
-    def _perch_candidates(self):
-        """按上面的顺序，筛出所有「能站」的窗口（同一个句柄只留一次）。"""
-        out, seen = [], set()
-        for hwnd in self._candidate_hwnds():
-            if not hwnd or hwnd in seen:
-                continue
-            seen.add(hwnd)
-            got = self._perchable(hwnd)
-            if got:
-                out.append(got)
-        return out
-
-    def _perch_target(self):
-        """要站哪个窗口。
-
-        前台、菜单弹出前记下的、鼠标底下那个先试；都不行就从最上层往下扫一遍，
-        挑第一个能站的。右键菜单会把前台抢到自己身上，而那些全屏 / 最大化的窗口
-        顶边在屏幕外根本站不住——所以这里只认「能站的」，不认「当前前台的」。
-        """
-        for got in self._perch_candidates():
-            return got
-        return None
-
-    def _attach_under_feet(self, feet):
-        """松手时脚底正好落在某条窗口顶边附近，就吸附上去。
-
-        拖动只能改 x/y，本来不会改 perch，所以以前从桌面拎到窗口上一松手就掉回地面。
-        这里补上「落到哪条顶边上就站哪条」，容差按 ui 缩放，手感才一致。
-        """
-        w, h = self._win_size()
-        cx = self.x + w / 2
-        tol = ATTACH_TOL * self.ui
-        for hwnd, (l, t, r, b) in self._perch_candidates():
-            if abs(feet - t) > tol:
-                continue
-            if not (l - 40 <= cx <= r + 40):
-                continue
-            self.perch = {"hwnd": hwnd, "rect": (l, t, r, b),
-                          "until": time.time() + random.uniform(25, 55)}
-            self.y = float(t - h)
-            self._place()
-            return True
-        return False
-
-    def perch_on_window(self, announce=False):
-        """挑前台窗口的顶边跳上去；够不着或者窗口太小就放弃，并把原因记在 _perch_reason。"""
-        self._perch_reason = ""
-        if self.mode in ("drag", "fall", "eat", "roll", "curl", "turn", "attack"):
-            self._perch_reason = "它这会儿正忙（在拖 / 在跳 / 在吃 / 在打滚），等它站稳再试。"
-            return False
-        if self.perch or self._hop:
-            self._perch_reason = "它已经站在窗口上了。"
-            return False
-        info = self._perch_target()
-        if not info:
-            self._perch_reason = ("没找到能站的窗口。\n"
-                                  "最大化的窗口顶边在屏幕外，站不住；窗口小于 320×160 也会被跳过。\n"
-                                  "把目标窗口还原成小窗口、露在最前面，再点一次「跳上窗口」。")
-            return False
-        hwnd, (l, t, r, b) = info
-        if hwnd in self._own_hwnds():
-            self._perch_reason = "找到的是它自己的窗口，换个窗口试试。"
-            return False
-        # 站到窗口顶边的中段，但尽量别离现在站的地方太远
-        w, h = self._win_size()
-        tx = max(l + 12, min(self.x, r - w - 12))
-        self.perch = {"hwnd": hwnd, "rect": (l, t, r, b),
-                      "until": time.time() + random.uniform(25, 55)}
-        self._hop = {"t0": time.perf_counter(), "dur": 0.5,
-                     "x0": self.x, "x1": tx,
-                     "y0": self.y, "y1": t - h}
-        self.dir = 1 if tx >= self.x else -1
-        self.set_mode("jump")
-        self.battle.stop()
-        return True
 
     def menu_perch(self):
         """菜单入口：站不上去要说清原因，不然看着就是「没反应」。"""
         if self.event.active:
             messagebox.showinfo("跳上窗口", "先把眼前这位处理完再说。")
             return
-        if not self.perch_on_window():
-            messagebox.showinfo("跳上窗口", self._perch_reason or "没找到能站的窗口。")
+        if not self.perch_sys.perch_on_window():
+            messagebox.showinfo("跳上窗口", self.perch_sys.reason or "没找到能站的窗口。")
+
+    # 下面这些名字测试、场景、诊断脚本一直在用，是对 PerchSystem 的门面
+    def _own_hwnds(self):
+        return self.perch_sys.own_hwnds()
+
+    def _covered_at(self, hwnd, x, y):
+        return self.perch_sys.covered_at(hwnd, x, y)
+
+    def _perchable(self, hwnd):
+        return self.perch_sys.perchable(hwnd)
+
+    def _perch_candidates(self):
+        return self.perch_sys.candidates()
+
+    def _attach_under_feet(self, feet):
+        return self.perch_sys.attach_under_feet(feet)
+
+    def perch_on_window(self, announce=False):
+        return self.perch_sys.perch_on_window(announce)
 
     def _hop_down(self):
-        if self.perch is not None:
-            rect = window_rect(self.perch["hwnd"])
-            top = float(rect[1]) if rect else float(self.y + self._win_size()[1])
-            # 记一下「刚离开哪块平台」：下一帧开始下落时脚正好贴在它顶边上，
-            # 不排除掉就会立刻又被判成「踩住了」
-            self._ignore_land = (self.perch["hwnd"], top, time.time() + 0.8)
-        self.perch = None
-        self._hop = None
-        if self.mode not in ("drag", "fall"):
-            self.vy = 0.0
-            self.set_mode("fall")
+        return self.perch_sys.hop_down()
 
     def _tick_hop(self, t):
-        hop = self._hop
-        p = min(1.0, (t - hop["t0"]) / hop["dur"])
-        e = 1.0 - (1.0 - p) ** 3           # 起跳快、落地稳
-        self.x = hop["x0"] + (hop["x1"] - hop["x0"]) * e
-        self.y = hop["y0"] + (hop["y1"] - hop["y0"]) * e
-        self._place()
-        if p >= 1.0:
-            self._hop = None
-            self.set_mode("idle")
+        return self.perch_sys.tick_hop(t)
 
     def _is_taskbar(self, hwnd):
-        """这个句柄是不是 Windows 任务栏。"""
-        try:
-            cls = ctypes.create_unicode_buffer(128)
-            ctypes.windll.user32.GetClassNameW(hwnd, cls, 128)
-            return cls.value == "Shell_TrayWnd"
-        except Exception:
-            return False
+        return self.perch_sys.is_taskbar(hwnd)
 
     def _tick_perch(self, t, dt):
-        """站在窗口顶边：窗口上下动就跟着动，窗口没了就掉下去。"""
-        # 打着架的时候不许把人从平台上赶下来 —— 以前这里无条件 _hop_down()，
-        # 于是「一开打就落回地面」，看着就像怪和战斗永远只能发生在屏幕最底下。
-        # 战斗中只做最基本的有效性检查（窗口还在、人还在它顶上），到点也不赶人。
-        if self.battle.active or self.event.active:
-            if self.perch is None:
-                return
-            rect = window_rect(self.perch["hwnd"])
-            if rect is None:
-                self._hop_down()
-                return
-            l, top, r, b = rect
-            w, h = self._win_size()
-            if r - l < 120 or not (l <= self.x + w / 2 <= r):
-                self._hop_down()
-                return
-            self.y += (float(top - h) - self.y) * min(1.0, dt * 14)
-            self._place()
-            self.perch["rect"] = rect
-            return
-        if self.dragging or self.mode in ("jump", "fall", "land", "drag"):
-            return
-        if time.time() > self.perch["until"]:
-            self._hop_down()
-            return
-        rect = window_rect(self.perch["hwnd"])
-        if rect is None:
-            self._hop_down()
-            return
-        l, top, r, b = rect
-        taskbar = self._is_taskbar(self.perch["hwnd"])
-        w, h = self._win_size()
-        if r - l < (120 if not taskbar else 200):
-            self._hop_down()
-            return
-        # 角色中心一走出窗口的水平范围就立刻掉：以前留了 40px 容差，那一段就是悬空
-        if not (l <= self.x + w / 2 <= r):
-            self._hop_down()
-            return
-        # 窗口被挪到贴屏幕上沿、顶上站不下整只人了，也别硬站
-        vl, vt, vr, vb = virtual_screen()
-        if top - self._body_h() < vt + 2:
-            self._hop_down()
-            return
-        # 站着的那块标题栏被别的窗口盖住了就下来，不能踩着别人的窗口悬浮。
-        # 任务栏例外：它顶边上面本来就是桌面，用「该点最上层窗口」判会误判成被盖住。
-        if not taskbar and self._covered_at(self.perch["hwnd"], self.x + w / 2, top + 4):
-            self._hop_down()
-            return
-        target_y = float(top - h)
-        self.y += (target_y - self.y) * min(1.0, dt * 14)
-        self._place()
-        self.perch["rect"] = rect
+        return self.perch_sys.tick(t, dt)
+
+    def _try_land_platform(self, prev_feet, feet):
+        return self.perch_sys.try_land_platform(prev_feet, feet)
 
     def summon_slime(self):
         if self.battle.active:
@@ -1006,7 +698,7 @@ class DeskPet:
 
     def _start_jump(self):
         self.jz = 0.0
-        self._ignore_land = None      # 主动跳：上一块平台照样能落回去
+        self.perch_sys.ignore_land = None   # 主动跳：上一块平台照样能落回去
         # 原版基础跳高 6.27 格 = 100.33 游戏像素，换算成等效初速度（见 original.py）
         self.jv = jump_takeoff(self.zoom)
         self.set_mode("jump")
@@ -1368,157 +1060,52 @@ class DeskPet:
             messagebox.showwarning("设置失败", f"无法修改开机自启：{exc}")
 
     # ------------------------------------------------------------------ #
-    # 渲染
+    # 渲染（实现在 sprite.py）
     # ------------------------------------------------------------------ #
-    def _to_photo(self, img: Image.Image) -> Image.Image:
-        base = Image.new("RGBA", img.size, KEY_RGB + (255,))
-        base.alpha_composite(img)
-        return base.convert("RGB")
+    MOUTH_FRAME = sprite.MOUTH_FRAME
+    EAT_BITE = sprite.EAT_BITE
+    CLIPS = sprite.CLIPS
 
-    # ------------------------------------------------------------------ #
-    # 动画：每个状态预烘焙一组帧，循环播放（稳态零渲染开销）
-    # ------------------------------------------------------------------ #
-    # ------------------------------------------------------------------ #
-    # 动画：直接播放游戏原版精灵帧；少数动作在原帧上叠几何变换
-    # ------------------------------------------------------------------ #
-    @staticmethod
-    def _pose_none(i, n):
-        return {}
-
-    @staticmethod
-    def _pose_sleep(i, n):
-        ph = 2 * math.pi * i / n
-        return dict(squash=0.86 + 0.015 * math.sin(ph))
-
-    @staticmethod
-    def _pose_curl(i, n):
-        ph = 2 * math.pi * i / n
-        return dict(curl=1.0, squash=0.88 + 0.035 * math.sin(2 * ph))
-
-    @staticmethod
-    def _pose_roll(i, n):
-        return dict(roll=360.0 * i / n)
-
-    @staticmethod
-    def _pose_turn(i, n):
-        k = i / max(1, n - 1)
-        jump = math.sin(math.pi * k)
-        return dict(squash=1.0 + 0.05 * jump, legs=3.2 * jump)
-
-    @staticmethod
-    def _pose_jump(i, n):
-        # 腾空时人拉长一点，落地压缩交给 land
-        return dict(squash=1.07, legs=0.0)
-
-    @staticmethod
-    def _pose_drag(i, n):
-        ph = 2 * math.pi * i / n
-        return dict(hold=True, legs=0.7 * abs(math.sin(ph)))
-
-    @staticmethod
-    def _pose_fall(i, n):
-        # 越掉越拉长、脚往上收一点、身体轻微歪：一眼看得出是在空中掉，
-        # 而不是一张站着的图被人往下搬
-        k = i / max(1, n - 1)
-        return dict(squash=1.0 + 0.16 * k, legs=1.2 * k, lean=3.5 * k)
-
-    @staticmethod
-    def _pose_land(i, n):
-        k = i / max(1, n - 1)
-        return dict(squash=0.84 + 0.16 * k)
-
-    @staticmethod
-    def _pose_transform(i, n):
-        return dict(squash=1 + 0.13 * math.sin(math.pi * i / max(1, n - 1)))
-
-    # mode: (帧序列, fps, 是否循环, pose 函数)
-    # 帧号对应原版精灵表：0-1 站立 / 2-13 行走 / 14-19 挥手 / 20-25 伸手
-    # 待机只用帧 0：帧 1 是迈步姿势，混进待机会每 1.6 秒闪一下腿，像原地抽搐
-    EAT_BITE = 3          # eat 序列到这一步（张嘴帧 19）咬下去，苹果该消失了
-    # 精灵表里唯一一张「张嘴」的帧。只有吃苹果能用到它：别的动作（挥手、庆祝、
-    # 摸头）一旦停在这一帧，看着就是「嘴里在嚼、手上却没东西」，用户已经报过三次。
-    MOUTH_FRAME = 19
-    CLIPS = {
-        "idle":  ([0], 1.0, True, _pose_none),
-        "walk":  (list(range(2, 14)), 12.0, True, _pose_none),
-        "run":   (list(range(2, 14)), 20.0, True, _pose_none),
-        "turn":  ([0] * 8, 13.0, False, _pose_turn),
-        "jump":  ([0], 8.0, True, _pose_jump),
-        "curl":  ([0, 1] * 4, 3.0, True, _pose_curl),
-        "roll":  ([0] * 12, 18.0, True, _pose_roll),
-        "sleep": ([0], 1.5, True, _pose_sleep),
-        "drag":  ([0, 1] * 4, 8.0, True, _pose_drag),
-        # 掉落用一条不循环的短序列：越掉越拉长，停在空中那段就一直保持拉长
-        "fall":  ([0] * 6, 9.0, False, _pose_fall),
-        "pet":   ([14, 15, 16, 17, 18, 17], 9.0, False, _pose_none),
-        # 吃：手从腰侧(24)抬到胸口(23)再到脸侧(22)，苹果跟着手一路上来，
-        # 最后张嘴咬(19)，再用 19/0 交替表示咀嚼、停在闭嘴
-        "eat":   ([24, 23, 22, 19, 0, 19, 0, 19, 0, 0], 9.0, False, _pose_none),
-        # 射箭：持弓定格在胸前(22)，举 0.52 秒等箭出去。
-        # 只能用同一帧：弓的锚点按帧号查表，帧一变弓就跟着跳一格，看着像弓在抖。
-        "attack": ([22], 1.0, False, _pose_none),
-        # 捡东西：伸手 → 抬 → 抓 → 收。飞行时长按 PICKUP_GRAB 那一帧倒推，
-        # 所以「东西进手」和「手抬到位」是同一帧（改帧率/帧号见顶部常量）
-        "pickup": (list(PICKUP_CLIP), PICKUP_FPS, False, _pose_none),
-        "land":  ([0] * 6, 20.0, False, _pose_land),
-        "transform": ([0] * 8, 16.0, False, _pose_transform),
-    }
-
-    IDLE_POSE = dict(squash=1.0, lean=0.0, legs=0.0)
-    HOVER_POSE = dict(squash=1.02, lean=0.0, legs=0.0)
-
-    def _bake(self, frame_index, pose):
-        size = int(PET_BASE * self.zoom)
-        return ImageTk.PhotoImage(
-            self._to_photo(pet_art.render(form=self.form, frame_index=frame_index,
-                                          size=size, **pose)))
-
-    def _clip(self, mode):
-        right = self.dir > 0          # 原版精灵朝左，向右走时镜像
-        key = ("clip", mode, self.form, round(self.zoom, 3), right)
-        got = self.clips.get(key)
-        if got is None:
-            seq, fps, loop, poser = self.CLIPS[mode]
-            frames = []
-            for i, idx in enumerate(seq):
-                pose = dict(flip=right)
-                pose.update(poser(i, len(seq)))
-                if mode == "attack":
-                    pose["bow"] = True     # 抬手射箭时手上要有弓
-                frames.append(self._bake(idx, pose))
-            got = (frames, fps, loop)
-            self.clips[key] = got
-        return got
-
-    def _single(self, name, pose):
-        key = (name, self.form, round(self.zoom, 3), self.dir > 0)
-        img = self.clips.get(key)
-        if img is None:
-            img = self._bake(0, dict(pose, flip=self.dir > 0))
-            self.clips[key] = img
-        return img
+    def _to_photo(self, img):
+        return sprite.to_photo(img)
 
     def _clip_pos(self, t, mode=None):
-        """当前动作播到第几个（列表下标）。**只在这里算，别的地方别重写公式。**"""
-        m = mode or (self.mode if self.mode in self.CLIPS else "idle")
-        if m not in self.CLIPS:
-            m = "idle"
-        seq, fps, loop, _poser = self.CLIPS[m]
-        idx = int((t - self.mode_t0) * fps)
-        return idx % len(seq) if loop else min(idx, len(seq) - 1)
+        return self.sprite.clip_pos(t, mode)
 
     def _frame_for(self, t):
-        """当前应显示的帧。"""
-        m = self.mode
-        if m not in self.CLIPS:
-            m = "idle"
-        # 悬停要持续一小会儿才算，否则窗口自己移动时鼠标在边缘反复进出，
-        # 帧会在 hover 和 idle 之间来回跳，看着像抽搐
-        if (self.hover and m == "idle" and not self.dragging
-                and time.time() - self.hover_since > 0.15):
-            return self._single("hover", self.HOVER_POSE)
-        frames, fps, loop = self._clip(m)
-        return frames[self._clip_pos(t, m)]
+        return self.sprite.frame_for(t)
+
+    def _prebake(self, modes=None):
+        return self.sprite.prebake(modes)
+
+    # 立绘 / 苹果这两件画布状态的读写也走门面：换配色、改大小、吃苹果都要碰到
+    @property
+    def sprite_item(self):
+        return self.sprite.item
+
+    @sprite_item.setter
+    def sprite_item(self, value):
+        self.sprite.item = value
+
+    @property
+    def sprite_photo(self):
+        return self.sprite.photo
+
+    @sprite_photo.setter
+    def sprite_photo(self, value):
+        self.sprite.photo = value
+
+    @property
+    def food_item(self):
+        return self.sprite.food_item
+
+    @food_item.setter
+    def food_item(self, value):
+        self.sprite.food_item = value
+
+    @property
+    def clips(self):
+        return self.sprite.clips
 
     # ------------------------------------------------------------------ #
     # 粒子
@@ -1610,15 +1197,6 @@ class DeskPet:
                 return
             print("tick: TclError, 跳过这一帧", file=sys.stderr)
         self.root.after(24, self.tick)
-
-    def _prebake(self, modes=None):
-        """空闲时把其余动画帧烘焙好，避免切换状态时卡一下。"""
-        modes = list(modes if modes is not None else
-                     [m for m in self.CLIPS if ("clip", m, round(self.zoom, 3)) not in self.clips])
-        if not modes:
-            return
-        self._clip(modes[0])
-        self.root.after(120, lambda: self._prebake(modes[1:]))
 
     def _tick(self):
         t = time.perf_counter()
@@ -1826,22 +1404,7 @@ class DeskPet:
             self.mood += (target_mood - self.mood) * 0.06
 
         # ---- 绘制 ----
-        photo = self._frame_for(t)
-        if self.sprite_item is None:
-            self.sprite_item = self.canvas.create_image(w / 2, h, image=photo, anchor="s")
-            # 立绘是后建的就会盖住先建的苹果 / 手里那件，必须重新提到最上层
-            if self.food_item:
-                self.canvas.tag_raise(self.food_item)
-            if self._hand_item:
-                self.canvas.tag_raise(self._hand_item)
-        if photo is not self.sprite_photo:
-            self.canvas.itemconfig(self.sprite_item, image=photo)
-            self.canvas.coords(self.sprite_item, w / 2, h)
-            self.sprite_photo = photo
-            if self.food_item:
-                self.canvas.tag_raise(self.food_item)
-            if self._hand_item:
-                self.canvas.tag_raise(self._hand_item)
+        self.sprite.draw(t)
 
         if self.particles:
             self._step_particles(dt)

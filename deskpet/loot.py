@@ -22,7 +22,8 @@ import tkinter as tk
 from PIL import ImageTk
 
 import deskpet.art as pet_art
-from deskpet.win32 import KEY, make_click_through, virtual_screen, window_rect
+from deskpet import win32
+from deskpet.win32 import KEY, make_click_through, virtual_screen
 
 
 # 掉落物：最多留几件、多久没人捡就消失
@@ -380,7 +381,7 @@ class LootSystem:
         tx = max(vl + 6, min(dot.x + dot.size / 2 - w / 2, vr - w - 6))
         # 站在窗口 / 任务栏上时只在平台范围内挪：为了一枚硬币走出边缘会直接掉下去
         if pet.perch is not None:
-            rect = window_rect(pet.perch["hwnd"])
+            rect = win32.window_rect(pet.perch["hwnd"])
             if rect is not None:
                 tx = max(rect[0] + 2, min(tx, rect[2] - w - 2))
         if abs(tx - pet.x) < 4:

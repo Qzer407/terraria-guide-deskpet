@@ -143,6 +143,37 @@ def window_class(hwnd: int) -> str:
         return ""
 
 
+def is_visible(hwnd: int) -> bool:
+    try:
+        return bool(ctypes.windll.user32.IsWindowVisible(hwnd))
+    except Exception:
+        return False
+
+
+def is_iconic(hwnd: int) -> bool:
+    try:
+        return bool(ctypes.windll.user32.IsIconic(hwnd))
+    except Exception:
+        return False
+
+
+def root_of(hwnd: int) -> int:
+    """往上归一化到顶层窗口。"""
+    try:
+        u = ctypes.windll.user32
+        GA_ROOT = 2
+        return u.GetAncestor(hwnd, GA_ROOT) or hwnd
+    except Exception:
+        return hwnd
+
+
+def text_length(hwnd: int) -> int:
+    try:
+        return int(ctypes.windll.user32.GetWindowTextLengthW(hwnd))
+    except Exception:
+        return 0
+
+
 def enum_windows():
     """屏幕上从最前到最后的顶层窗口句柄。"""
     out = []

@@ -15,11 +15,11 @@ from harness import ROOT, check_true, close, finish, info, pet, pump  # noqa: E4
 
 sys.path.insert(0, ROOT)
 
-from deskpet import app as appmod  # noqa: E402
+from deskpet import win32 as win32mod  # noqa: E402
 
 FAKE = 700101
 PLAT = (150, 500, 900, 540)
-REAL_WINDOW_RECT = appmod.window_rect
+REAL_WINDOW_RECT = win32mod.window_rect
 
 
 def fake_platform(p):
@@ -32,7 +32,7 @@ def fake_platform(p):
 
 
 def main():
-    appmod.window_rect = lambda hwnd: PLAT if hwnd == FAKE else None
+    win32mod.window_rect = lambda hwnd: PLAT if hwnd == FAKE else None
 
     # ---------------- 一、拖动：史莱姆照常动 ----------------
     p = pet()
@@ -145,7 +145,7 @@ def main():
     check_true("别层的东西不伸手", low in p.loot and p.coins == before_coins,
                "还剩 %d 件，coins %d -> %d" % (len(p.loot), before_coins, p.coins))
 
-    appmod.window_rect = REAL_WINDOW_RECT
+    win32mod.window_rect = REAL_WINDOW_RECT
     close(p)
 
 
