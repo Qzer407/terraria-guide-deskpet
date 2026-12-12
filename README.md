@@ -135,7 +135,8 @@ desktoppet/
 - **换精灵**：任意 40×56×N 帧的竖排表替换 `assets/source/guide_official.png`，按需改 `pet_art.py` 里的 `FW/FH/N_FRAMES`。
 - **改动作帧位**：`main.py` 的 `CLIPS`，每项是 `(帧序列, fps, 是否循环, pose 函数)`；帧号即原版精灵表的帧号。
 - **调幅度**：各 `_pose_*` 函数里的 `squash`（挤压）、`legs`（跳起）、`curl`（蜷缩）、`roll`（翻滚）、`flip`（镜像）。
-- **改战斗**：跳跃节奏、起跳速度、血量已经搬到 `original.py`（原版 AI_001_Slimes 的 -6/-8、2 秒/3.33 秒间隔）；`battle.py` 里剩下的是走位（`_kite`：进到半射程往一侧挪 0.85 身位）和 `SLIME_HP`；事件间隔改 `main.py` 顶部的 `BATTLE_FIRST`（首次 10~25 秒）和 `BATTLE_GAP`（之后 40~100 秒）。
+- **改战斗**：跳跃节奏、起跳速度、血量已经搬到 `original.py`（原版 AI_001_Slimes 的 -6/-8、2 秒/3.33 秒间隔）；`battle.py` 里剩下的是 `SLIME_PACE`（只压「站着攒劲」的时间，0.35 = 站 0.7 秒）、走位（`_kite`：进到 0.3 个射程往一侧挪 0.55 身位，散步速度）和 `SLIME_HP`；事件间隔改 `main.py` 顶部的 `BATTLE_FIRST`（首次 10~25 秒）和 `BATTLE_GAP`（之后 40~100 秒）。
+- **改拾取**：`main.py` 顶部 `PICKUP_REACH`（走到几个身位才吸，默认 0.55）、`PICKUP_FLY`（飞行时长 0.12~0.28 秒）、`PICKUP_HOLD`（到手攥多久，0.1 秒）。
 - **改持弓姿势**：`pet_art.ATTACK_FRAME`（现在 22：握拳在胸前，脸和站立帧逐像素一致）+ `pet_art.HAND_OVERRIDE`（弓心位置，默认按肤色自动找）。弓长 `BOW_SRC_H` 28、箭长 `original.ARROW_DRAW` 22，改完跑 `tests\test_aim.py` 看有没有压到脸。
 - **改数值**：所有「原版是多少」都在 `original.py`，改那里等于改整个桌面的物理；换算公式与出处见 `docs/原版数值对照.md`。
 - **改完怎么验**：跑 `python tests\run_all.py`。用例建的是离屏实例，不碰你正在用的那只，也不写存档；详见 `tests/README.md`。

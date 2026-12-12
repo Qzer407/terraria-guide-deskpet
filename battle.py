@@ -37,8 +37,9 @@ SLIME_W, SLIME_H = 32, 22
 #   起跳前 30 tick 抖动。这里只留一个「大跳间隔」和血量。
 SLIME_BIG_EVERY = og.SLIME_BIG_EVERY
 # 原版的「站 2 秒再跳」在游戏里有地形和其它怪垫着，桌面上就它一个，站两秒显得发呆。
-# 这里只压等待时间（跳高、跳距、起跳速度全部保持原版），节奏按 0.6 倍走：站 1.2 秒。
-SLIME_PACE = 0.6
+# 这里只压等待时间（跳高、跳距、起跳速度全部保持原版），节奏按 0.35 倍走：站 0.7 秒。
+# 再短就只剩抖了 —— 起跳前那下「攒劲」本身要 0.5 秒，压缩到 0.35 刚好 0.17 秒可见。
+SLIME_PACE = 0.35
 # 原版蓝史莱姆 14 HP、木弓 5 伤 ≈ 3 箭。桌面版射箭间隔 0.9 秒，4 箭打 3.6 秒，
 # 正好赶上它跳两次、撞一次。
 SLIME_HP = 4
@@ -498,12 +499,12 @@ class BattleScene:
             pet.set_mode("attack", 0.52)
             self.pending = now + 0.17
 
-        # ---- 走位：史莱姆贴到半个射程就侧移半步 ----
-        # 边走边射才是原版玩家打近战怪的样子。只挪 0.85 个身位，
-        # 挪完还在射程里，所以下一箭不会断；挪太远（上一版 1.25 倍射程外撤）
-        # 史莱姆永远追不上，整场就成打靶了。
+        # ---- 走位：史莱姆快贴到身上才侧移半步 ----
+        # 边走边射才是原版玩家打近战怪的样子。只挪 0.85 个身位，挪完还在射程里，
+        # 所以下一箭不会断；挪太远（上一版 1.25 倍射程外撤）史莱姆永远追不上，整场就成打靶了。
+        # 触发点到 0.3 个射程（约 45px）才走：走太早会变成「见着就躲」，一次都撞不到。
         if not s["dead"] and can_act and now >= self.kite_cd \
-                and abs(dist) < self.range * 0.5:
+                and abs(dist) < self.range * 0.3:
             self._kite(s, cx, now)
 
         if self.pending and now >= self.pending:
@@ -530,11 +531,11 @@ class BattleScene:
 
     # ---------------- 细节 ---------------- #
     def _kite(self, s, cx, now):
-        """史莱姆贴脸了，往空的一侧挪半步。
+        """史莱姆贴脸了，往空的一侧挪半步（散步速度，0.55 个身位）。
 
-        挪的距离是「0.85 个身位」，不是「射程的多少倍」：
-        前者是玩家侧移一步的量，挪完人还在射程里，射箭不中断；
-        后者会直接撤出射程，史莱姆追不上，战斗变成打靶。
+        距离按「身位」算，不按「射程的多少倍」：后者会直接撤出射程，
+        史莱姆追不上，战斗变成打靶（上一版就是这个毛病）。
+        0.55 身位是散步 0.6 秒能走完的量 —— 再远走不完就被撞断，看着像原地踏步。
         """
         pet = self.pet
         w = pet._win_size()[0]
@@ -542,16 +543,16 @@ class BattleScene:
         right = (self.vl + self.vw) - (pet.x + w)
         away = -1.0 if s["x"] >= cx else 1.0
         # 那边贴着屏幕边就换一边
-        if away < 0 and left < w:
+        if away < 0 and left < w * 0.6:
             away = 1.0
-        elif away > 0 and right < w:
+        elif away > 0 and right < w * 0.6:
             away = -1.0
         # 从出发点飘太远就往回走：这一趟的落点比现在还远就不走了
         drift = pet.x - self.home_x
-        step = away * w * 0.85
-        if abs(drift) > w * 1.3 and abs(drift + step) > abs(drift):
+        step = away * w * 0.55
+        if abs(drift) > w * 1.1 and abs(drift + step) > abs(drift):
             away = -away
-            step = away * w * 0.85
+            step = away * w * 0.55
         if pet.flee_to(pet.x + step):
             self.kite_cd = now + 1.15
         else:

@@ -15,6 +15,7 @@ CASES = [
     ("持弓几何", "test_aim.py"),
     ("物理", "test_physics.py"),
     ("战斗节奏", "test_battle.py"),
+    ("拾取", "test_loot.py"),
     ("迷失女孩", "test_nymph.py"),
 ]
 

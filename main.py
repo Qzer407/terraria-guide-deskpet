@@ -77,8 +77,10 @@ FALL_MAX_VY = 750.0
 LOOT_MAX = 6
 LOOT_LIFE = 120.0
 
-# 走过去捡的距离：原来只认 16px×ui，得贴脸才捡；现在离这么远就把它吸过来
-PICKUP_RADIUS = 150.0
+# 走到多近才开始吸：按「身位」算，0.55 个身位差不多是手能够到的距离。
+# 以前是固定 150*ui（芝麻档约 187px = 2.4 个身位），人物还隔着老远东西就飞起来了，
+# 看着像「人没走到、东西自己先飘过来」，飞行动画和走路动作对不上。
+PICKUP_REACH = 0.55
 # 吸到手里之后先攥住多久再消失
 PICKUP_HOLD = 0.10
 # 吸附飞行的时长：(最短, 最长) 秒，以及每像素摊多少秒
@@ -712,7 +714,7 @@ class DeskPet:
         self.mood = max(0.0, self.mood - 1.2)
 
     def flee_to(self, tx):
-        """被史莱姆逼着挪位置：朝目标点小跑过去。"""
+        """被史莱姆逼着挪位置：散步速度走过去（不跑，跑起来太急）。"""
         if self.mode in ("drag", "fall", "eat"):
             return False
         w = self._win_size()[0]
@@ -723,7 +725,7 @@ class DeskPet:
         self.target_x = tx
         self.dir = 1 if tx > self.x else -1
         self._fleeing = True
-        self.set_mode("run")
+        self.set_mode("walk")
         return True
 
     def cheer(self):
@@ -887,10 +889,10 @@ class DeskPet:
         return best, bestd
 
     def _check_pickup(self):
-        """走近到 PICKUP_RADIUS 就不必再凑，直接吸过来。"""
+        """走到手边（约 0.55 个身位）才吸过来，太远不触发。"""
         w, _h = self._win_size()
         cx = self.x + w / 2
-        reach = max(PICKUP_RADIUS * self.ui, w * 0.2)
+        reach = max(w * PICKUP_REACH, 38.0 * self.ui)
         for dot in list(self.loot):
             if dot.in_flight:
                 continue
@@ -1815,8 +1817,8 @@ class DeskPet:
                     self.next_wander = time.time() + random.uniform(10, 22)
         elif m in ("walk", "run"):
             boost = og.RUN_BOOST if m == "run" else 1.0
-            if self._fleeing:
-                boost *= 1.8
+            # 走位（_fleeing）不再额外加速：跑起来是 2 倍速 ×1.8，看着像瞬移，
+            # 一箭的工夫就从史莱姆旁边闪到半个屏幕外。走位就该是散步的速度。
             speed = self._speed() * boost * (1.6 if t - self.mode_t0 < 0.2 else 1.0)
             dx = self.target_x - self.x
             if abs(dx) < 3:
