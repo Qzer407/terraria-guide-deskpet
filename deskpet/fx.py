@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import math
 import random
+import time
 
 from PIL import ImageTk
 
@@ -62,16 +63,35 @@ def dust(pet, n=5):
 
 
 def zzz(pet):
-    """睡觉时往上飘的 Z。"""
-    size = int(14 * pet.zoom)
+    """睡觉时从枕头上飘起来的 Z。
+
+    以前是每帧 6% 概率直接甩一个固定大小的粗体 Z，一秒钟能冒两三个，
+    大小一样、颜色一样、直上直下，看着像冒泡不像睡着。现在：
+      · 1.0~1.6 秒才放一个（pet._zzz_at 节流），偶尔换成小写 z
+      · 一边升一边慢慢变大、颜色从深棕褪到浅棕，末尾自己消失
+      · 走一点很轻的横向摆动，像呼气带出来的
+    """
+    now = time.time()
+    if now < getattr(pet, "_zzz_at", 0.0):
+        return
+    pet._zzz_at = now + random.uniform(0.75, 1.15)
+
     w, h = pet._win_size()
-    # 躺在床上时头在右边枕头上，Z 从枕头上方冒出来
-    x = w * 0.74 + random.uniform(-4, 4)
-    y = h * 0.40
-    item = pet.canvas.create_text(x, y, text="Z", fill="#7a5236",
-                                  font=("Segoe UI", max(8, int(size * 0.9)), "bold"))
-    pet.particles.append({"item": item, "photo": None, "x": x, "y": y,
-                          "vx": 0.35 * pet.zoom, "vy": -0.9 * pet.zoom, "life": 1.0})
+    base = max(7, int(round(w * 0.105)))
+    x = w * 0.76 + random.uniform(-0.8, 0.8)
+    y = h * 0.54 + random.uniform(-1.0, 1.0)
+    text = "Z" if random.random() < 0.7 else "z"
+    item = pet.canvas.create_text(
+        x, y, text=text, fill="#8a6a52",
+        font=("Segoe UI", base, "bold"))
+    pet.particles.append({
+        "item": item, "photo": None, "x": x, "y": y,
+        "vx": 0.12 * pet.zoom, "vy": -1.0 * pet.zoom, "g": 0.0,
+        "life": 1.0, "decay": 0.30,
+        "fs": (base * 0.55, base * 1.0),
+        "c0": (122, 82, 54), "c1": (190, 170, 148),
+        "ph": random.uniform(0, math.tau), "sway": 0.45 * pet.zoom,
+    })
 
 
 def step(pet, dt):
@@ -79,18 +99,29 @@ def step(pet, dt):
     alive = []
     k = dt * 25.0          # 旧速度是按 40ms 一帧写的
     for p in pet.particles:
-        p["life"] -= dt * 0.55
+        p["life"] -= dt * p.get("decay", 0.55)
         if p["life"] <= 0:
             pet.canvas.delete(p["item"])
             continue
         p["x"] += p["vx"] * k
         p["y"] += p["vy"] * k
-        p["vy"] += 0.30 * pet.zoom * k
+        p["vy"] += p.get("g", 0.30 * pet.zoom) * k
+        t = max(0.0, min(1.0, 1.0 - p["life"]))
         r = p.get("r")
         if r:
             # 扬灰是画布矩形，得给全四个坐标，给两个会抛 TclError
             pet.canvas.coords(p["item"], p["x"] - r, p["y"] - r,
                               p["x"] + r, p["y"] + r)
+        elif p.get("fs"):
+            # 睡觉的 Z：一边升一边长大、颜色褪浅，再带一点左右轻摆
+            fs = p["fs"]
+            sz = max(6, int(round(fs[0] + (fs[1] - fs[0]) * t)))
+            c0, c1 = p["c0"], p["c1"]
+            fill = "#%02x%02x%02x" % tuple(
+                max(0, min(255, int(c0[i] + (c1[i] - c0[i]) * t))) for i in range(3))
+            pet.canvas.itemconfig(p["item"], font=("Segoe UI", sz, "bold"), fill=fill)
+            sx = math.sin(p["ph"] + t * 4.0) * p["sway"]
+            pet.canvas.coords(p["item"], p["x"] + sx, p["y"])
         else:
             pet.canvas.coords(p["item"], p["x"], p["y"])
         alive.append(p)

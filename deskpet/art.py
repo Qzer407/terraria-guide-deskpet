@@ -211,13 +211,15 @@ def render_lie(form: str = "ash", size: int = 240, breath: float = 0.0) -> Image
     画布和 render() 一样是 size x size、底边对齐地面，直接用 anchored="s" 贴。
     """
     size = int(max(24, size))
-    bed = bed_image(int(round(size * 0.97)))
+    # 床占窗口宽度的 68%：铺满整宽时床沿顶到窗口两边，像一块地板而不是家具；
+    # 68% 时左右各留一指多，床才像「摆在桌上」而不是「占满屏」
+    bed = bed_image(int(round(size * 0.68)))
     canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     canvas.alpha_composite(bed, ((size - bed.width) // 2, size - bed.height))
 
     # 躺下的身子比站着小一圈：整张 40x56 的方框横过来和床一样长，
-    # 头会顶出床头板、身子厚得像座山；0.62 刚好整个人窝进床里
-    body_h = size * 0.62
+    # 头会顶出床头板、身子厚得像座山；0.46 刚好整个人窝进床里
+    body_h = size * 0.46
     k = body_h / FH
     bw = max(1, int(round(FW * k)))
     bh = max(1, int(round(FH * k)))
@@ -231,7 +233,10 @@ def render_lie(form: str = "ash", size: int = 240, breath: float = 0.0) -> Image
     surface = bed.height * ((32 - BED_SURFACE_Y) / 32.0)
     sink = max(2, int(round(size * 0.055)))
     bottom = size - int(round(surface)) + sink + int(round(breath))
-    x = (size - body.width) // 2 - max(1, int(round(size * 0.05)))
+    # 头要落在枕头上：以床的右端（床头）为锚点往左排，不能按画布居中——
+    # 床缩到 68% 以后居中会把头摆到枕头左边，看着像睡在床板外面
+    bed_x = (size - bed.width) // 2
+    x = bed_x + int(round(bed.width * 0.95)) - body.width
     canvas.alpha_composite(body, (x, bottom - body.height))
     return canvas
 

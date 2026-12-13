@@ -96,6 +96,7 @@ def main():
     # ---------- 7. Z 从枕头上方冒（头在右边） ----------
     from deskpet import fx
     made = []
+    p._zzz_at = 0.0          # 前面睡觉时可能已经放过 Z，节流要先清掉
     real_create = p.canvas.create_text
     p.canvas.create_text = lambda x, y, **kw: made.append((x, y)) or real_create(x, y, **kw)
     fx.zzz(p)
