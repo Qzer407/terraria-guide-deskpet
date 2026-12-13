@@ -882,7 +882,8 @@ class DeskPet:
         self.x -= grew
         w, h = self._win_size()
         self.canvas.config(width=w, height=h)
-        self.sprite.clips.clear()
+        # 不清缓存：clip() 的缓存键本来就带 pad / pad_top，两套留边各存各的。
+        # 以前每次进出挥斧都清一次整表，回来时 idle/walk 要重新烘一遍才是白费。
         if self.sprite.item is not None:
             self.canvas.delete(self.sprite.item)
             self.sprite.item = None

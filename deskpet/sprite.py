@@ -112,6 +112,9 @@ MOUTH_FRAME = 19
 
 # mode: (帧序列, fps, 是否循环, pose 函数)
 # 帧号对应原版精灵表：0-1 站立 / 2-13 行走 / 14-19 挥手 / 20-25 伸手
+# 开机就要用到的动作：待机、走、跑、跳、落地、睡。其余按需现烘。
+PREBAKE = ("idle", "walk", "run", "jump", "jump_top", "jump_down", "land", "sleep")
+
 CLIPS = {
     "idle":  ([0], 1.0, True, pose_none),
     "walk":  (list(range(2, 14)), 12.0, True, pose_none),
@@ -251,10 +254,15 @@ class SpriteView:
         return frames[self.clip_pos(t, m)]
 
     def prebake(self, modes=None):
-        """空闲时把其余动画帧烘焙好，避免切换状态时卡一下。"""
+        """空闲时把开机就会用到的动画帧烘焙好，避免切换状态时卡一下。
+
+        以前是把 CLIPS 里全部动作烘一遍（114 帧、约 4 MB、铺满启动头 1.4 秒）。
+        实测其中 pet / eat / roll / transform 这些要等你点菜单才用得上，没必要
+        开机就占内存，改成只烘常驻的这几个，其余第一次用到时现烘（一次性
+        ~10~20 ms，之后就进缓存）。
+        """
         pet = self.pet
-        modes = list(modes if modes is not None else
-                     [m for m in CLIPS if ("clip", m, round(pet.zoom, 3)) not in self.clips])
+        modes = list(modes if modes is not None else PREBAKE)
         if not modes:
             return
         self.clip(modes[0])

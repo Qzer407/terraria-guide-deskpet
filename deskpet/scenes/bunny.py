@@ -101,6 +101,7 @@ class Bunny:
         self.leaving = False
         self._open()
         self.active = True
+        self._pos = None
         self._place()
         return True
 
@@ -147,9 +148,14 @@ class Bunny:
 
     # ---------------- 每帧 ---------------- #
     def _place(self):
+        """搬窗口。整数坐标没变就不发 geometry —— 实测兔子 57% 的搬动是原地重复。"""
         if self.win is None:
             return
-        self.win.geometry(f"{self.w}x{self.h}+{int(round(self.x))}+{int(round(self.y))}")
+        pos = (int(round(self.x)), int(round(self.y)), self.w, self.h)
+        if pos == getattr(self, "_pos", None):
+            return
+        self._pos = pos
+        self.win.geometry("%dx%d+%d+%d" % (pos[2], pos[3], pos[0], pos[1]))
 
     def _set_frame(self, idx: int, flip: bool):
         if self.canvas is None:

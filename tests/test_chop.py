@@ -18,6 +18,7 @@ def main():
     print("[info] 开始                       画布 %s，苹果 %d 个" % (p._win_size(), p.apples))
 
     # ---- 1 点一下 ----
+    a_before = p.apples          # 脚边掉的苹果可能当场就被捡走，下面按「地上 + 已捡」合计
     p.chop_tree()
     pump(p, 0.12)
     check("点了就进砍树动作", p.mode == "chop")
@@ -32,23 +33,39 @@ def main():
     pump(p, chop.HIT_AT + 0.06)
     n_chips = len(p.chop.chips)
     check("砍中会崩木屑", n_chips > 0, "%d 片" % n_chips)
-    check("木屑是画在树那扇窗上", all(p.chop.canvas is not None for _ in range(1)))
+    check("木屑是画在树那扇窗上", p.chop.canvas is not None)
+
+    # 抖动改成了「画布里横移」：抖一下要看得见，抖完必须归零，不能一斧一斧累积。
+    # 这里自己给一个确定的抖动窗口，不去赌「正好停在命中那几帧」。
+    p.chop.shake_dir = 1.0
+    p.chop.shake_until = time.perf_counter() + 0.3
+    pump(p, 0.06)
+    check("挨斧子抖了一格", p.chop._jx >= 1, "jx=%d" % p.chop._jx)
+    co = p.chop.canvas.coords(p.chop.item)
+    check("抖动落在 item 坐标上", abs(co[0] - p.chop._jx) < 0.01 and abs(co[1]) < 0.01,
+          str([round(v, 1) for v in co]))
+    p.chop.shake_until = 0.0        # 抖完
+    pump(p, 0.08)
+    check("抖完回到原位", p.chop._jx == 0, "jx=%d" % p.chop._jx)
+    co = p.chop.canvas.coords(p.chop.item)
+    check("item 也回到 0,0", abs(co[0]) < 0.01 and abs(co[1]) < 0.01,
+          str([round(v, 1) for v in co]))
 
     # ---- 2 三斧子后倒下 ----
     pump(p, chop.CHOPS * chop.SWING + 0.15)
     check("砍够三下就进倒树", p.chop.hits >= chop.CHOPS, "hits=%d" % p.chop.hits)
     pump(p, chop.FALL_TIME + 0.12)
     check("树收场了", not p.chop.active and p.chop.win is None)
-    check("掉了三个苹果", len(p.loot_sys.dots) == chop.APPLES,
-          "地上 %d 件" % len(p.loot_sys.dots))
+    dropped = len(p.loot_sys.dots) + (p.apples - a_before)   # 当场被捡走的那颗也算
+    check("掉了三个苹果", dropped == chop.APPLES,
+          "地上 %d 件，已经捡 %d 个" % (len(p.loot_sys.dots), p.apples - a_before))
     kinds = {d.kind for d in p.loot_sys.dots}
     check("掉的是苹果", kinds == {"apple"}, str(kinds))
 
     # ---- 3 自己走过去捡 ----
-    apples0 = p.apples
     pump(p, 4.0)
-    check("苹果进了苹果仓", p.apples == apples0 + chop.APPLES,
-          "%d -> %d" % (apples0, p.apples))
+    check("苹果进了苹果仓", p.apples == a_before + chop.APPLES,
+          "%d -> %d" % (a_before, p.apples))
     check("地上收干净了", not p.loot_sys.dots)
 
     # ---- 4 喂食吃存货 ----

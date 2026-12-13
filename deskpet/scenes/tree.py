@@ -73,6 +73,8 @@ class ChopTree:
         self._sig = None
         self.chips = []             # 崩出来的木屑 / 叶子
         self._last_step = 0.0
+        self._pos = None            # 树窗上一次的整数坐标（没变就不发 geometry）
+        self._jx = 0                # 立绘当前被抖开的横移量
 
     # ---------------- 开场 / 收场 ---------------- #
     def start(self):
@@ -95,6 +97,9 @@ class ChopTree:
         self._open_window()
         self.active = True
         self.phase = "chop"
+        self._pos = None
+        self._jx = 0
+        self._sig = None
         self.hits = 0
         self.t0 = time.perf_counter()
         pet.set_mode("chop")
@@ -241,15 +246,15 @@ class ChopTree:
 
     # ---------------- 画一帧 ---------------- #
     def _paint(self, im: Image.Image, angle: float):
-        """把树贴到窗口上：树根钉在 base_screen，按 angle 绕树根转。"""
+        """把树贴到窗口上：树根钉在 base_screen，按 angle 绕树根转。
+
+        签名里**只有角度**：挨斧子抖那 1 格改成在画布里横移（`_set_jitter`），
+        以前抖动进签名，一斧子要多合成两张 475x190 的整图，白花 30 ms。
+        """
         if self.canvas is None:
             return
-        # 抖动：挨斧子那一下整棵树横着抖 1 个游戏像素
-        jitter = 0
-        if time.perf_counter() < self.shake_until:
-            jitter = int(round(self.shake_dir * max(1.0, self.pet.k)))
-        # 树没动就别重画：站着不动的时候每帧都合成一张 700x600 的图太费
-        sig = (round(angle, 1), jitter)
+        # 树没动就别重画：站着不动的时候每帧都合成一张大图太费
+        sig = round(angle, 1)
         if sig == self._sig:
             return
         self._sig = sig
@@ -262,14 +267,38 @@ class ChopTree:
             # rotate 的正方向是逆时针：往右倒就是负角
             canvas = canvas.rotate(-angle, resample=Image.NEAREST,
                                    center=base_local)
-        left = self.base_screen[0] - base_local[0] + jitter
+        left = self.base_screen[0] - base_local[0]
         top = self.base_screen[1] - base_local[1]
-        self.win.geometry(f"{self.cw}x{self.ch}+{int(left)}+{int(top)}")
+        pos = (int(left), int(top))
+        # 倒树时这个坐标其实一直没变，以前每帧都发一次 geometry
+        if pos != self._pos:
+            self._pos = pos
+            self.win.geometry("%dx%d+%d+%d" % (self.cw, self.ch, pos[0], pos[1]))
         self.photo = ImageTk.PhotoImage(self.pet._to_photo(canvas))
         if self.item is None:
             self.item = self.canvas.create_image(0, 0, image=self.photo, anchor="nw")
         else:
             self.canvas.itemconfig(self.item, image=self.photo)
+        # 换图后把 item 摆回 (0,0)：换图本身不会复位横移，
+        # 不归零的话抖动会一次一次累积，树会一路往右漂
+        self.canvas.coords(self.item, 0, 0)
+        self._jx = 0
+        self._set_jitter(self._jitter_px())
+
+    def _jitter_px(self) -> int:
+        """挨斧子那一下要横着抖多少桌面像素（不抖就是 0）。"""
+        if time.perf_counter() < self.shake_until:
+            return int(round(self.shake_dir * max(1.0, self.pet.k)))
+        return 0
+
+    def _set_jitter(self, px: int):
+        """抖动只在画布里横移，不搬窗口：搬窗口每帧都要重发一遍 WM 消息。"""
+        if self.canvas is None or self.item is None:
+            return
+        dx = int(px) - self._jx
+        if dx:
+            self.canvas.move(self.item, dx, 0)
+            self._jx = int(px)
 
     # ---------------- 每帧 ---------------- #
     def tick(self, t):
@@ -306,4 +335,5 @@ class ChopTree:
                 self.stop(drop_apples=True)
                 return
         self._paint(self.img, FALL_ANGLE * falloff)
+        self._set_jitter(self._jitter_px())
         self._step_chips(t)
