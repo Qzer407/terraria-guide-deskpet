@@ -34,6 +34,30 @@ def main():
     expect = og.dist(og.JUMP_PEAK, zoom)
     check("向导跳高", expect, apex, expect * 0.05, "px")
 
+    # ---------- 1b. 跳跃分三段姿势，空中还加帧 ----------
+    # 抛物线顶点那一帧位移不到半个像素，只靠位置动看着就是「卡了一帧」：
+    # 顶点 / 下落各有自己的姿势，空中帧率从 24ms 提到 12ms（原版是 60fps）。
+    def first_frame(name):
+        return p.sprite.clip(name)[0][0]
+
+    p.set_mode("jump")
+    p.jv = og.v(og.JUMP_V_EQ, zoom)
+    rising = p.sprite.frame_for(time.perf_counter()) is first_frame("jump")
+    p.jv = 0.0
+    top = p.sprite.frame_for(time.perf_counter()) is first_frame("jump_top")
+    p.jv = -og.v(og.JUMP_V_EQ, zoom)
+    falling = p.sprite.frame_for(time.perf_counter()) is first_frame("jump_down")
+    check_true("跳跃三段姿势各不相同", rising and top and falling,
+               "上升 %s 顶点 %s 下落 %s" % (rising, top, falling))
+
+    p.jz, p.jv = 40.0, 0.0
+    air_ms = p._next_delay()
+    p.set_mode("idle")
+    p.jz, p.jv = 0.0, 0.0
+    ground_ms = p._next_delay()
+    check_true("空中帧率更高", air_ms < ground_ms,
+               "空中 %dms，地面 %dms" % (air_ms, ground_ms))
+
     # ---------- 2. 史莱姆抛物线 ----------
     p.takeover = True              # 关掉自动射箭，免得箭把它推走
     b = p.battle

@@ -842,7 +842,19 @@ class DeskPet:
             except Exception:
                 return
             print("tick: TclError, 跳过这一帧", file=sys.stderr)
-        self.root.after(24, self.tick)
+        self.root.after(self._next_delay(), self.tick)
+
+    def _next_delay(self):
+        """下一帧隔多久（毫秒）。
+
+        平时 24ms 就够（一次重绘约 32ms，一秒钟三十来帧）；**腾空时提到 12ms**：
+        抛物线的顶点本来就慢，按 32ms 一帧画出来只有一帧位移不到半个像素，
+        看着就是「跳到最高点卡了一下」。原版是 60fps，顶点那一段能看到四五帧在减速，
+        所以只在跳 / 掉的时候加帧率，地面上的开销一点没变。
+        """
+        if self.mode in ("jump", "fall") or self.jz > 0.001 or self.jv != 0.0:
+            return 12
+        return 24
 
     def _tick(self):
         t = time.perf_counter()

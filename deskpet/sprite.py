@@ -18,6 +18,7 @@ import time
 from PIL import Image, ImageTk
 
 import deskpet.art as pet_art
+import deskpet.config as og
 from deskpet.loot import PICKUP_CLIP, PICKUP_FPS
 from deskpet.win32 import KEY_RGB
 
@@ -54,6 +55,17 @@ def pose_jump(i, n):
     return dict(squash=1.07, legs=0.0)
 
 
+def pose_jump_top(i, n):
+    # 顶点这一下收一收：抛物线到顶本来就几乎不移动，同一张拉伸的图停在那里
+    # 看着就是「卡了一帧」；换个收腿的姿势，读起来就是「在最高点悬了一下」
+    return dict(squash=0.97, legs=1.5)
+
+
+def pose_jump_down(i, n):
+    # 往下掉：稍微再拉长、腿收一点，和上升段区分开
+    return dict(squash=1.05, legs=1.1, lean=1.2)
+
+
 def pose_drag(i, n):
     ph = 2 * math.pi * i / n
     return dict(hold=True, legs=0.7 * abs(math.sin(ph)))
@@ -78,6 +90,10 @@ def pose_transform(i, n):
 # eat 序列到这一步（张嘴帧 19）咬下去，苹果该消失了
 EAT_BITE = 3
 
+# 跳跃顶点判定：竖直速度掉到「顶点前后各 0.05 秒」这个带宽里就算到顶了。
+# 带宽用重力算出来的，换大小（zoom 变了）也跟着缩放，不用手调。
+JUMP_TOP_TIME = 0.10
+
 # 精灵表里唯一一张「张嘴」的帧。只有吃苹果能用到它：别的动作（挥手、庆祝、
 # 摸头）一旦停在这一帧，看着就是「嘴里在嚼、手上却没东西」，用户已经报过三次。
 MOUTH_FRAME = 19
@@ -90,6 +106,10 @@ CLIPS = {
     "run":   (list(range(2, 14)), 20.0, True, pose_none),
     "turn":  ([0] * 8, 13.0, False, pose_turn),
     "jump":  ([0], 8.0, True, pose_jump),
+    # 跳跃分三段：上升 / 顶点 / 下落。顶点那一帧位移本来就不到半个像素，
+    # 只靠位置动会看成卡住；三段姿势不一样，悬停那一下就说清了「是在最高点」
+    "jump_top": ([0], 8.0, True, pose_jump_top),
+    "jump_down": ([0], 8.0, True, pose_jump_down),
     "curl":  ([0, 1] * 4, 3.0, True, pose_curl),
     "roll":  ([0] * 12, 18.0, True, pose_roll),
     "sleep": ([0], 1.5, True, pose_sleep),
@@ -184,6 +204,13 @@ class SpriteView:
         """当前应显示的帧。"""
         pet = self.pet
         m = pet.mode
+        if m == "jump":
+            # 按竖直速度挑姿势：上升伸长、顶点收腿、下落微拉长
+            top_v = og.acc(og.GRAVITY, pet.zoom) * JUMP_TOP_TIME * 0.5
+            if abs(pet.jv) < top_v:
+                m = "jump_top"
+            elif pet.jv < 0.0:
+                m = "jump_down"
         if m not in CLIPS:
             m = "idle"
         # 悬停要持续一小会儿才算，否则窗口自己移动时鼠标在边缘反复进出，
