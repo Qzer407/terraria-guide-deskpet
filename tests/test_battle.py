@@ -14,6 +14,7 @@ from harness import ROOT, check, check_true, close, finish, info, pet, pump  # n
 sys.path.insert(0, ROOT)
 
 from deskpet import mobs  # noqa: E402
+from deskpet import world  # noqa: E402
 from deskpet.combat import projectile  # noqa: E402
 
 
@@ -123,6 +124,31 @@ def main():
         extra = [m for m in tail if m not in ("pickup", "idle", "walk", "run", "land", "turn")]
         check_true("捡完之后没有多余动作", not extra,
                    "序列：" + " -> ".join(tail) + "，多的：%s" % extra)
+
+    # 菜单点「叫一只史莱姆来」：不管几点都必须是史莱姆。
+    # 按系统时钟挑怪是「随机刷怪」那条的事（以前这里没传 spec，晚上一点蹦只僵尸出来）。
+    b = p.battle
+    if b.active:
+        b.stop()
+        pump(p, 0.2)
+    real_night = world.is_night
+    world.is_night = lambda *a, **k: True
+    p.summon_slime()
+    pump(p, 0.2)
+    check_true("夜里点史莱姆也给史莱姆", b.active and b.spec_key == "slime",
+               "spec=%s active=%s" % (getattr(b, "spec_key", None), b.active))
+    b.stop()
+    pump(p, 0.2)
+
+    # 「僵尸」单独一项，手点不看钟点（大白天的也能叫出来）
+    world.is_night = lambda *a, **k: False
+    p.summon_zombie()
+    pump(p, 0.2)
+    check_true("白天点僵尸也给僵尸", b.active and b.spec_key == "zombie",
+               "spec=%s active=%s" % (getattr(b, "spec_key", None), b.active))
+    b.stop()
+    world.is_night = real_night
+    pump(p, 0.2)
 
     close(p)
 

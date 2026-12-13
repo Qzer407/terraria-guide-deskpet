@@ -96,6 +96,30 @@ def main():
     long_names = [n for n in labels if len(n) > 2]
     check_true("动作菜单名不超过两个字", bool(labels) and not long_names,
                "共 %d 项，超标：%s" % (len(labels), long_names or "无"))
+
+    # 事件子菜单：刷一只的项直接写怪名（史莱姆 / 僵尸 / 兔子 / 迷失女孩），
+    # 刷一串的才带「随机」两个字。以前写成「叫一只史莱姆来」，菜单窄，一眼扫不完。
+    evt = []
+    for i in range(p.menu.index("end") + 1):
+        if p.menu.type(i) != "cascade":
+            continue
+        if p.menu.entrycget(i, "label") != "事件":
+            continue
+        sub = p.menu.nametowidget(p.menu.entrycget(i, "menu"))
+        for j in range(sub.index("end") + 1):
+            if sub.type(j) == "separator":
+                continue
+            evt.append((sub.type(j), sub.entrycget(j, "label")))
+    onces = [n for t, n in evt if t == "command"]
+    toggles = [n for t, n in evt if t == "checkbutton"]
+    check_true("刷一只的事件只写怪名", bool(onces)
+               and all(len(n) <= 4 and "叫" not in n for n in onces),
+               "共 %d 项：%s" % (len(onces), onces))
+    check_true("有史莱姆也有僵尸（僵尸是加的，没顶掉史莱姆）",
+               "史莱姆" in onces and "僵尸" in onces, "单只：%s" % onces)
+    check_true("随机项才带「随机」", bool(toggles)
+               and all(n.startswith("随机") for n in toggles),
+               "开关：%s" % toggles)
     close(p)
 
     info("结构", "%d 只怪、%d 场戏、%d 种运动、%d 种行为"

@@ -59,19 +59,24 @@ def build_menu(pet):
     act.add_command(label="睡觉", command=pet.sleep)
 
     # ---------- 事件 ----------
+    # 刷一只的项就直接写怪名（「史莱姆」「僵尸」「兔子」），刷一串的才用「随机…」
     evt = _sub(pet, "事件")
-    evt.add_command(label="叫一只史莱姆来", command=pet.summon_slime)
+    evt.add_command(label="史莱姆", command=pet.summon_slime)
+    # 白天也能点：原版僵尸只在夜里刷，这里是手点，不按钟点
+    evt.add_command(label="僵尸", command=pet.summon_zombie)
+    evt.add_separator()
+    evt.add_command(label="迷失女孩", command=pet.summon_lost_girl)
+    evt.add_separator()
+    evt.add_command(label="兔子", command=pet.summon_bunny)
+    evt.add_separator()
+    # 下面三条是「随机」，才带「随机」两个字
     pet.battle_var = tk.BooleanVar(value=pet.battle_on)
     # 白天来史莱姆、夜里来僵尸（按系统时钟挑，见 scenes/slime.py）
     evt.add_checkbutton(label="随机刷怪", variable=pet.battle_var,
                         command=pet._toggle_battle)
-    evt.add_separator()
-    evt.add_command(label="叫迷失女孩来", command=pet.summon_lost_girl)
     pet.event_var = tk.BooleanVar(value=pet.event_on)
-    evt.add_checkbutton(label="随机刷新迷失女孩", variable=pet.event_var,
+    evt.add_checkbutton(label="随机迷失女孩", variable=pet.event_var,
                         command=pet._toggle_event)
-    evt.add_separator()
-    evt.add_command(label="叫只兔子", command=pet.summon_bunny)
     pet.bunny_var = tk.BooleanVar(value=pet.bunny_on)
     evt.add_checkbutton(label="随机兔子", variable=pet.bunny_var,
                         command=pet._toggle_bunny)

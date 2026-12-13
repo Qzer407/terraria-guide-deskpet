@@ -719,12 +719,22 @@ class DeskPet:
     def _try_land_platform(self, prev_feet, feet):
         return self.perch_sys.try_land_platform(prev_feet, feet)
 
-    def summon_slime(self):
+    def summon_mob(self, key: str):
+        """菜单点谁就给谁：spec 点明了，不再按系统时钟挑。"""
         if self.battle.active:
             return
-        if self.battle.start():
+        if self.battle.start(key):
             self.next_battle = time.time() + random.uniform(
                 *next(r.gap for r in scenes.RULES if r.key == "battle"))
+
+    def summon_slime(self):
+        # 菜单点的是「史莱姆」，就永远给史莱姆；按系统时钟挑怪（白天史莱姆、夜里僵尸）
+        # 是「随机刷怪」那一条的事。以前这里不传 spec，晚上一点就蹦出只僵尸。
+        self.summon_mob("slime")
+
+    def summon_zombie(self):
+        """白天也能叫僵尸来（原版僵尸是夜里刷的，这里是手点，不按钟点）。"""
+        self.summon_mob("zombie")
 
     def _toggle_battle(self):
         self.battle_on = bool(self.battle_var.get())
