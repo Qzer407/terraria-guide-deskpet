@@ -217,9 +217,9 @@ def render_lie(form: str = "ash", size: int = 240, breath: float = 0.0) -> Image
     canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     canvas.alpha_composite(bed, ((size - bed.width) // 2, size - bed.height))
 
-    # 躺下的身子比站着小一圈：整张 40x56 的方框横过来和床一样长，
-    # 头会顶出床头板、身子厚得像座山；0.46 刚好整个人窝进床里
-    body_h = size * 0.46
+    # 躺下的身子比站着小一圈，但不能太小：0.46 时头只有床高的一半，看着像小孩；
+    # 0.57 时人的长度约等于床宽 8 成、头正好枕在枕头上，再大就顶出床头板了
+    body_h = size * 0.57
     k = body_h / FH
     bw = max(1, int(round(FW * k)))
     bh = max(1, int(round(FH * k)))
