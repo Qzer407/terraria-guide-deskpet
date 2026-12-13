@@ -23,7 +23,7 @@ import random
 import time
 
 import deskpet.art as pet_art
-from deskpet import fx
+from deskpet import fx, sfx
 
 # 甩竿时窗口左右各撑开多少（游戏像素）：浮标落在身前 30 格像素处，
 # 不撑开就会被画布右边切掉半个
@@ -151,6 +151,7 @@ class Fishing:
             if el >= self.wait_for:
                 self._next("bite")
                 fx.splash(pet, x, y, 7)
+                sfx.play("splash")
         elif self.phase == "bite":
             x, y = base
             # 先猛地沉下去，再回位 —— 就是原版「浮标一沉」的那一下

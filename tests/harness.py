@@ -21,6 +21,9 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 import main  # noqa: E402
+from deskpet import sfx  # noqa: E402
+
+sfx.set_enabled(False)      # 测试机不响：原版音效真放起来是一串「咚咚咚」
 
 main.enable_dpi_awareness()
 

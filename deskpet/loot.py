@@ -22,6 +22,7 @@ import tkinter as tk
 from PIL import ImageTk
 
 import deskpet.art as pet_art
+from deskpet import sfx
 from deskpet import win32
 from deskpet.win32 import KEY, make_click_through, virtual_screen
 
@@ -304,6 +305,7 @@ class LootSystem:
 
     def finish(self, dot):
         """到手了：收掉图标，按种类结算。"""
+        sfx.play("pickup")
         self.drop_hand_item()
         if dot in self.dots:
             self.dots.remove(dot)

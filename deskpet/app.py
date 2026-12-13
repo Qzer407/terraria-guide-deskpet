@@ -26,7 +26,7 @@ import deskpet.config as og
 import deskpet.input_hook as input_hook
 import deskpet.art as pet_art
 import deskpet.win32 as win32
-from deskpet import fx, loot, perch, scenes, sprite, states, store, world
+from deskpet import fx, loot, perch, scenes, sfx, sprite, states, store, world
 from deskpet.body import jump_takeoff
 from deskpet.loot import (LOOT_LIFE, LOOT_MAX, PICKUP_ARM, PICKUP_CLIP,
                           PICKUP_FLY, PICKUP_FPS, PICKUP_GRAB, PICKUP_REACH,
@@ -201,6 +201,9 @@ class DeskPet:
         self.perch_sys = perch.PerchSystem(self)
         self.coins = int(state.get("coins", 0))
         self.apples = int(state.get("apples", 0))     # 砍树掉下来的苹果，投喂会消耗
+        # 音效：Windows 自带 winsound 放原版 wav，关掉就彻底不出声
+        self.sound_on = bool(state.get("sound_on", True))
+        sfx.set_enabled(self.sound_on)
         self.fish = int(state.get("fish", 0))         # 钓鱼钓上来的鱼
         self.crates = int(state.get("crates", 0))     # 钓上来的木匣
         self.stones = int(state.get("stones", 0))     # 挖矿崩出来的石头
@@ -553,6 +556,7 @@ class DeskPet:
         self.knock_speed = self.knock_left / KNOCK_TIME
         self.mood = max(0.0, self.mood - 1.2)
         fx.hit_spark(self, dx)
+        sfx.play("hurt")
         return True
 
     def _tick_knock(self, dt):
@@ -739,6 +743,7 @@ class DeskPet:
 
     # ---------------- 跳跃 ----------------
     def jump(self):
+        sfx.play("jump")
         """原地蹦一下。睡着也照蹦：动作排在睡觉前面。"""
         self.wake("动作")
         if self.mode in ("drag", "fall", "jump"):
@@ -833,6 +838,12 @@ class DeskPet:
 
     def feed(self):
         actions.feed(self)
+
+    def _toggle_sound(self):
+        self.sound_on = bool(self.sound_var.get())
+        sfx.set_enabled(self.sound_on)
+        if self.sound_on:
+            sfx.play("pickup")        # 打开的那一下给个反馈
 
     def chop_tree(self):
         actions.chop_tree(self)

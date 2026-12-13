@@ -18,6 +18,7 @@ from .motion import MOTIONS
 from .spec import MobSpec
 
 import deskpet.art as pet_art
+from deskpet import sfx
 
 
 class Mob:
@@ -171,6 +172,7 @@ class Mob:
             return
         self.hp -= 1
         self.flash = 1.0
+        sfx.play("hit")
         cx, _ = self.pet_center()
         away = 1.0 if self.x >= cx else -1.0
         # 震退只退一点点。以前 0.55 身位，一箭就是一次看得见的瞬移，

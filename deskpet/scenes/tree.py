@@ -25,6 +25,7 @@ import tkinter as tk
 from PIL import Image, ImageTk
 
 import deskpet.art as pet_art
+from deskpet import sfx
 from deskpet.win32 import KEY, make_click_through, place_below, virtual_screen
 
 # 一棵树砍几下倒
@@ -171,6 +172,7 @@ class ChopTree:
     # ---------------- 木屑 ---------------- #
     def _chips(self, big=False):
         """挨斧子那一下：树干崩木屑，树冠掉几片叶子（原版砍树的尘土感）。"""
+        sfx.play("chop")
         if self.canvas is None:
             return
         k = self.pet.k

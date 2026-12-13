@@ -22,3 +22,11 @@ state.json
 
 # 工具脚本的产物（可随时重新生成）
 docs/tools/
+
+# 打包产物（PyInstaller 生成，可随时重建）
+build/
+dist/
+*.spec
+
+# 提交信息草稿（重复用，不重复入库）
+msg.txt

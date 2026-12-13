@@ -73,6 +73,24 @@
 - 天气按「日期 + 小时」掷一次骰子（同一小时答案固定，不会一会儿下一会儿停），下雨概率 30%。下雨时**只在他这一小块窗里飘几条雨丝**（`fx.rain`）——给桌面铺层透明全屏窗去画雨，每秒几十次全屏重绘，为天气把稳态开销抬回去不划算。
 - 状态面板里能看到「现在 白天/夜晚 · 天气 晴/下雨」。
 
+## 音效
+
+七个「一下」声，全部是 wiki 上的原版 wav，用 `wave` 压到 45% 音量、截到 0.45 秒以内，放在 `assets/audio/`：
+
+| 文件 | 原版来源 | 什么时候响 |
+| --- | --- | --- |
+| `chop.wav` | `Dig_2.wav` | 每斧子砍在树上 |
+| `dig.wav` | `Dig_1.wav` | 每镐子挖到石头 |
+| `hit.wav` | `Tink_1.wav` | 箭打中怪 |
+| `hurt.wav` | `Player_Hit_1.wav` | 向导挨撞 |
+| `pickup.wav` | `Item_1.wav` | 东西捡到手 |
+| `jump.wav` | `Jump_1.wav` | 起跳（接管模式下按上） |
+| `splash.wav` | `Splash_1.wav` | 浮标咬钩 |
+
+实现是 `deskpet/sfx.py`，直接调 Windows 自带的 `winsound.PlaySound(..., SND_ASYNC)`，**不引第三方音频库**——为了七个几十毫秒的声音装个 pygame 不值。
+
+两个限制写在代码注释里，也值得知道：winsound 只有一路，后一声会掐掉前一声，所以每个名字带节流（砍树 0.10s 内不重复响）；非 Windows 平台直接静音不报错。右键 **设置 → 音效** 可以关掉，存在 `sound_on`。
+
 ## 关于形象
 
 形象用的是**游戏原版精灵表**，不是我画的：`assets/characters/guide/guide_sheet.png`，40×56 一帧、竖排 26 帧。
@@ -290,14 +308,21 @@ assets/<用途>/<系列?>/<物件>/<物件>.<png>
 
 角色本身有官方矢量版（`assets/characters/guide/guide.svg`），但它只有静态单帧，做动画还是要位图。
 
-## 打成 exe（可选）
+## 打成 exe
+
+实测过的步骤（PyInstaller 6.22.3，Python 3.12）：
 
 ```bat
 pip install pyinstaller
-pyinstaller -F -w -n 向导桌宠 --add-data "assets;assets" main.py
+pyinstaller --noconfirm --clean --onefile --windowed --name DeskPet ^
+            --add-data "assets;assets" main.py
 ```
 
-注意 `deskpet/paths.py` 按 `__file__` 上跳一级找 `assets`，打包后需用 `sys._MEIPASS` 兜底。
+- 产物 `dist\DeskPet.exe`，约 18.9 MB，单文件、双击即跑，不必带 `assets/` 目录。
+- 素材靠 `_MEIPASS` 找：`deskpet/paths.py` 里判了 `sys.frozen`，冻结时 `ASSETS` 指向 PyInstaller 的解包目录，源码运行时还是仓库里的 `assets/`。
+- 存档不受影响，仍在 `%APPDATA%\DeskPet\state.json` —— 换 exe 跑不丢状态。
+- 启动比源码慢 1~2 秒（单文件每次要把素材解包到临时目录）。嫌慢可以去掉 `--onefile` 改成 `--onedir`，产出一个文件夹，启动更快。
+- `build/`、`dist/`、`*.spec` 已进 `.gitignore`，不进仓库。
 
 ## 版权与免责
 

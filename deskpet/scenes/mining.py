@@ -15,7 +15,7 @@ from __future__ import annotations
 import time
 
 import deskpet.art as pet_art
-from deskpet import fx
+from deskpet import fx, sfx
 
 # 镐子抡起来比斧子更需要上下空间（起手在头顶、收势到脚前）
 MINE_PAD_X = 14
@@ -73,6 +73,7 @@ class Mining:
         if into >= HIT_AT and self.hits <= done:
             self.hits = done + 1
             fx.stone(pet, 7 if self.hits < HITS else 11)
+            sfx.play("dig")
 
     def _drop(self):
         """崩出来的石头和铜矿：落在脚前一点点，三件错开摆。"""

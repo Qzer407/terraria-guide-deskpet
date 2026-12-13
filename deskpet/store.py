@@ -44,6 +44,7 @@ def save(pet):
         "crates": int(getattr(pet, "crates", 0)),
         "stones": int(getattr(pet, "stones", 0)),
         "ores": int(getattr(pet, "ores", 0)),
+        "sound_on": bool(getattr(pet, "sound_on", True)),
     }
     try:
         os.makedirs(CONFIG_DIR, exist_ok=True)

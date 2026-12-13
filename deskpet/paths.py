@@ -26,8 +26,14 @@
 from __future__ import annotations
 
 import os
+import sys
 
-HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # 包在 deskpet/ 下，上跳一级
+# 打成 exe 之后 __file__ 在解包出来的临时目录里，素材得从 PyInstaller 的
+# _MEIPASS 找；源码运行时还是仓库里那个 assets/。存档不受影响（在 %APPDATA%）。
+if getattr(sys, "frozen", False):
+    HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(sys.executable)))
+else:
+    HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # 包在 deskpet/ 下，上跳一级
 ASSETS = os.path.join(HERE, "assets")
 
 CHARACTERS = os.path.join(ASSETS, "characters")
@@ -80,6 +86,19 @@ COPPER_PICKAXE = os.path.join(ITEMS, "tools", "copper_pickaxe", "copper_pickaxe.
 # 木钓竿：原版物品图 48x42，竿梢朝右上、卷线器在右上角；钓鱼时握把在手心
 WOOD_FISHING_POLE = os.path.join(ITEMS, "tools", "wood_fishing_pole",
                                  "wood_fishing_pole.png")
+
+# ---------------- 音效 ---------------- #
+# 原版 wav（wiki 下载后压到 45% 音量、截到 0.45 秒），名字按「什么时候响」起
+AUDIO = os.path.join(ASSETS, "audio")
+SFX = {
+    "chop": os.path.join(AUDIO, "chop.wav"),
+    "dig": os.path.join(AUDIO, "dig.wav"),
+    "hit": os.path.join(AUDIO, "hit.wav"),
+    "hurt": os.path.join(AUDIO, "hurt.wav"),
+    "pickup": os.path.join(AUDIO, "pickup.wav"),
+    "jump": os.path.join(AUDIO, "jump.wav"),
+    "splash": os.path.join(AUDIO, "splash.wav"),
+}
 
 # ---------------- 道具：材料 ---------------- #
 # 木匣 34x34、石块 16x16、铜矿 16x16，都是原版物品图

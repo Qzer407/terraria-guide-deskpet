@@ -97,6 +97,9 @@ def build_menu(pet):
     pet.topmost_var = tk.BooleanVar(value=bool(pet.state.get("topmost", True)))
     cfg.add_checkbutton(label="总在最前", variable=pet.topmost_var,
                         command=pet._toggle_topmost)
+    pet.sound_var = tk.BooleanVar(value=bool(pet.state.get("sound_on", True)))
+    cfg.add_checkbutton(label="音效", variable=pet.sound_var,
+                        command=pet._toggle_sound)
     pet.autostart_var = tk.BooleanVar(value=os.path.exists(AUTOSTART_VBS))
     cfg.add_checkbutton(label="开机自启", variable=pet.autostart_var,
                         command=pet._toggle_autostart)
