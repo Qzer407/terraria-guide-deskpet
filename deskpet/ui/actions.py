@@ -43,6 +43,10 @@ def feed(pet):
     pet.hunger = min(100.0, pet.hunger + 26)
     pet.mood = min(100.0, pet.mood + 8)
     pet.intimacy += 1
+    # 手边有砍树攒下的苹果就先吃存货；一个都没有也照样喂（他兜里总有，
+    # 只是不计数）—— 投喂是核心互动，不能因为「没苹果」被挡掉
+    if pet.apples > 0:
+        pet.apples -= 1
     # 投喂原版苹果（assets/food/apple/apple.png，24x26）：苹果先从手掌里出现，
     # 跟着抬起来的手一路送到嘴边，到张嘴那一帧（EAT_BITE）消失。
     apple = pet_art.apple_image(int(round(26 * pet.k)))          # 原版苹果 24x26，1 格 16px
@@ -114,6 +118,15 @@ def dash(pet):
     wander(pet, run=True)
 
 
+def chop_tree(pet):
+    """砍树：树长在手边，三斧子放倒，掉三个苹果（细节全在 scenes/tree.py）。"""
+    if pet.mode in ("drag", "fall", "sleep", "eat"):
+        return
+    if pet.chop.active:
+        return
+    pet.chop.start()
+
+
 def curl_up(pet):
     if pet.mode in ("drag", "fall"):
         return
@@ -143,8 +156,8 @@ def wake(pet, reason=""):
 
 
 def switch_form(pet, key: str, announce: bool = True):
-    """换个配色：向导 / 霜色向导 / 赤岩向导。"""
-    if key == pet.form or key not in pet_art.FORMS:
+    """换个配色 / 换皮肤：三个内置配色 + assets/skins 下的自定义皮肤。"""
+    if key == pet.form or not pet_art.form_ok(key):
         return
     pet.form = key
     pet.form_var.set(key)
@@ -229,7 +242,7 @@ def show_status(pet):
     messagebox.showinfo(
         "状态",
         f"饱食 {int(pet.hunger)} · 心情 {int(pet.mood)} · 亲密 {pet.intimacy}\n"
-        f"金币 {pet.coins} 枚")
+        f"金币 {pet.coins} 枚 · 苹果 {pet.apples} 个")
 
 
 def about(pet):
@@ -247,5 +260,6 @@ def about(pet):
         "它还会跳到你正在用的窗口顶边站着，窗口动了也跟着晃。\n\n"
         f"配置文件：{CONFIG_PATH}",
     )
+
 
 

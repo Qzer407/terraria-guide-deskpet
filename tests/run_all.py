@@ -28,6 +28,8 @@ CASES = [
     ("睡着与叫醒", "test_sleep.py"),
     ("怪物与向导脱离", "test_independence.py"),
     ("加新怪", "test_mobs.py"),
+    ("砍树", "test_chop.py"),
+    ("自定义皮肤", "test_skins.py"),
 ]
 
 
@@ -53,3 +55,5 @@ def main() -> int:
 
 
 sys.exit(main())
+
+

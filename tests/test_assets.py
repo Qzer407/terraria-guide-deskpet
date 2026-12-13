@@ -19,7 +19,7 @@ sys.path.insert(0, ROOT)
 from deskpet import paths  # noqa: E402
 
 GOOD_NAME = re.compile(r"^[a-z0-9][a-z0-9_.-]*$")
-ALLOWED_TOP = {"characters", "food", "items"}
+ALLOWED_TOP = {"characters", "food", "items", "scenery", "skins"}
 
 
 def walk():
@@ -39,7 +39,7 @@ def main():
 
     # ---------- 1. 顶层只允许三个分类 ----------
     top = {d.split(os.sep)[0] for d in dirs}
-    check_true("顶层是 characters/food/items", top <= ALLOWED_TOP and top == ALLOWED_TOP,
+    check_true("顶层只允许已知分类", top <= ALLOWED_TOP,
                "实际 %s" % sorted(top))
     check_true("没有老的平铺 source 目录", not os.path.isdir(os.path.join(paths.ASSETS, "source")))
 
@@ -74,7 +74,7 @@ def main():
                "%d 个在、缺 %s" % (present, missing))
 
     # ---------- 5. 战利品表能用 ----------
-    check_true("战利品图标表齐全", set(paths.LOOT) == {"coin", "coin_silver", "coin_gold"},
+    check_true("战利品图标表齐全", set(paths.LOOT) == {"coin", "coin_silver", "coin_gold", "apple"},
                "%s" % sorted(paths.LOOT))
     lost = [k for k, v in paths.LOOT.items() if not os.path.exists(v)]
     check_true("战利品图标文件都在", not lost, "缺 %s" % lost)
@@ -82,3 +82,5 @@ def main():
 
 main()
 sys.exit(finish())
+
+

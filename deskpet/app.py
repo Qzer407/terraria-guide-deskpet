@@ -31,7 +31,7 @@ from deskpet.body import jump_takeoff
 from deskpet.loot import (LOOT_LIFE, LOOT_MAX, PICKUP_ARM, PICKUP_CLIP,
                           PICKUP_FLY, PICKUP_FPS, PICKUP_GRAB, PICKUP_REACH,
                           PICKUP_TAKE)
-from deskpet.scenes import nymph, slime as battle
+from deskpet.scenes import nymph, slime as battle, tree as chop_scene
 from deskpet.ui import actions, menu
 from deskpet.win32 import (KEY, cursor_pos, enable_dpi_awareness,
                            foreground_window, make_noactivate, single_instance,
@@ -177,8 +177,8 @@ class DeskPet:
         self.follow = bool(state.get("follow", False))
         form = state.get("form", "ash")
         self.form = pet_art.LEGACY_FORMS.get(form, form)
-        if self.form not in pet_art.FORMS:
-            self.form = "ash"
+        if not pet_art.form_ok(self.form):
+            self.form = "ash"      # 皮肤文件夹被删了：退回向导
         self.sprite = sprite.SpriteView(self)
         self.particles = []
         self.food_item = None
@@ -190,6 +190,7 @@ class DeskPet:
         self.loot_sys = loot.LootSystem(self)
         self.perch_sys = perch.PerchSystem(self)
         self.coins = int(state.get("coins", 0))
+        self.apples = int(state.get("apples", 0))     # 砍树掉下来的苹果，投喂会消耗
 
         # 站到窗口标题栏上：perch 是当前站着的窗口，_hop 是一次跳跃的插值
         self.perch = None
@@ -221,6 +222,8 @@ class DeskPet:
         # 并按表上的 first 时间窗给出「第一次什么时候来」
         self.battle = battle.BattleScene(self)
         self.event = nymph.NymphEvent(self)
+        # 砍树：菜单点的一次性动作，不进 RULES（它不是敌人，是「他在干活」）
+        self.chop = chop_scene.ChopTree(self)
         self.next_scene = {}
         for _rule in scenes.RULES:
             if not hasattr(self, _rule.enabled):
@@ -371,8 +374,9 @@ class DeskPet:
             self._click_job = None
 
     def cycle_form(self):
-        i = pet_art.FORM_ORDER.index(self.form)
-        self.switch_form(pet_art.FORM_ORDER[(i + 1) % len(pet_art.FORM_ORDER)])
+            keys = [k for k, _ in pet_art.all_forms()]
+            i = keys.index(self.form) if self.form in keys else 0
+            self.switch_form(keys[(i + 1) % len(keys)])
 
     def on_menu(self, event):
         # 菜单一弹出来，前台窗口可能就变成自己了；先把它记下来，菜单里的
@@ -799,6 +803,9 @@ class DeskPet:
     def feed(self):
         actions.feed(self)
 
+    def chop_tree(self):
+        actions.chop_tree(self)
+
     def _sync_food(self, t):
         actions.sync_food(self, t)
 
@@ -1006,6 +1013,9 @@ class DeskPet:
         if self.event.active:
             self.event.tick(t, dt)
 
+        # ---- 砍树：树在自己的小窗口上，自己推进（不占 _tick 的分支）----
+        self.chop.tick(t)
+
         # 走位标记（_fleeing）只在戏里算数。戏演完了它还挂着的话（那趟走被中途
         # set_mode 打断过），下面跟随就会一直以为「他正忙着」，从此再也不跟。
         if not (self.battle.active or self.event.active):
@@ -1120,3 +1130,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+

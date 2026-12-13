@@ -17,6 +17,7 @@ import math
 from PIL import Image, ImageDraw
 
 import deskpet.paths as paths
+import deskpet.skins as skins
 
 BASE = 64.0             # 画布基准（**游戏像素**）：56/0.875 = 64，一帧角色高 56 格像素
 MEASURE = 240           # 量手心/嘴用的放大画布（坐标最后都除以它归一化，跟密度无关）
@@ -46,6 +47,25 @@ BOW_SRC_H = 32          # 弓长（源图像素）
 # 拿它当弓心等于把弓举到下巴；手工压到 0.56，弓就落在胸口偏下，
 # x 留在 0.262 不动 —— 再往右弓弧会切到脸，往左就成了「弓飘在身体外面」。
 HAND_OVERRIDE = {ATTACK_FRAME: (0.262, 0.560)}
+
+# --------------------------------------------------------------------------- #
+# 砍树：铜斧 + 森林树
+# --------------------------------------------------------------------------- #
+AXE_PATH = paths.COPPER_AXE
+TREE_PATH = paths.TREE
+
+AXE_SRC_H = 28          # 铜斧源图 32x28，和 56 高的立绘同一把尺子（1:1）
+# 三帧一挥：21 手举到头顶（抬手）、24 手劈到身前（落斧）、22 收回胸前（收势）。
+# 原版向导没有砍树动作，这三帧是整张表里手位唯一能连成「举—劈—收」的组合。
+CHOP_FRAMES = (21, 24, 22)
+# 每帧斧头怎么摆：(旋转角, 命中点x, 命中点y)。
+# 角是「斧子绕手柄转」的度数，正数往里劈；x/y 是斧图上挂在拳头上的那个点
+# （0.30, 0.62 落在柄尾偏上，握把的感觉）。这几个数是 5 倍放大逐个试出来的。
+CHOP_AXE = {
+    21: (-30.0, 0.30, 0.62),
+    24: (35.0, 0.30, 0.62),
+    22: (10.0, 0.30, 0.62),
+}
 
 FORMS = {
     "ash": dict(name="向导", label="向导"),
@@ -81,8 +101,37 @@ def _recolor(im: Image.Image, dh=0, ds=1.0, dv=1.0) -> Image.Image:
     return out
 
 
+_SKIN_FORMS: dict[str, dict] | None = None
+
+
+def skin_forms() -> dict[str, dict]:
+    """assets/skins 下扫出来的皮肤（启动扫一次就够，加皮肤要重启）。"""
+    global _SKIN_FORMS
+    if _SKIN_FORMS is None:
+        _SKIN_FORMS = skins.scan()
+    return _SKIN_FORMS
+
+
+def all_forms() -> list:
+    """配色菜单的全部选项：三个内置配色 + 自定义皮肤，顺序稳定。"""
+    out = [(k, FORMS[k]["label"]) for k in FORM_ORDER]
+    for k, v in skin_forms().items():
+        out.append((k, v["label"]))
+    return out
+
+
+def form_ok(key: str) -> bool:
+    return key in FORMS or key in skin_forms()
+
+
 def sheet(form: str = "ash") -> Image.Image:
-    form = form if form in FORMS else "ash"
+    if form not in FORMS:
+        # 自定义皮肤：直接用它自己的图，不做调色
+        got = skins.load(form)
+        if got is not None:
+            _SHEETS[form] = got
+            return got
+        form = "ash"
     if form not in _SHEETS:
         base = Image.open(SHEET_PATH).convert("RGBA")
         kwargs = RECOLOR[form]
@@ -115,6 +164,43 @@ def bow_image(h: int, flip: bool) -> Image.Image:
     return im
 
 
+_AXES: dict[tuple, Image.Image] = {}
+
+
+def axe_image(h: int, flip: bool, angle: float = 0.0) -> Image.Image:
+    """原版铜斧（32x28）。斧刃在右上、柄往左下；角色朝左时镜像，让斧刃朝前。"""
+    h = max(6, int(h))
+    key = (h, flip, round(angle, 1))
+    got = _AXES.get(key)
+    if got is not None:
+        return got
+    im = Image.open(AXE_PATH).convert("RGBA")
+    k = h / float(im.height)
+    im = im.resize((max(3, int(round(im.width * k))), h), Image.NEAREST)
+    if not flip:
+        im = im.transpose(Image.FLIP_LEFT_RIGHT)
+    if abs(angle) > 0.5:
+        im = im.rotate(angle, resample=Image.NEAREST, expand=True)
+    _AXES[key] = im
+    return im
+
+
+_TREES: dict[int, Image.Image] = {}
+
+
+def tree_image(h: int) -> Image.Image:
+    """原版森林树（88x430 整棵），按高度最近邻放大 —— 树干是 2 格宽、约 27 格高。"""
+    h = max(24, int(h))
+    got = _TREES.get(h)
+    if got is not None:
+        return got
+    im = Image.open(TREE_PATH).convert("RGBA")
+    k = h / float(im.height)
+    im = im.resize((max(6, int(round(im.width * k))), h), Image.NEAREST)
+    _TREES[h] = im
+    return im
+
+
 def render(
     form: str = "ash",
     frame_index: int = 0,
@@ -128,6 +214,7 @@ def render(
     sx_mul: float = 1.0,
     hold: bool = False,
     bow: bool = False,
+    axe: bool = False,
     **legacy,
 ) -> Image.Image:
     """把某一帧画成 size x size 的透明立绘（脚底对齐）。"""
@@ -176,6 +263,22 @@ def render(
         bx = max(0, min(bx, size - bim.width))
         by = max(0, min(by, size - bim.height))
         canvas.alpha_composite(bim, (bx, by))
+
+    if axe:
+        # 铜斧同样是「道具和角色同一把像素尺子」：源图 32x28，56 高的立绘 ⇒ 28 高
+        ah = max(8, int(round(AXE_SRC_H * (img.height / float(FH)))))
+        ang, fx, fy = CHOP_AXE.get(frame_index, (0.0, 0.30, 0.62))
+        aim = axe_image(ah, flip, ang)
+        hxn, hyn = hand_tip(frame_index)
+        if flip:
+            hxn = 1.0 - hxn
+            ang = -ang
+            aim = axe_image(ah, flip, ang)
+        ax = int(round(hxn * size - aim.width * fx))
+        ay = int(round(hyn * size - aim.height * fy))
+        ax = max(0, min(ax, size - aim.width))
+        ay = max(0, min(ay, size - aim.height))
+        canvas.alpha_composite(aim, (ax, ay))
 
     return canvas
 
@@ -479,6 +582,7 @@ def render_spark(size: int = 22, color=(255, 226, 140, 255)) -> Image.Image:
         star.append((50 + rr * math.cos(ang), 50 + rr * math.sin(ang)))
     d.polygon([(x * k, y * k) for x, y in star], fill=color)
     return img.resize((size, size), Image.LANCZOS)
+
 
 
 

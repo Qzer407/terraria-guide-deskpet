@@ -38,6 +38,7 @@ def save(pet):
         "battle_on": bool(pet.battle_on),
         "event_on": bool(pet.event_on),
         "coins": int(pet.coins),
+        "apples": int(getattr(pet, "apples", 0)),
     }
     try:
         os.makedirs(CONFIG_DIR, exist_ok=True)
@@ -45,3 +46,4 @@ def save(pet):
             json.dump(data, f, ensure_ascii=False, indent=2)
     except Exception:
         pass
+

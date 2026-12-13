@@ -117,6 +117,7 @@ class LootSystem:
             "coin": self.take_coin,
             "coin_silver": self.take_silver,
             "coin_gold": self.take_gold,
+            "apple": self.take_apple,
         }
 
     # ---------------- 掉在地上 ---------------- #
@@ -132,7 +133,8 @@ class LootSystem:
         # 币面尺寸就是原版贴图的长边（铜 12、银 14、金 16 游戏像素），
         # 乘 k 换成桌面像素，不额外缩放。6 是**桌面像素**的兜底下限，
         # 只在极端小的窗口里防 0 像素。
-        base = {"coin": 12.0, "coin_silver": 14.0, "coin_gold": 16.0}.get(kind, 12.0)
+        base = {"coin": 12.0, "coin_silver": 14.0, "coin_gold": 16.0,
+                "apple": 26.0}.get(kind, 12.0)
         size = int(max(6.0, base * pet.k))
         photo = ImageTk.PhotoImage(pet_art.loot_image(kind, size))
         vl, vt, vr, vb = virtual_screen()
@@ -331,6 +333,13 @@ class LootSystem:
         pet.coins += 100
         pet.mood = min(100.0, pet.mood + 4.0)
 
+    def take_apple(self, dot):
+        """砍树掉下来的苹果：进苹果仓，喂它的时候吃一个。"""
+        pet = self.pet
+        pet.apples += 1
+        pet.mood = min(100.0, pet.mood + 1.2)
+        pet.hunger = min(100.0, pet.hunger + 4.0)
+
     # ---------------- 去哪捡 ---------------- #
     def same_level(self, dot, tol: float = 40.0) -> bool:
         """这件掉落物是不是掉在「我脚下这条线」上。
@@ -415,5 +424,6 @@ class LootSystem:
         pet.dir = 1 if tx > pet.x else -1
         pet.set_mode("run" if abs(tx - pet.x) > 220 * pet.ui else "walk")
         self.next_at = time.time() + 3.0
+
 
 

@@ -223,6 +223,7 @@ DISPATCH = {
     "attack": state_timed,
     "pickup": state_timed,
     "hurt": state_timed,
+    "chop": state_timed,      # 砍树：时长由 scenes/tree.py 管，这里只负责定格站住
 }
 
 
@@ -237,7 +238,7 @@ def run(pet, t, dt, ground_y):
 # 接管里也允许整段播完的动作：菜单点的（摸头 / 投喂 / 换色 / 蜷缩 / 打滚 / 睡觉 /
 # 散步 / 跑 / 捡东西 / 射箭）和它们演出来的 turn。玩家一动手就立刻让路。
 ACTION_MODES = ("eat", "pet", "transform", "pickup", "curl", "roll", "sleep",
-                "attack", "hurt")
+                "attack", "hurt", "chop")
 
 
 def _owns(pet):
@@ -270,7 +271,9 @@ def _cancel_action(pet):
     画布上还留着半只苹果。收尾要连画布上的东西一起收。
     """
     m = pet.mode
-    if m == "pickup":
+    if m == "chop":
+        pet.chop.stop(drop_apples=False)  # 树连着窗口一起收，别把半棵树立在桌上
+    elif m == "pickup":
         pet.loot_sys.abort()             # 手里的直接进兜
     elif m == "eat":
         if pet.food_item:
@@ -372,3 +375,4 @@ def takeover(pet, t, dt, ground_y):
     if not landed_other:
         pet.y = ground_y - pet.jz
     pet.root.geometry(f"{w}x{h}+{int(pet.x)}+{int(pet.y)}")
+

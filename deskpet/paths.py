@@ -66,12 +66,24 @@ SLEEP_ICON = os.path.join(ITEMS, "bed", "sleeping_icon.png")
 WOODEN_BOW = os.path.join(ITEMS, "weapons", "wooden_bow", "wooden_bow.png")
 WOODEN_ARROW = os.path.join(ITEMS, "weapons", "wooden_arrow", "wooden_arrow.png")
 
+# ---------------- 道具：工具 ---------------- #
+# 铜斧：原版物品图 32x28，斧刃在右上、柄往左下伸；砍树时按手柄尾端挂在拳头上
+COPPER_AXE = os.path.join(ITEMS, "tools", "copper_axe", "copper_axe.png")
+
+# ---------------- 场景 ---------------- #
+# 森林树：原版整棵树贴图 88x430（树干 2 格宽、约 27 格高），透明底
+SCENERY = os.path.join(ASSETS, "scenery")
+# 自定义皮肤：一个皮肤一个文件夹，里面放 skin.png（+ 可选 skin.json）
+SKINS = os.path.join(ASSETS, "skins")
+TREE = os.path.join(SCENERY, "tree", "tree.png")
+
 # ---------------- 战利品表 ---------------- #
 # 键是存档里记的 kind（别改，改了老存档的钱就对不上图标），值是图标路径
 LOOT = {
     "coin": COPPER_COIN,
     "coin_silver": SILVER_COIN,
     "coin_gold": GOLD_COIN,
+    "apple": APPLE,          # 砍树掉的苹果，捡到进苹果仓
 }
 
 # ---------------- 用户数据 ---------------- #
@@ -84,4 +96,6 @@ STARTUP_DIR = os.path.join(
     os.environ.get("APPDATA", ""), r"Microsoft\Windows\Start Menu\Programs\Startup"
 )
 AUTOSTART_VBS = os.path.join(STARTUP_DIR, "DeskPet.vbs")
+
+
 

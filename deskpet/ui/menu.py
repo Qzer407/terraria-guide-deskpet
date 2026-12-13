@@ -32,9 +32,10 @@ def build_menu(pet):
     # ---------- 配色 ----------
     form_menu = _sub(pet, "配色")
     pet.form_var = tk.StringVar(value=pet.form)
-    for key in pet_art.FORM_ORDER:
+    # 三个内置配色 + assets/skins 下自己放的皮肤，都在这张表里
+    for key, label in pet_art.all_forms():
         form_menu.add_radiobutton(
-            label=pet_art.FORMS[key]["label"], value=key,
+            label=label, value=key,
             variable=pet.form_var, command=lambda k=key: pet.switch_form(k))
     pet.menu.add_separator()
 
@@ -43,6 +44,8 @@ def build_menu(pet):
     act = _sub(pet, "动作")
     act.add_command(label="摸头", command=pet.pet_head)
     act.add_command(label="投喂", command=pet.feed)
+    act.add_separator()
+    act.add_command(label="砍树", command=pet.chop_tree)
     act.add_separator()
     act.add_command(label="散步", command=pet.wander)
     act.add_command(label="奔跑", command=pet.dash)
@@ -95,3 +98,4 @@ def build_menu(pet):
     pet.menu.add_command(label="关于", command=pet.about)
     pet.menu.add_command(label="退出", command=pet.quit)
     return pet.menu
+

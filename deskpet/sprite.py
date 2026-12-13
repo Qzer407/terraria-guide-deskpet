@@ -135,6 +135,9 @@ CLIPS = {
     # 射箭：持弓定格在胸前(22)，举 0.52 秒等箭出去。
     # 只能用同一帧：弓的锚点按帧号查表，帧一变弓就跟着跳一格，看着像弓在抖。
     "attack": ([22], 1.0, False, pose_none),
+    # 砍树：抬手(21) → 劈下(24) → 收势(22)，8fps 一斧子 0.375 秒；
+    # 循环播，砍几下由 scenes/tree.py 的 CHOPS 管，播完那一刻树倒
+    "chop": (list(pet_art.CHOP_FRAMES), 8.0, True, pose_none),
     # 捡东西：伸手 → 抬 → 抓 → 收。飞行时长按 PICKUP_GRAB 那一帧倒推，
     # 所以「东西进手」和「手抬到位」是同一帧（改帧率/帧号见 loot.py 顶部常量）
     "pickup": (list(PICKUP_CLIP), PICKUP_FPS, False, pose_none),
@@ -200,6 +203,8 @@ class SpriteView:
                     pose["lean"] = -mag if right else mag
                 if mode == "attack":
                     pose["bow"] = True     # 抬手射箭时手上要有弓
+                elif mode == "chop":
+                    pose["axe"] = True     # 砍树时手上要有铜斧
                 frames.append(self.bake(idx, pose))
             got = (frames, fps, loop)
             self.clips[key] = got
@@ -279,3 +284,4 @@ class SpriteView:
             pet.canvas.tag_raise(self.food_item)
         if pet.loot_sys.hand_item:
             pet.canvas.tag_raise(pet.loot_sys.hand_item)
+
