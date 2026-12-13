@@ -88,12 +88,26 @@ def main():
                "木头 %d/%d，被子 %d 像素" % (wood, w, blue))
     check_true("被子里躺着人", body > 150, "上身像素 %d" % body)
 
-    # 原版比例：床 64 宽时人躺 56 长，也就是占床宽 56/64
+    # 原版比例：床 64 宽、玩家帧 40x56，躺下是整帧转 90°，床上 1 像素 = 帧里 1 像素。
+    # 可见身体在帧里只有 26x46，所以躺在床上的身子长 46/64 床宽、厚 26/64 床宽，
+    # 头顶留 8 像素透明边落在枕头上，脚端留 2 像素、不碰床尾。
+    m = art.lie_metrics(78)
+    unit = m["bed_w"] / 64.0
+    bed_x = (w - m["bed_w"]) / 2.0
     cols = [x for y in range(0, h - 26) for x in range(w) if px[x, y][3] > 200]
+    rows = [y for y in range(0, h) for x in range(w) if px[x, y][3] > 200]
     body_w = (max(cols) - min(cols) + 1) if cols else 0
-    want_w = round(lie.width * 0.68 * 56 / 64.0)
-    check_true("人长按原版占床宽 56/64", abs(body_w - want_w) <= 2,
+    want_w = round(46 / 64.0 * m["bed_w"])
+    check_true("人长按原版占床宽 46/64", abs(body_w - want_w) <= 2,
                "人长 %d，应为 %d" % (body_w, want_w))
+    check_true("头枕在枕头上（床头留出帧顶 8 像素透明边）",
+               abs(min(cols) - (bed_x + 8 * unit)) <= 2,
+               "头沿 x=%d，应在 %.0f" % (min(cols), bed_x + 8 * unit))
+    check_true("脚不顶床尾（帧底 2 像素 + 床尾余量）",
+               max(cols) < bed_x + 58 * unit,
+               "脚沿 x=%d，床尾 %.0f" % (max(cols), bed_x + 58 * unit))
+    check_true("背贴在被面上，不悬空", max(rows) >= h - m["surface"],
+               "身体最低 y=%d，被面 %.0f" % (max(rows), h - m["surface"]))
 
     # 三种配色都能躺，不能只有 ash 有床
     forms_ok = all(art.render_lie(form=f, size=78).getbbox() is not None

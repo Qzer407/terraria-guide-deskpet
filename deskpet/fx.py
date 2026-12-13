@@ -84,25 +84,28 @@ def _sleep_image(width: int) -> Image.Image:
 
 
 def zzz(pet):
-    """睡着时枕头那边挂原版的 Zzz 图标。
+    """睡着时脑袋正上方挂原版的 Zzz 图标。
 
-    原版只有一个图标（Sleeping Icon，32x18），不是一串各自变大的字母：
-    图标挂在头顶偏枕头一侧，跟着呼吸轻轻上下浮，醒来就收掉。
+    原版只有一个图标（Sleeping Icon，32x18），是床头上方的两格宽；
+    它不是一串各自变大的字母，也不跟着呼吸变形。桌宠窗口里按原版
+    「半张床」挂会压过脑袋，这里取 1/3 张床、保留 32:18 的比例和像素边，
+    浮在脑袋上方一像素、轻轻上下浮 1 像素，醒来就收掉。
     """
     for p in getattr(pet, "particles", []):
         if p.get("sleep_icon"):
             return
     w, h = pet._win_size()
-    width = max(12, int(round(w * 0.34)))       # 原版 32 宽 vs 床 64：正好半张床
+    m = pet_art.lie_metrics(w)
+    width = max(10, int(round(m["bed_w"] * 34 / 100.0)))
     img = _sleep_image(width)
     photo = ImageTk.PhotoImage(pet._to_photo(img))
-    # 头顶位置按躺姿几何算：床高 + 人厚从窗口底往上推，图标压在头顶上方（床头朝左）
-    m = pet_art.lie_metrics(w)
-    x = w * 0.37
-    y = h - m["surface"] - m["body_t"] - img.height / 2.0 - 0.02 * w
-    item = pet.canvas.create_image(x, y, image=photo, anchor="center")
+    # 头顶位置按躺姿几何算（床头朝左）：脑袋中心 = 床头 + 帧顶透明边 + 半个头
+    head_cx = (w * 0.5 - m["bed_w"] * 0.5 + m["head_pad"]
+               + m["head_len"] * 0.5 + m["unit"] * 2)
+    y = h - m["surface"] - m["body_t"] - img.height / 2.0 - m["unit"]
+    item = pet.canvas.create_image(head_cx, y, image=photo, anchor="center")
     pet.particles.append({
-        "item": item, "photo": photo, "x": x, "y": y,
+        "item": item, "photo": photo, "x": head_cx, "y": y,
         "vx": 0.0, "vy": 0.0, "g": 0.0,
         "life": 1e9, "decay": 0.0, "sleep_icon": True,
         "born": time.time(), "ph": random.uniform(0, math.tau),
