@@ -203,40 +203,55 @@ def bed_image(width: int) -> Image.Image:
     return im
 
 
+def lie_metrics(size: int = 240) -> dict:
+    """躺姿的几何量（都按画布像素）：床宽高、被面高度、人长、人厚。
+
+    原版床 64x32、玩家 40x56：人躺下长 56、厚 40。向导帧表有透明边，
+    按内容高 45 去对 56，量出来才是「看得见的身体」占床宽 56/64。
+    fx 里挂 Zzz 图标要拿头顶位置，也从这里算，别在两边各写一套魔数。
+    """
+    size = int(max(24, size))
+    bed_w = max(24, int(round(size * 0.68)))
+    bed_h = max(8, int(round(32 / 64.0 * bed_w)))
+    surface = bed_h * ((32 - BED_SURFACE_Y) / 32.0)
+    src = frame(0, "ash")
+    cbox = src.getbbox() or (0, 0, FW, FH)
+    content_w = max(1, cbox[2] - cbox[0])
+    content_h = max(1, cbox[3] - cbox[1])
+    k = (bed_w * 56 / 64.0) / content_h
+    return dict(bed_w=bed_w, bed_h=bed_h, surface=surface,
+                body_len=content_h * k, body_t=content_w * k)
+
+
 def render_lie(form: str = "ash", size: int = 240, breath: float = 0.0) -> Image.Image:
     """躺着睡：床贴底，人物顺时针转 90°（头朝右、脸朝上）压在被面上。
 
-    朝左的站立立绘顺时针转 90°：原来的「上」变成「右」，所以头正好落在
-    右边的枕头上；原来的「前」（脸朝左）变成「上」，于是是仰躺。
-    画布和 render() 一样是 size x size、底边对齐地面，直接用 anchored="s" 贴。
+    尺寸和位置照原版量：玩家贴图 40x56、床 64x32，躺下就是站立帧转 90°，
+    所以躺长正好占床宽的 56/64，床左右各剩 4/64 的空；
+    背贴在被面（y=11）那一行上，不悬空也不陷进被子。
     """
     size = int(max(24, size))
-    # 床占窗口宽度的 68%：铺满整宽时床沿顶到窗口两边，像一块地板而不是家具；
-    # 68% 时左右各留一指多，床才像「摆在桌上」而不是「占满屏」
-    bed = bed_image(int(round(size * 0.68)))
+    m = lie_metrics(size)
+    bed = bed_image(m["bed_w"])
     canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     canvas.alpha_composite(bed, ((size - bed.width) // 2, size - bed.height))
 
-    # 躺下的身子比站着小一圈，但不能太小：0.46 时头只有床高的一半，看着像小孩；
-    # 0.57 时人的长度约等于床宽 8 成、头正好枕在枕头上，再大就顶出床头板了
-    body_h = size * 0.57
-    k = body_h / FH
+    src = frame(0, form)
+    cbox = src.getbbox() or (0, 0, FW, FH)
+    k = m["body_len"] / max(1, cbox[3] - cbox[1])
     bw = max(1, int(round(FW * k)))
     bh = max(1, int(round(FH * k)))
-    body = frame(0, form).resize((bw, bh), Image.NEAREST)
+    body = src.resize((bw, bh), Image.NEAREST)
     body = body.rotate(-90, expand=True, resample=Image.NEAREST)
     box = body.getbbox()
     if box:
         body = body.crop(box)
 
-    # 被面离画布底有多高；再往下压几像素，背陷进被子里，不像悬在半空
-    surface = bed.height * ((32 - BED_SURFACE_Y) / 32.0)
-    sink = max(2, int(round(size * 0.055)))
-    bottom = size - int(round(surface)) + sink + int(round(breath))
-    # 头要落在枕头上：以床的右端（床头）为锚点往左排，不能按画布居中——
-    # 床缩到 68% 以后居中会把头摆到枕头左边，看着像睡在床板外面
+    # 被面离画布底有多高；背压在被面上 1 像素，既贴着又不埋进去
+    bottom = size - int(round(m["surface"])) + 1 + int(round(breath))
+    # 原版里人躺在床的 4/64 ~ 60/64 之间：脚不顶床尾、头正好枕在枕头上
     bed_x = (size - bed.width) // 2
-    x = bed_x + int(round(bed.width * 0.95)) - body.width
+    x = bed_x + int(round(bed.width * 60 / 64.0)) - body.width
     canvas.alpha_composite(body, (x, bottom - body.height))
     return canvas
 

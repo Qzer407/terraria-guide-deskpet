@@ -58,6 +58,8 @@ PLATINUM_COIN = os.path.join(ITEMS, "coins", "platinum_coin.png")
 # ---------------- 道具：家具 ---------------- #
 # 床：原版「已放置的床」贴图，64x32（4x2 格），枕头在右、床头板也在右
 BED = os.path.join(ITEMS, "bed", "bed.png")
+# 睡觉图标：原版 Sleeping Icon，32x18，斜排的 Zzz，透明底
+SLEEP_ICON = os.path.join(ITEMS, "bed", "sleeping_icon.png")
 
 # ---------------- 道具：武器 ---------------- #
 WOODEN_BOW = os.path.join(ITEMS, "weapons", "wooden_bow", "wooden_bow.png")

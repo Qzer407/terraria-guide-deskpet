@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""粒子效果：换色的光点、落地的扬灰、睡着冒的 Z。
+"""粒子效果：换色的光点、落地的扬灰、睡觉头顶的原版 Zzz。
 
 都是「画在画布上、每帧挪一点、过一会儿自己消失」的小东西，
 跟掉落物（会吸附、能捡、进兜里）不是一类，所以单独放这里。
@@ -15,9 +15,10 @@ import math
 import random
 import time
 
-from PIL import ImageTk
+from PIL import Image, ImageTk
 
 import deskpet.art as pet_art
+import deskpet.paths as pet_paths
 
 
 def sparks(pet, n=10):
@@ -62,35 +63,49 @@ def dust(pet, n=5):
         })
 
 
+# 原版 Sleeping Icon：32x18，斜排的 Zzz。图标是原样贴上去的，不调 alpha：
+# Tk 的画布只有色键没有透明混合，半透明会糊出一圈棕边，抖动又会闪，不如原像素干净。
+_SLEEP_SRC = None
+_SLEEP_IMGS: dict[int, Image.Image] = {}
+
+
+def _sleep_image(width: int) -> Image.Image:
+    """把原版图标缩到 width 宽（最近邻，保持像素边）。"""
+    global _SLEEP_SRC
+    got = _SLEEP_IMGS.get(width)
+    if got is not None:
+        return got
+    if _SLEEP_SRC is None:
+        _SLEEP_SRC = Image.open(pet_paths.SLEEP_ICON).convert("RGBA")
+    h = max(1, int(round(_SLEEP_SRC.height * width / float(_SLEEP_SRC.width))))
+    im = _SLEEP_SRC.resize((width, h), Image.NEAREST)
+    _SLEEP_IMGS[width] = im
+    return im
+
+
 def zzz(pet):
-    """睡觉时从枕头上飘起来的 Z。
+    """睡着时枕头那边挂原版的 Zzz 图标。
 
-    以前是每帧 6% 概率直接甩一个固定大小的粗体 Z，一秒钟能冒两三个，
-    大小一样、颜色一样、直上直下，看着像冒泡不像睡着。现在：
-      · 1.0~1.6 秒才放一个（pet._zzz_at 节流），偶尔换成小写 z
-      · 一边升一边慢慢变大、颜色从深棕褪到浅棕，末尾自己消失
-      · 走一点很轻的横向摆动，像呼气带出来的
+    原版只有一个图标（Sleeping Icon，32x18），不是一串各自变大的字母：
+    图标挂在头顶偏枕头一侧，跟着呼吸轻轻上下浮，醒来就收掉。
     """
-    now = time.time()
-    if now < getattr(pet, "_zzz_at", 0.0):
-        return
-    pet._zzz_at = now + random.uniform(0.75, 1.15)
-
+    for p in getattr(pet, "particles", []):
+        if p.get("sleep_icon"):
+            return
     w, h = pet._win_size()
-    base = max(7, int(round(w * 0.105)))
-    x = w * 0.76 + random.uniform(-0.8, 0.8)
-    y = h * 0.54 + random.uniform(-1.0, 1.0)
-    text = "Z" if random.random() < 0.7 else "z"
-    item = pet.canvas.create_text(
-        x, y, text=text, fill="#8a6a52",
-        font=("Segoe UI", base, "bold"))
+    width = max(12, int(round(w * 0.34)))       # 原版 32 宽 vs 床 64：正好半张床
+    img = _sleep_image(width)
+    photo = ImageTk.PhotoImage(pet._to_photo(img))
+    # 头顶位置按躺姿几何算：床高 + 人厚从窗口底往上推，图标压在头顶上方
+    m = pet_art.lie_metrics(w)
+    x = w * 0.63
+    y = h - m["surface"] - m["body_t"] - img.height / 2.0 - 0.02 * w
+    item = pet.canvas.create_image(x, y, image=photo, anchor="center")
     pet.particles.append({
-        "item": item, "photo": None, "x": x, "y": y,
-        "vx": 0.12 * pet.zoom, "vy": -1.0 * pet.zoom, "g": 0.0,
-        "life": 1.0, "decay": 0.30,
-        "fs": (base * 0.55, base * 1.0),
-        "c0": (122, 82, 54), "c1": (190, 170, 148),
-        "ph": random.uniform(0, math.tau), "sway": 0.45 * pet.zoom,
+        "item": item, "photo": photo, "x": x, "y": y,
+        "vx": 0.0, "vy": 0.0, "g": 0.0,
+        "life": 1e9, "decay": 0.0, "sleep_icon": True,
+        "born": time.time(), "ph": random.uniform(0, math.tau),
     })
 
 
@@ -98,7 +113,18 @@ def step(pet, dt):
     """推进一帧：活着的挪位置、到期的从画布上删掉。"""
     alive = []
     k = dt * 25.0          # 旧速度是按 40ms 一帧写的
+    now = time.time()
     for p in pet.particles:
+        if p.get("sleep_icon"):
+            # 醒来的那一帧就收掉，不留在头顶
+            if pet.mode != "sleep":
+                pet.canvas.delete(p["item"])
+                continue
+            age = now - p["born"]
+            bob = math.sin(p["ph"] + age * 1.2) * 1.0 * pet.zoom
+            pet.canvas.coords(p["item"], p["x"], p["y"] + bob)
+            alive.append(p)
+            continue
         p["life"] -= dt * p.get("decay", 0.55)
         if p["life"] <= 0:
             pet.canvas.delete(p["item"])
@@ -106,22 +132,11 @@ def step(pet, dt):
         p["x"] += p["vx"] * k
         p["y"] += p["vy"] * k
         p["vy"] += p.get("g", 0.30 * pet.zoom) * k
-        t = max(0.0, min(1.0, 1.0 - p["life"]))
         r = p.get("r")
         if r:
             # 扬灰是画布矩形，得给全四个坐标，给两个会抛 TclError
             pet.canvas.coords(p["item"], p["x"] - r, p["y"] - r,
                               p["x"] + r, p["y"] + r)
-        elif p.get("fs"):
-            # 睡觉的 Z：一边升一边长大、颜色褪浅，再带一点左右轻摆
-            fs = p["fs"]
-            sz = max(6, int(round(fs[0] + (fs[1] - fs[0]) * t)))
-            c0, c1 = p["c0"], p["c1"]
-            fill = "#%02x%02x%02x" % tuple(
-                max(0, min(255, int(c0[i] + (c1[i] - c0[i]) * t))) for i in range(3))
-            pet.canvas.itemconfig(p["item"], font=("Segoe UI", sz, "bold"), fill=fill)
-            sx = math.sin(p["ph"] + t * 4.0) * p["sway"]
-            pet.canvas.coords(p["item"], p["x"] + sx, p["y"])
         else:
             pet.canvas.coords(p["item"], p["x"], p["y"])
         alive.append(p)

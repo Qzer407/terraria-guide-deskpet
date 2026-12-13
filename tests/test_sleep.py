@@ -88,21 +88,40 @@ def main():
                "木头 %d/%d，被子 %d 像素" % (wood, w, blue))
     check_true("被子里躺着人", body > 150, "上身像素 %d" % body)
 
+    # 原版比例：床 64 宽时人躺 56 长，也就是占床宽 56/64
+    cols = [x for y in range(0, h - 26) for x in range(w) if px[x, y][3] > 200]
+    body_w = (max(cols) - min(cols) + 1) if cols else 0
+    want_w = round(lie.width * 0.68 * 56 / 64.0)
+    check_true("人长按原版占床宽 56/64", abs(body_w - want_w) <= 2,
+               "人长 %d，应为 %d" % (body_w, want_w))
+
     # 三种配色都能躺，不能只有 ash 有床
     forms_ok = all(art.render_lie(form=f, size=78).getbbox() is not None
                    for f in art.FORM_ORDER)
     check_true("三种配色都躺得上床", forms_ok)
 
-    # ---------- 7. Z 从枕头上方冒（头在右边） ----------
+    # ---------- 7. 原版 Zzz 图标挂在枕头那一侧，醒来收掉 ----------
     from deskpet import fx
+    icon = Image.open(paths.SLEEP_ICON)
+    check_true("睡觉图标是原版 32x18", icon.size == (32, 18), "实际 %s" % (icon.size,))
+
+    p.sleep()
     made = []
-    p._zzz_at = 0.0          # 前面睡觉时可能已经放过 Z，节流要先清掉
-    real_create = p.canvas.create_text
-    p.canvas.create_text = lambda x, y, **kw: made.append((x, y)) or real_create(x, y, **kw)
+    real_img = p.canvas.create_image
+    p.canvas.create_image = lambda x, y, **kw: made.append((x, y)) or real_img(x, y, **kw)
     fx.zzz(p)
-    p.canvas.create_text = real_create
-    check_true("Z 在枕头那一侧（右边）", made and made[0][0] > w * 0.6,
-               "Z 位置 %s" % (made[:1],))
+    p.canvas.create_image = real_img
+    check_true("Zzz 在枕头那一侧（右边）", made and made[0][0] > w * 0.5,
+               "Zzz 位置 %s" % (made[:1],))
+    icon_items = [q["item"] for q in p.particles if q.get("sleep_icon")]
+    check_true("睡着时头顶挂着图标", len(icon_items) == 1, "图标 %d 个" % len(icon_items))
+    check_true("重复调用不会叠出第二个", (fx.zzz(p) or True) and
+               len([q for q in p.particles if q.get("sleep_icon")]) == 1)
+
+    p.wake()
+    pump(p, 0.2)
+    check_true("醒来图标就收掉",
+               not [q for q in p.particles if q.get("sleep_icon")])
 
     info("睡觉", "窗口 %.0f~%.0f 秒，犯困骰子 %.0f~%.0f 秒一次"
          % (actions.SLEEP_TIME[0], actions.SLEEP_TIME[1],
