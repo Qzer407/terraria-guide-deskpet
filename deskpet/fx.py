@@ -96,9 +96,9 @@ def zzz(pet):
     width = max(12, int(round(w * 0.34)))       # 原版 32 宽 vs 床 64：正好半张床
     img = _sleep_image(width)
     photo = ImageTk.PhotoImage(pet._to_photo(img))
-    # 头顶位置按躺姿几何算：床高 + 人厚从窗口底往上推，图标压在头顶上方
+    # 头顶位置按躺姿几何算：床高 + 人厚从窗口底往上推，图标压在头顶上方（床头朝左）
     m = pet_art.lie_metrics(w)
-    x = w * 0.63
+    x = w * 0.37
     y = h - m["surface"] - m["body_t"] - img.height / 2.0 - 0.02 * w
     item = pet.canvas.create_image(x, y, image=photo, anchor="center")
     pet.particles.append({

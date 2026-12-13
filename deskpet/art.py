@@ -183,8 +183,9 @@ def render(
 # --------------------------------------------------------------------------- #
 # 睡觉：原版的床 + 躺上去的人
 # --------------------------------------------------------------------------- #
-# 床的原版贴图是 64x32（4x2 格）：床头板在右（x58-63 一整条），枕头在右上，
-# 被面从 y=10 起，底下的木架从 y=20 起。躺下的人背要落在被面上（y≈11）。
+# 床的原版贴图是 64x32（4x2 格）：原图床头板在右（x58-63 一整条），枕头在右上，
+# 被面从 y=10 起，底下的木架从 y=20 起；render_lie 里镜像到床头朝左。
+# 躺下的人背要落在被面上（y≈11）。
 BED_SURFACE_Y = 11
 
 _BEDS: dict[int, Image.Image] = {}
@@ -224,7 +225,7 @@ def lie_metrics(size: int = 240) -> dict:
 
 
 def render_lie(form: str = "ash", size: int = 240, breath: float = 0.0) -> Image.Image:
-    """躺着睡：床贴底，人物顺时针转 90°（头朝右、脸朝上）压在被面上。
+    """躺着睡：床贴底，床头（枕头）朝左，人物逆时针转 90°（头朝左、脸朝上）压在被面上。
 
     尺寸和位置照原版量：玩家贴图 40x56、床 64x32，躺下就是站立帧转 90°，
     所以躺长正好占床宽的 56/64，床左右各剩 4/64 的空；
@@ -232,7 +233,8 @@ def render_lie(form: str = "ash", size: int = 240, breath: float = 0.0) -> Image
     """
     size = int(max(24, size))
     m = lie_metrics(size)
-    bed = bed_image(m["bed_w"])
+    # 原版贴图床头板和枕头都在右边，这里镜像到左边
+    bed = bed_image(m["bed_w"]).transpose(Image.FLIP_LEFT_RIGHT)
     canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     canvas.alpha_composite(bed, ((size - bed.width) // 2, size - bed.height))
 
@@ -242,7 +244,7 @@ def render_lie(form: str = "ash", size: int = 240, breath: float = 0.0) -> Image
     bw = max(1, int(round(FW * k)))
     bh = max(1, int(round(FH * k)))
     body = src.resize((bw, bh), Image.NEAREST)
-    body = body.rotate(-90, expand=True, resample=Image.NEAREST)
+    body = body.rotate(90, expand=True, resample=Image.NEAREST)
     box = body.getbbox()
     if box:
         body = body.crop(box)
@@ -251,7 +253,7 @@ def render_lie(form: str = "ash", size: int = 240, breath: float = 0.0) -> Image
     bottom = size - int(round(m["surface"])) + 1 + int(round(breath))
     # 原版里人躺在床的 4/64 ~ 60/64 之间：脚不顶床尾、头正好枕在枕头上
     bed_x = (size - bed.width) // 2
-    x = bed_x + int(round(bed.width * 60 / 64.0)) - body.width
+    x = bed_x + int(round(bed.width * 4 / 64.0))
     canvas.alpha_composite(body, (x, bottom - body.height))
     return canvas
 

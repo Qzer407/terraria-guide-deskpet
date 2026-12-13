@@ -100,7 +100,7 @@ def main():
                    for f in art.FORM_ORDER)
     check_true("三种配色都躺得上床", forms_ok)
 
-    # ---------- 7. 原版 Zzz 图标挂在枕头那一侧，醒来收掉 ----------
+    # ---------- 7. 原版 Zzz 图标挂在枕头那一侧（床头朝左），醒来收掉 ----------
     from deskpet import fx
     icon = Image.open(paths.SLEEP_ICON)
     check_true("睡觉图标是原版 32x18", icon.size == (32, 18), "实际 %s" % (icon.size,))
@@ -111,7 +111,7 @@ def main():
     p.canvas.create_image = lambda x, y, **kw: made.append((x, y)) or real_img(x, y, **kw)
     fx.zzz(p)
     p.canvas.create_image = real_img
-    check_true("Zzz 在枕头那一侧（右边）", made and made[0][0] > w * 0.5,
+    check_true("Zzz 在枕头那一侧（左边）", made and made[0][0] < w * 0.5,
                "Zzz 位置 %s" % (made[:1],))
     icon_items = [q["item"] for q in p.particles if q.get("sleep_icon")]
     check_true("睡着时头顶挂着图标", len(icon_items) == 1, "图标 %d 个" % len(icon_items))
