@@ -42,6 +42,32 @@ def main():
     check("有 7 张正向帧", len(b.photos) == 7)
     check("有 7 张镜像帧", len(b.photos_flip) == 7)
 
+    # ---- 3b 朝向：原版帧朝左，往右跳才镜像 ----
+    # 证据不是「我觉得」：原版 Bunny 第 0 帧里眼睛（RGB 都 < 40 的暗像素）在 x=6~7，
+    # 左边 10 列 184 个不透明像素、右边 10 列 84 个 —— 脸和耳朵都在左边。
+    from PIL import Image       # noqa: E402
+    sheet = Image.open(bunny_mod.paths.BUNNY_SHEET).convert("RGBA")
+    f0 = sheet.crop((0, 0, bunny_mod.SRC_W, bunny_mod.SRC_H)).load()
+    eye = [x for y in range(bunny_mod.SRC_H) for x in range(bunny_mod.SRC_W)
+           if f0[x, y][3] > 0 and max(f0[x, y][:3]) < 40]
+    check("原版眼睛在左半边", bool(eye) and max(eye) < bunny_mod.SRC_W / 2,
+          "x=%s" % (sorted(set(eye)) if eye else None))
+
+    # 往右跳：显示镜像帧（flip=True）；往左跳：显示原帧
+    b.phase = "hop"
+    b.hop_t0 = time.perf_counter()
+    b.hop_from = b.hop_to = b.x
+    b.deadline = time.perf_counter() + 30.0
+    b.leaving = False
+    b.dir = 1
+    pump(p, 0.05)
+    check("往右跳用镜像帧", getattr(b, "_cur", (0, None))[1] is True, str(b._cur))
+    b.dir = -1
+    b.hop_t0 = time.perf_counter()
+    pump(p, 0.05)
+    check("往左跳用原帧", getattr(b, "_cur", (0, None))[1] is False, str(b._cur))
+    b.phase = "rest"
+
     # ---- 4 会跳着走 ----
     x0 = b.x
     pump(p, 1.6)

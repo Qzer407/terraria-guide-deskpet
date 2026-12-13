@@ -114,7 +114,9 @@ class Bunny:
         pet = self.pet
         self.win = tk.Toplevel(pet.root)
         self.win.overrideredirect(True)
-        self.win.attributes("-topmost", True)
+        # 兔子跟人同进退：人没勾「总在最前」时兔子也别置顶。否则会出现
+        # 「任务栏把向导盖住了、兔子还在任务栏上面跳」——看着就像人没了。
+        self.win.attributes("-topmost", bool(int(pet.root.attributes("-topmost") or 0)))
         self.win.config(bg=KEY)
         try:
             self.win.wm_attributes("-transparentcolor", KEY)
@@ -196,7 +198,7 @@ class Bunny:
             self.dir = 1 if cx_bun >= cx_pet else -1
 
         if self.phase == "rest":
-            self._set_frame(0, self.dir < 0)
+            self._set_frame(0, self.dir > 0)
             if t >= self.t_next:
                 self.phase = "hop"
                 self.hop_t0 = t
@@ -215,7 +217,7 @@ class Bunny:
                 # 抛物线：4h·u(1-u)，一跳一个拱
                 self.y = (pet.stand_feet() - self.h
                           - 4.0 * HOP_PEAK * k * u * (1.0 - u))
-                self._set_frame(int(u * N_FRAMES), self.dir < 0)
+                self._set_frame(int(u * N_FRAMES), self.dir > 0)
 
         self.y = pet.stand_feet() - self.h if self.phase == "rest" else self.y
         self._place()
@@ -230,7 +232,13 @@ class Bunny:
 
 
 def flipped_frames(w: int, h: int) -> list[Image.Image]:
-    """朝左的一套（原版兔子朝右，朝左时整帧镜像）。"""
+    """朝右的一套。
+
+    原版 `Bunny.png` 是**朝左**画的：眼睛在距左侧 6~7 像素那一列，耳朵和脸都在左边，
+    身子的重量也压在左边（左边 10 列 184 个不透明像素，右边 10 列 84 个）。
+    所以**往右走**才要整帧镜像 —— 以前写成 `dir < 0` 时镜像，结果往左走显示朝右、
+    往右走显示朝左，怎么看都是「反着跳」。
+    """
     key = (w, h, "flip")
     got = _FRAMES.get(key)
     if got is not None:
