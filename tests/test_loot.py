@@ -195,21 +195,7 @@ def main_():
     check_true("切接管时收掉半只苹果", had_apple and p.food_item is None,
                "切之前有苹果 %s，切之后 %s" % (had_apple, p.food_item))
 
-    # --- 接管期间菜单里的自主动作不生效（否则闪一帧就被主循环顶掉） ---
-    p.set_mode("idle")
-    p.wander()
-    wander_mode = p.mode
-    p.curl_up()
-    curl_mode = p.mode
-    p.roll()
-    roll_mode = p.mode
-    p.sleep()
-    sleep_mode = p.mode
-    check_true("接管时自主动作不抢控制权",
-               wander_mode == "idle" and curl_mode == "idle"
-               and roll_mode == "idle" and sleep_mode == "idle",
-               "wander=%s curl=%s roll=%s sleep=%s"
-               % (wander_mode, curl_mode, roll_mode, sleep_mode))
+    # --- 接管下菜单动作由 tests/test_takeover.py 统一验：能播、一动手就让路 ---
     p.takeover = False
 
     close(p)

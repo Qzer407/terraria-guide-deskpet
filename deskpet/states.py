@@ -219,10 +219,33 @@ def run(pet, t, dt, ground_y):
 # --------------------------------------------------------------------------- #
 # 玩家接管
 # --------------------------------------------------------------------------- #
-def _cancel_oneshot(pet):
-    """把正在播的一次性动作收干净，交还控制权。
+# 接管里也允许整段播完的动作：菜单点的（摸头 / 投喂 / 换色 / 蜷缩 / 打滚 / 睡觉 /
+# 散步 / 跑 / 捡东西 / 射箭）和它们演出来的 turn。玩家一动手就立刻让路。
+ACTION_MODES = ("eat", "pet", "transform", "pickup", "curl", "roll", "sleep",
+                "attack")
 
-    吃了半口 / 摸到一半 / 换色换到一半、捡东西捡到一半时人按了方向键：
+
+def _owns(pet):
+    """当前这个模式算不算「正在演的动作」，接管得先让开。
+
+    walk / run / turn 只有从菜单点散步 / 跑时才算（`_auto_walk`）：
+    接管自己按键走出来的 walk 要是也当动作，一松手它就会顺着上次的目标自己走开。
+    """
+    if pet.mode in ("walk", "run", "turn"):
+        return pet._auto_walk
+    return pet.mode in ACTION_MODES
+
+
+def _input_pressed(pet):
+    """玩家这一帧动没动手：A/D 左右、空格跳、S 下平台、左键射箭。"""
+    return bool(pet._dir_pressed() or pet._click is not None
+                or pet._jump_queued or pet._down_queued)
+
+
+def _cancel_action(pet):
+    """把正在播的动作收干净，交还控制权。
+
+    吃了半口 / 摸到一半 / 换色换到一半、捡东西捡到一半、散步散到一半时人动手了：
     以前这里直接 return（吃）或只处理捡东西，结果是「按着 A 也走不动 1.5 秒」，
     画布上还留着半只苹果。收尾要连画布上的东西一起收。
     """
@@ -233,35 +256,27 @@ def _cancel_oneshot(pet):
         if pet.food_item:
             pet.canvas.delete(pet.food_item)
             pet.food_item = None
-    pet.set_mode("idle")
+    pet.set_mode("idle")                 # 顺手把 _auto_walk 清掉
 
 
 def takeover(pet, t, dt, ground_y):
     """接管：A/D 走、空格跳、S 下平台、左键射箭。
 
-    一次性动作（吃 / 摸头 / 换色 / 射箭 / 捡东西）有自己的播放窗口，接管不能把它顶掉：
-    否则苹果刚生成、下一帧就被切回 idle（看着就是「出现了但不吃」），捡东西同理。
-    但玩家一按方向键就说明想走了 —— 这时候动作让路，别把人钉在原地。
+    菜单里的动作在接管下照样能点、能整段播完（否则点了没反应）：
+    动作演的时候接管不抢位置，玩家一动（方向键 / 空格 / S / 左键）立刻收摊交还。
     """
     w, h = pet._win_size()
     vl, vt, vr, vb = virtual_screen()
 
-    if pet._dir_pressed() and pet.mode in ("eat", "pet", "transform", "pickup"):
-        _cancel_oneshot(pet)
-    elif pet._click is not None and pet.mode in ("eat", "pet", "transform", "pickup"):
-        # 想射箭（按了左键）时也一样让路：怪都到脚边了，不能还在嚼苹果
-        _cancel_oneshot(pet)
-    if pet.mode_until and pet.mode in ("eat", "pet", "transform", "attack", "pickup"):
-        if t < pet.mode_until:
-            if pet.mode == "eat":
-                pet._sync_food(t)
+    if _owns(pet):
+        if _input_pressed(pet):
+            _cancel_action(pet)          # 玩家动手：这一帧就开始走位 / 射箭
+        else:
+            # 动作照常播：位置先跟地面（或脚下的平台）对齐，别在半空里做动作
             pet.y = ground_y - pet.jz
+            DISPATCH[pet.mode](pet, t, dt, ground_y)
             pet._place()
             return
-        if pet.food_item:                # 到点还没被咬掉的苹果收走
-            pet.canvas.delete(pet.food_item)
-            pet.food_item = None
-        pet.set_mode("idle")
 
     if pet.mode == "fall":
         tick_fall(pet, dt, ground_y, dust=False)

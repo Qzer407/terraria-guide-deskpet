@@ -79,10 +79,8 @@ def sync_food(pet, t):
 # 姿态
 # --------------------------------------------------------------------------- #
 def wander(pet, run=False):
-    # 接管时人自己在走：这几项「自主姿态」交给 takeover 每帧重算，留着只会被顶掉，
-    # 看着就是菜单点了没反应。直接不吃这条指令，别闪一下再消失。
-    if pet.takeover:
-        return
+    # 接管时也照跑：接管主循环看到 _auto_walk 就让路，玩家一按方向键立刻交还
+    # （见 states.takeover / _owns）。以前直接 return，菜单点了没反应。
     if pet.mode in ("drag", "fall", "eat", "curl", "roll", "turn", "attack"):
         return
     if pet.battle.active:
@@ -92,6 +90,7 @@ def wander(pet, run=False):
     lo, hi = vl + 10, vr - w - 10
     if hi <= lo:
         return
+    pet._auto_walk = True
     pet.target_x = random.uniform(lo, hi)
     new_dir = 1 if pet.target_x > pet.x else -1
     mode = "run" if run else "walk"
@@ -112,21 +111,19 @@ def dash(pet):
 
 
 def curl_up(pet):
-    if pet.takeover or pet.mode in ("drag", "fall"):
+    if pet.mode in ("drag", "fall"):
         return
     pet.set_mode("curl", random.uniform(3.5, 6.5))
 
 
 def roll(pet):
-    if pet.takeover or pet.mode in ("drag", "fall"):
+    if pet.mode in ("drag", "fall"):
         return
     pet.set_mode("roll", 1.35)
     pet.mood = min(100.0, pet.mood + 2)
 
 
 def sleep(pet, announce=True):
-    if pet.takeover:
-        return
     pet.set_mode("sleep")
 
 

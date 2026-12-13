@@ -194,6 +194,7 @@ class DeskPet:
         self._jump_queued = False
         self._down_queued = False    # 接管时按 S：从平台上下去
         self._click = None
+        self._auto_walk = False      # 菜单点的散步 / 跑：接管时也让路，一动手就交还
         self.hook = input_hook.InputHook(self._on_key, self._on_click)
 
         # ---- 随机场景（剧本）----
@@ -390,6 +391,10 @@ class DeskPet:
         self.mode = mode
         self.mode_t0 = time.perf_counter()
         self.mode_until = self.mode_t0 + duration if duration else 0.0
+        # 菜单点的「散步 / 跑」才带这个标记：接管主循环凭它区分
+        # 「动作在走」和「玩家按着方向键走出来的 walk」，别让一松手还顺着旧目标走
+        if mode not in ("walk", "run", "turn"):
+            self._auto_walk = False
 
     def now(self):
         return time.perf_counter()
