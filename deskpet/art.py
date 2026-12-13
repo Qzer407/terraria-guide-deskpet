@@ -207,17 +207,20 @@ def bed_image(width: int) -> Image.Image:
 def lie_metrics(size: int = 240) -> dict:
     """躺姿的几何量（都按画布像素）：床宽高、被面高度、人长、人厚、1 游戏像素多大。
 
-    原版：床 64x32、玩家帧 40x56，躺下就是把**整帧**（连带透明边）转 90°，
-    所以床上的 1 像素 = 帧里的 1 像素 = bed_w/64。可见身体只占帧里的
-    46x26（帧 40x56 里四周有透明边），躺下来就是 46/64 床宽长、26 像素厚，
-    不是把内容拉满整帧 —— 早前按「内容对 56」放大，人比床还长，才会顶到床尾。
-    fx 里挂 Zzz 图标要拿头顶位置，也从这里算，别在两边各写一套魔数。
+    **人躺下和站着一样大**：站立时 1 帧像素 = `size*0.875/56`（render 里的 body_h/FH），
+    躺下就用同一个 `unit`，不再按床宽反推 —— 之前取 `bed_w/64` 把床钉在 68% 画布宽，
+    人只能跟着缩到站立的 0.68 倍，看着就是「一睡觉就变小了一个号」。
+
+    代价是床必须跟着长：原版床 64x32，按同一个 unit 就是 64*unit 宽 = **一整个画布宽**。
+    这是原版的真实比例（床只比人长一点），要人不变小，床就没有更小的余地。
+    可见身体只占帧里的 46x26（帧 40x56 四周有透明边），躺下来就是 46/64 床宽长、
+    26/64 厚，不是把内容拉满整帧。
     """
     size = int(max(24, size))
-    bed_w = max(24, int(round(size * 0.68)))
-    bed_h = max(8, int(round(32 / 64.0 * bed_w)))
+    unit = size * 0.875 / FH          # 和站立同一个缩放（render 的 k）
+    bed_w = max(24, int(round(64 * unit)))
+    bed_h = max(8, int(round(32 * unit)))
     surface = bed_h * ((32 - BED_SURFACE_Y) / 32.0)
-    unit = bed_w / 64.0
     src = frame(0, "ash")
     cbox = src.getbbox() or (0, 0, FW, FH)
     return dict(bed_w=bed_w, bed_h=bed_h, surface=surface, unit=unit,
@@ -231,20 +234,24 @@ def lie_metrics(size: int = 240) -> dict:
 HEAD_LEN = 12
 
 
-def render_lie(form: str = "ash", size: int = 240, breath: float = 0.0) -> Image.Image:
+def render_lie(form: str = "ash", size: int = 240, breath: float = 0.0,
+               with_bed: bool = True) -> Image.Image:
     """躺着睡：床贴底，床头（枕头）朝左，人物头朝左、脸朝上压在被面上。
 
     位置照原版：帧的头端对齐床头，帧顶那 8 像素透明边保下来，
     可见的脑袋就正好落在枕头上（不是顶到床头板）；脚端同样留出帧底的 2 像素
     加床尾余量，脚不碰床尾。背贴在被面（y=11）那一行上，压进去 1 像素。
+
+    `with_bed=False` 只出人（测试要量人的位置和长短，床铺在底下会把 bbox 撑满）。
     """
     size = int(max(24, size))
     m = lie_metrics(size)
-    # 原版贴图床头板和枕头都在右边，这里镜像到左边
-    bed = bed_image(m["bed_w"]).transpose(Image.FLIP_LEFT_RIGHT)
     canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    bed_x = (size - bed.width) // 2
-    canvas.alpha_composite(bed, (bed_x, size - bed.height))
+    bed_x = (size - m["bed_w"]) // 2
+    if with_bed:
+        # 原版贴图床头板和枕头都在右边，这里镜像到左边
+        bed = bed_image(m["bed_w"]).transpose(Image.FLIP_LEFT_RIGHT)
+        canvas.alpha_composite(bed, (bed_x, size - bed.height))
 
     src = frame(0, form)
     k = m["unit"]          # 床上 1 像素 = 帧里 1 像素，整帧等比，不单拉内容
