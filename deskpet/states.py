@@ -157,13 +157,16 @@ def state_drag(pet, t, dt, ground_y):
 
 
 def state_fall(pet, t, dt, ground_y):
-    if tick_fall(pet, dt, ground_y):
-        pet._place()
+    tick_fall(pet, dt, ground_y)
+    # 落地那一帧也必须挪窗口。以前写成「还在空中才 _place」，落点只改了 y 没落到窗口上：
+    # 脚底已经站在平台顶，画面还停在上一帧的半空，要等 land 结束、站平台平滑或开始走路
+    # 才补上——看着就是「快落地时浮空顿一下，再掉到平台上」。
+    pet._place()
 
 
 def state_jump(pet, t, dt, ground_y):
-    if tick_jump(pet, dt, ground_y):
-        pet._place()
+    tick_jump(pet, dt, ground_y)
+    pet._place()
 
 
 def state_land(pet, t, dt, ground_y):
