@@ -17,6 +17,7 @@ from PIL import ImageTk
 from tkinter import messagebox
 
 import deskpet.art as pet_art
+from deskpet import store
 from deskpet.paths import APP_NAME, AUTOSTART_VBS, CONFIG_PATH
 from deskpet.win32 import virtual_screen
 
@@ -168,6 +169,10 @@ def set_scale(pet, name):
 
 def toggle_follow(pet):
     pet.follow = bool(pet.follow_var.get())
+    pet.state["follow"] = pet.follow
+    # 勾完就落盘。以前只等退出 / 那 60 秒一次的自动存档：改代码重启（直接杀进程）
+    # 之后刚勾上的「跟随鼠标」就没了，看着像是这个功能自己失效了。
+    store.save(pet)
 
 
 def toggle_topmost(pet):

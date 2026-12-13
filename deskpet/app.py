@@ -912,7 +912,10 @@ class DeskPet:
         # 2) 判断距离必须用「夹取之后」的目标 —— 鼠标贴屏幕边时原始目标够不着，
         #    gap 永远大于阈值，就会在 walk / idle 之间每帧来回切，看着就是原地抽；
         # 3) 走 / 跑切换要留迟滞，否则在阈值附近会一帧走一帧跑，腿抽筋。
-        if (self.follow and not self.takeover and not self.dragging and not self.perch
+        # 站窗口 / 任务栏上也照样跟：以前这里排掉了 perch，于是任务栏成了平台之后，
+        # 人在上面点「跟随鼠标」纹丝不动，看着就像整个功能坏了。走到平台边沿时
+        # perch 自己会放手，人掉到下面那层再接着往鼠标那头走。
+        if (self.follow and not self.takeover and not self.dragging
                 and not self.battle.active and self.mode in ("idle", "walk", "run")):
             cx, cy = cursor_pos()
             vl, vt, vr, vb = virtual_screen()

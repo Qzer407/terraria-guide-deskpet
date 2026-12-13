@@ -153,6 +153,48 @@ def main():
                                                og.v(og.JUMP_V_EQ, p.zoom)))
     check("落到平台脚贴顶边", top_j, p.y + h, 2.0, "px")
 
+    # --- 11. 站在平台上也照样跟随鼠标 ---
+    # 任务栏做成平台之后，人站在上面点「跟随鼠标」纹丝不动：跟随那段条件里排掉了
+    # perch，看着就像整个功能失效。走到平台边沿要能自己掉下去，掉完接着跟。
+    import deskpet.app as appmod          # noqa: E402
+    from deskpet import store as storemod  # noqa: E402
+    real_cursor = appmod.cursor_pos
+    real_covered = p._covered_at
+    win32mod.window_rect = lambda hwnd: PLAT_A if hwnd == FAKE_A else None
+    p._perch_candidates = lambda: [(FAKE_A, PLAT_A)]
+    # 假句柄在真屏幕上当然「被别的窗口盖着」，这里得把它当没盖住，
+    # 否则站上去第一帧就被赶下来，根本轮不到跟随那段
+    p._covered_at = lambda *a: False
+    p.perch = {"hwnd": FAKE_A, "rect": PLAT_A, "until": time.time() + 60}
+    p.x = 300.0
+    p.y = float(PLAT_A[1] - h)
+    p.set_mode("idle")
+    p.follow = True
+    appmod.cursor_pos = lambda: (1400, 600)
+    x0 = p.x
+    pump(p, 0.7)
+    check_true("站在平台上也会跟着鼠标走", p.x > x0 + 20,
+               "x %.0f → %.0f，perch=%s" % (x0, p.x, p.perch and p.perch["hwnd"]))
+    p.follow = False
+    appmod.cursor_pos = real_cursor
+    p._covered_at = real_covered
+    p.perch = None
+    win32mod.window_rect = REAL_WINDOW_RECT
+
+    # --- 12. 勾选跟随立刻落盘 ---
+    # 只等退出 / 60 秒自动存档的话，改完代码直接杀进程重启，刚勾的跟随就没了。
+    saved = []
+    real_save = storemod.save
+    storemod.save = lambda q: saved.append(q is p)
+    p.follow_var.set(True)
+    p._toggle_follow()
+    ok_save = saved == [True] and p.follow
+    p.follow_var.set(False)
+    p._toggle_follow()
+    storemod.save = real_save
+    p.follow = False
+    check_true("勾选跟随立刻存档", ok_save, "saved=%s" % saved)
+
     close(p)
 
 
