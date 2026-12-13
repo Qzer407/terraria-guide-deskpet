@@ -552,10 +552,10 @@ class DeskPet:
     def menu_perch(self):
         """菜单入口：站不上去要说清原因，不然看着就是「没反应」。"""
         if self.event.active:
-            messagebox.showinfo("跳上窗口", "先把眼前这位处理完再说。")
+            messagebox.showinfo("上窗", "先把眼前这位处理完再说。")
             return
         if not self.perch_sys.perch_on_window():
-            messagebox.showinfo("跳上窗口", self.perch_sys.reason or "没找到能站的窗口。")
+            messagebox.showinfo("上窗", self.perch_sys.reason or "没找到能站的窗口。")
 
     # 下面这些名字测试、场景、诊断脚本一直在用，是对 PerchSystem 的门面
     def _own_hwnds(self):

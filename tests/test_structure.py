@@ -80,6 +80,22 @@ def main():
     check_true("同一时刻只演一场", ok1 and not ok2,
                "第一场 %s、第二场 %s" % (ok1, ok2))
     getattr(p, first.attr).stop()
+
+    # ---------- 5. 动作菜单的名字要短 ----------
+    # 菜单长了两字以上就顶到屏幕边、扫一眼也慢。动作子菜单清一色两个字。
+    labels = []
+    for i in range(p.menu.index("end") + 1):
+        if p.menu.type(i) != "cascade":
+            continue
+        if p.menu.entrycget(i, "label") != "动作":
+            continue
+        sub = p.menu.nametowidget(p.menu.entrycget(i, "menu"))
+        for j in range(sub.index("end") + 1):
+            if sub.type(j) != "separator":
+                labels.append(sub.entrycget(j, "label"))
+    long_names = [n for n in labels if len(n) > 2]
+    check_true("动作菜单名不超过两个字", bool(labels) and not long_names,
+               "共 %d 项，超标：%s" % (len(labels), long_names or "无"))
     close(p)
 
     info("结构", "%d 只怪、%d 场戏、%d 种运动、%d 种行为"

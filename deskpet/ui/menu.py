@@ -39,18 +39,19 @@ def build_menu(pet):
     pet.menu.add_separator()
 
     # ---------- 动作 ----------
+    # 名字一律两个字：菜单窄，长了容易顶到屏幕边上，扫一眼也快
     act = _sub(pet, "动作")
-    act.add_command(label="摸摸头", command=pet.pet_head)
-    act.add_command(label="喂点吃的", command=pet.feed)
+    act.add_command(label="摸头", command=pet.pet_head)
+    act.add_command(label="投喂", command=pet.feed)
     act.add_separator()
-    act.add_command(label="去散散步", command=pet.wander)
-    act.add_command(label="跑两步", command=pet.dash)
-    act.add_command(label="缩成一团", command=pet.curl_up)
-    act.add_command(label="打个滚", command=pet.roll)
-    act.add_command(label="跳一下", command=pet.jump)
-    act.add_command(label="跳上窗口", command=pet.menu_perch)
+    act.add_command(label="散步", command=pet.wander)
+    act.add_command(label="奔跑", command=pet.dash)
+    act.add_command(label="蜷缩", command=pet.curl_up)
+    act.add_command(label="打滚", command=pet.roll)
+    act.add_command(label="跳跃", command=pet.jump)
+    act.add_command(label="上窗", command=pet.menu_perch)
     act.add_separator()
-    act.add_command(label="静立调息", command=pet.sleep)
+    act.add_command(label="睡觉", command=pet.sleep)
 
     # ---------- 事件 ----------
     evt = _sub(pet, "事件")

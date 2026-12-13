@@ -219,7 +219,7 @@ class PerchSystem:
         if not info:
             self.reason = ("没找到能站的窗口。\n"
                            "最大化的窗口顶边在屏幕外，站不住；窗口小于 320×160 也会被跳过。\n"
-                           "把目标窗口还原成小窗口、露在最前面，再点一次「跳上窗口」。")
+                           "把目标窗口还原成小窗口、露在最前面，再点一次「上窗」。")
             return False
         hwnd, (l, t, r, b) = info
         if hwnd in self.own_hwnds():
