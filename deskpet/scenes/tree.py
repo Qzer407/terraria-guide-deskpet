@@ -24,15 +24,15 @@ import tkinter as tk
 from PIL import Image, ImageTk
 
 import deskpet.art as pet_art
-from deskpet.win32 import KEY, make_click_through, virtual_screen
+from deskpet.win32 import KEY, make_click_through, place_below, virtual_screen
 
 # 一棵树砍几下倒
 CHOPS = 3
 # 一斧子多长时间（三帧 21→24→22，8fps = 0.375 秒）
-SWING = 0.4
-SWING_FPS = 10.0
+SWING = 0.5
+SWING_FPS = 8.0
 # 一斧子里「斧头咬进树干」的时刻（第二帧 24 的中段）
-HIT_AT = 0.2
+HIT_AT = 0.28
 # 倒树：转多少度、多久
 FALL_ANGLE = 78.0
 FALL_TIME = 0.52
@@ -130,10 +130,21 @@ class ChopTree:
         self.canvas.pack()
         self._paint(self.img, 0.0)
         self._mask()
-        # 树在人后面：树画完把人再抬一次
+        # 树在人后面：光 lift() 抢不过「后建的窗口」，直接排 Z 序
+        self.restack()
+
+    def restack(self):
+        """把人抬到树上面：斧子得压在树干前，不能被树盖住。"""
+        pet = self.pet
+        if self.win is None:
+            return
         try:
             pet.root.attributes("-topmost", True)
             pet.root.lift()
+        except Exception:
+            pass
+        try:
+            place_below(self.win.winfo_id(), pet.root.winfo_id())
         except Exception:
             pass
 

@@ -656,6 +656,7 @@ class DeskPet:
 
     def menu_perch(self):
         """菜单入口：站不上去要说清原因，不然看着就是「没反应」。"""
+        self.wake("动作")        # 动作排在睡觉前面：睡着点「上窗」也先起来
         if self.event.active:
             messagebox.showinfo("上窗", "先把眼前这位处理完再说。")
             return
@@ -720,7 +721,8 @@ class DeskPet:
 
     # ---------------- 跳跃 ----------------
     def jump(self):
-        """原地蹦一下。"""
+        """原地蹦一下。睡着也照蹦：动作排在睡觉前面。"""
+        self.wake("动作")
         if self.mode in ("drag", "fall", "jump"):
             return
         self._start_jump()
@@ -877,6 +879,11 @@ class DeskPet:
             self.sprite.item = None
             self.sprite.photo = None
         self._place()
+        # 窗口尺寸一变，系统可能重新排一次 Z 序：树得还在人下面，斧子才压得住
+        try:
+            self.chop.restack()
+        except Exception:
+            pass
         # 贴图在 _tick 末尾统一重画（这里不重复 draw，免得一帧烘两遍）
 
     def set_scale(self, name):

@@ -254,3 +254,22 @@ def top_window_at(x, y):
         return u.GetAncestor(hit, GA_ROOT) or hit
     except Exception:
         return None
+
+
+def place_below(hwnd: int, hwnd_above: int):
+    """把 hwnd 插到 hwnd_above 下面一层（两个都是置顶窗口时也管用）。
+
+    砍树那棵树是独立的小窗口，建得比桌宠晚，Windows 就把它压在人上面 ——
+    斧子就钻到树背后去了。这里直接排一次 Z 序，别指望 lift() 抢得过。
+    """
+    try:
+        u = ctypes.windll.user32
+        SWP_NOSIZE = 0x0001
+        SWP_NOMOVE = 0x0002
+        SWP_NOACTIVATE = 0x0010
+        below = root_of(hwnd) or hwnd
+        above = root_of(hwnd_above) or hwnd_above
+        u.SetWindowPos(below, above, 0, 0, 0, 0,
+                       SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
+    except Exception:
+        pass

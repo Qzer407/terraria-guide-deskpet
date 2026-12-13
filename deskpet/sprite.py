@@ -137,7 +137,7 @@ CLIPS = {
     "attack": ([22], 1.0, False, pose_none),
     # 砍树：抬手(21) → 劈下(24) → 收势(22)，8fps 一斧子 0.375 秒；
     # 循环播，砍几下由 scenes/tree.py 的 CHOPS 管，播完那一刻树倒
-    "chop": (list(pet_art.CHOP_FRAMES), 10.0, True, pose_none),
+    "chop": (list(pet_art.CHOP_FRAMES), 8.0, True, pose_none),
     # 捡东西：伸手 → 抬 → 抓 → 收。飞行时长按 PICKUP_GRAB 那一帧倒推，
     # 所以「东西进手」和「手抬到位」是同一帧（改帧率/帧号见 loot.py 顶部常量）
     "pickup": (list(PICKUP_CLIP), PICKUP_FPS, False, pose_none),

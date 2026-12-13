@@ -28,8 +28,20 @@ SLEEP_TIME = (45.0, 130.0)
 # --------------------------------------------------------------------------- #
 # 互动
 # --------------------------------------------------------------------------- #
+def _awake(pet) -> bool:
+    """动作的优先级在睡觉之上：点什么动作，先把他叫醒再干活。
+
+    以前砍树/散步这些入口把 "sleep" 当挡箭牌直接 return，睡着的时候点菜单
+    就是「没反应」，看着像卡住。现在统一在这里解：只挡真正动不了的状态
+    （被拖着、正在下落、嘴里还嚼着）。
+    """
+    if pet.mode == "sleep":
+        wake(pet, "动作")
+    return pet.mode not in ("drag", "fall", "eat")
+
+
 def pet_head(pet):
-    if pet.mode == "drag":
+    if not _awake(pet):
         return
     pet.mood = min(100.0, pet.mood + 4)
     pet.intimacy += 1
@@ -37,7 +49,7 @@ def pet_head(pet):
 
 
 def feed(pet):
-    if pet.mode == "eat":
+    if not _awake(pet):
         return
     pet.set_mode("eat", 1.5)
     pet.hunger = min(100.0, pet.hunger + 26)
@@ -89,7 +101,9 @@ def sync_food(pet, t):
 def wander(pet, run=False):
     # 接管时也照跑：接管主循环看到 _auto_walk 就让路，玩家一按方向键立刻交还
     # （见 states.takeover / _owns）。以前直接 return，菜单点了没反应。
-    if pet.mode in ("drag", "fall", "eat", "curl", "roll", "turn", "attack"):
+    if not _awake(pet):
+        return
+    if pet.mode in ("curl", "roll", "turn", "attack"):
         return
     if pet.battle.active:
         return
@@ -120,7 +134,7 @@ def dash(pet):
 
 def chop_tree(pet):
     """砍树：树长在手边，三斧子放倒，掉三个苹果（细节全在 scenes/tree.py）。"""
-    if pet.mode in ("drag", "fall", "sleep", "eat"):
+    if not _awake(pet):
         return
     if pet.chop.active:
         return
@@ -128,13 +142,13 @@ def chop_tree(pet):
 
 
 def curl_up(pet):
-    if pet.mode in ("drag", "fall"):
+    if not _awake(pet):
         return
     pet.set_mode("curl", random.uniform(3.5, 6.5))
 
 
 def roll(pet):
-    if pet.mode in ("drag", "fall"):
+    if not _awake(pet):
         return
     pet.set_mode("roll", 1.35)
     pet.mood = min(100.0, pet.mood + 2)
