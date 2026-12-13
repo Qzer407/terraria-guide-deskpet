@@ -233,6 +233,65 @@ def lie_metrics(size: int = 240) -> dict:
 # 头的可见长度（游戏像素）：帧里 y 8..20 是帽子+脸，转过来就是床头的这一截。
 HEAD_LEN = 12
 
+# 躺下时整体再往下压多少（游戏像素）。只把「头的最低点」贴到被面时，头是个圆弧，
+# 后脑那一片还悬着 2~3 个像素的空气，看着就是整个人浮在床上；压 2 像素正好让后脑
+# 压到枕头，代价是躯干往被子里陷 3 个多像素（原版睡着的人本来也是陷在被子里的）。
+LIE_SINK = 2.0
+
+_SLEEP_FRAMES: dict[str, Image.Image] = {}
+
+
+def sleeping_frame(form: str = "ash") -> Image.Image:
+    """睡着用的那一帧：把睁着的眼白涂成皮肤，底边补一道深色眼皮线。
+
+    原版睡觉时眼睛是闭着的（wiki《床》：入睡由眼睛闭上表明），但向导精灵表
+    26 帧里没有闭眼帧，所以就地改一只：帧 (18..19, 20..23) 那块 247 白就是眼白，
+    填成左邻的肤色，再在底行画一条眼框的深色，缩到桌宠尺寸就是一条闭上的眼缝。
+    """
+    got = _SLEEP_FRAMES.get(form)
+    if got is not None:
+        return got
+    im = frame(0, form).copy()
+    px = im.load()
+    w, h = im.size
+    whites = [(x, y) for y in range(0, 28) for x in range(w)
+              if px[x, y][3] > 200 and px[x, y][0] > 200
+              and px[x, y][1] > 200 and px[x, y][2] > 185]
+    if whites:
+        x0 = min(p[0] for p in whites)
+        x1 = max(p[0] for p in whites)
+        y0 = min(p[1] for p in whites)
+        y1 = max(p[1] for p in whites)
+        # 眼白外面一圈是深色眼眶，再外面才是肤色，所以不能直接取隔壁那一格
+        # （第一次就踩了这个坑：取到 (16,20) 的深色，整只眼糊成一团黑痣）。
+        ring = [px[x, y] for x in range(max(0, x0 - 2), min(w, x1 + 3))
+                for y in range(max(0, y0 - 2), min(h, y1 + 3))
+                if px[x, y][3] > 200 and not (x0 <= x <= x1 and y0 <= y <= y1)]
+        lights = [c for c in ring if sum(c[:3]) > 330]
+        darks = [c for c in ring if sum(c[:3]) < 330]
+        skin = max(set(lights), key=lights.count) if lights else (239, 132, 90, 255)
+        lid = max(set(darks), key=darks.count) if darks else OUTLINE
+        for y in range(y0, y1 + 1):
+            for x in range(x0, x1 + 1):
+                px[x, y] = skin
+        for x in range(x0, x1 + 1):
+            px[x, y1] = lid
+    _SLEEP_FRAMES[form] = im
+    return im
+
+
+def _lowest_row_upto(im: Image.Image, x_end: int) -> int:
+    """图里 x < x_end 这一截最下面那个不透明像素的 y（没有就退回图高）。"""
+    px = im.load()
+    w, h = im.size
+    lowest = 0
+    for x in range(0, max(1, min(w, x_end))):
+        for y in range(h - 1, -1, -1):
+            if px[x, y][3] > 40:
+                lowest = max(lowest, y)
+                break
+    return lowest if lowest else h
+
 
 def render_lie(form: str = "ash", size: int = 240, breath: float = 0.0,
                with_bed: bool = True) -> Image.Image:
@@ -240,7 +299,9 @@ def render_lie(form: str = "ash", size: int = 240, breath: float = 0.0,
 
     位置照原版：帧的头端对齐床头，帧顶那 8 像素透明边保下来，
     可见的脑袋就正好落在枕头上（不是顶到床头板）；脚端同样留出帧底的 2 像素
-    加床尾余量，脚不碰床尾。背贴在被面（y=11）那一行上，压进去 1 像素。
+    加床尾余量，脚不碰床尾。**头下沿压到被面上 1 像素**——原帧里头的背沿比躯干
+    背沿靠里 4 个像素，按整体贴被面会让人头悬空，所以对齐基准取「头」而不是「全身」，
+    代价是躯干往被子里陷 2 个像素，看着像陷进枕头里。
 
     `with_bed=False` 只出人（测试要量人的位置和长短，床铺在底下会把 bbox 撑满）。
     """
@@ -253,7 +314,7 @@ def render_lie(form: str = "ash", size: int = 240, breath: float = 0.0,
         bed = bed_image(m["bed_w"]).transpose(Image.FLIP_LEFT_RIGHT)
         canvas.alpha_composite(bed, (bed_x, size - bed.height))
 
-    src = frame(0, form)
+    src = sleeping_frame(form)
     k = m["unit"]          # 床上 1 像素 = 帧里 1 像素，整帧等比，不单拉内容
     body = src.resize((max(1, int(round(FW * k))), max(1, int(round(FH * k)))),
                       Image.NEAREST)
@@ -265,8 +326,11 @@ def render_lie(form: str = "ash", size: int = 240, breath: float = 0.0,
     if box:
         body = body.crop(box)
 
-    # 被面离画布底有多高；背压在被面上 1 像素，既贴着又不埋进去
-    bottom = size - int(round(m["surface"])) + 1 + int(round(breath))
+    # 被面离画布底有多高；按「头这一截的底沿」对齐，让脑袋压在枕头上
+    surface_y = size - m["surface"]
+    head_bottom = _lowest_row_upto(body, int(round(m["head_len"])))
+    gap = body.height - head_bottom          # 头底沿到图片底边的距离
+    bottom = int(round(surface_y - 1 + gap + m["unit"] * LIE_SINK + breath))
     # 帧的头端贴床头：可见脑袋从帧顶那 8 像素透明边之后开始
     x = bed_x + int(round(m["head_pad"]))
     canvas.alpha_composite(body, (x, bottom - body.height))

@@ -116,6 +116,30 @@ def main():
     check_true("背贴在被面上，不悬空", box[3] >= h - m["surface"],
                "身体最低 y=%d，被面 %.0f" % (box[3], h - m["surface"]))
 
+    # 对齐基准是「头」而不是「全身最低点」：原帧里头的背沿比躯干背沿靠里 4 像素，
+    # 按整体贴被面会让人头悬空（用户原话「我看他浮空了」）。
+    pxb = body_img.load()
+    head_end = int(round(m["head_len"])) + int(round(8 * unit))
+    head_cols = [max([y for y in range(h) if pxb[x, y][3] > 40] or [0])
+                 for x in range(0, min(head_end, w))]
+    rest = max(head_cols) if head_cols else 0
+    check_true("后脑压在枕头上（离被面不超过 2 像素）",
+               rest >= h - m["surface"] - 2,
+               "头最低 y=%d，被面 %.0f" % (rest, h - m["surface"]))
+
+    # 睡着要闭眼：原版入睡的标志就是眼睛闭上（wiki《床》），而向导精灵表没有闭眼帧，
+    # 所以 sleeping_frame() 把眼白涂成肤色再补一道眼皮线。
+    def whites(im):
+        p = im.load()
+        return sum(1 for y in range(im.size[1]) for x in range(im.size[0])
+                   if p[x, y][3] > 200 and p[x, y][0] > 200
+                   and p[x, y][1] > 200 and p[x, y][2] > 185)
+
+    awake_white = whites(art.frame(0, "ash"))
+    asleep_white = whites(art.sleeping_frame("ash"))
+    check_true("躺着是闭着眼（眼白没了）", awake_white >= 4 and asleep_white == 0,
+               "睁眼白 %d 像素 / 闭眼白 %d 像素" % (awake_white, asleep_white))
+
     # 三种配色都能躺，不能只有 ash 有床
     forms_ok = all(art.render_lie(form=f, size=78).getbbox() is not None
                    for f in art.FORM_ORDER)
