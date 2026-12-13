@@ -26,7 +26,7 @@ def sparks(pet, n=10):
     colors = [(255, 226, 140, 255), (255, 176, 58, 255), (255, 255, 255, 255)]
     w, h = pet._win_size()
     for _ in range(n):
-        size = int(random.uniform(10, 22) * pet.zoom)
+        size = int(random.uniform(2.7, 5.9) * pet.k)
         img = pet_art.render_spark(size, random.choice(colors))
         photo = ImageTk.PhotoImage(pet._to_photo(img))
         ang = random.uniform(0, math.tau)
@@ -36,8 +36,8 @@ def sparks(pet, n=10):
         item = pet.canvas.create_image(x, y, image=photo, anchor="center")
         pet.particles.append({
             "item": item, "photo": photo, "x": x, "y": y,
-            "vx": math.cos(ang) * 0.8 * pet.zoom,
-            "vy": -random.uniform(1.4, 2.6) * pet.zoom,
+            "vx": math.cos(ang) * 0.21 * pet.k,
+            "vy": -random.uniform(0.37, 0.69) * pet.k,
             "life": random.uniform(0.8, 1.1),
         })
 
@@ -46,19 +46,19 @@ def dust(pet, n=5):
     """落地那一下从脚边扬起的一小撮灰：有这口灰，砸下来才有落地的分量。"""
     w, h = pet._win_size()
     cx = w * 0.5
-    cy = h - 4.0 * pet.zoom * 6
+    cy = h - 6.4 * pet.k
     cols = ("#9a8f80", "#aea292", "#887d6f")
     for _ in range(n):
         r = max(1, int(random.uniform(1.2, 2.6) * pet.ui))
         side = random.choice((-1, 1))
-        x0 = cx + random.uniform(2.0, 11.0) * pet.zoom * 3 * side
+        x0 = cx + random.uniform(1.6, 8.8) * pet.k * side
         # 用矩形不用椭圆：step() 每帧只给两个坐标，椭圆要四个会抛 TclError
         item = pet.canvas.create_rectangle(x0 - r, cy - r, x0 + r, cy + r,
                                            fill=random.choice(cols), width=0)
         pet.particles.append({
             "item": item, "photo": None, "x": x0, "y": cy, "r": r,
-            "vx": side * random.uniform(0.8, 2.4) * pet.zoom * 2,
-            "vy": -random.uniform(0.5, 1.6) * pet.zoom * 2,
+            "vx": side * random.uniform(0.43, 1.28) * pet.k,
+            "vy": -random.uniform(0.27, 0.85) * pet.k,
             "life": random.uniform(0.30, 0.55),
         })
 
@@ -80,8 +80,8 @@ def hit_spark(pet, dx=0.0, n=7):
                                            fill=random.choice(cols), width=0)
         pet.particles.append({
             "item": item, "photo": None, "x": x0, "y": y0, "r": r,
-            "vx": side * random.uniform(1.6, 4.2) * pet.zoom * 2,
-            "vy": -random.uniform(0.6, 2.2) * pet.zoom * 2,
+            "vx": side * random.uniform(0.85, 2.24) * pet.k,
+            "vy": -random.uniform(0.32, 1.17) * pet.k,
             "life": random.uniform(0.22, 0.40),
         })
 
@@ -149,7 +149,7 @@ def step(pet, dt):
                 pet.canvas.delete(p["item"])
                 continue
             age = now - p["born"]
-            bob = math.sin(p["ph"] + age * 1.2) * 1.0 * pet.zoom
+            bob = math.sin(p["ph"] + age * 1.2) * 0.27 * pet.k
             pet.canvas.coords(p["item"], p["x"], p["y"] + bob)
             alive.append(p)
             continue
@@ -159,7 +159,7 @@ def step(pet, dt):
             continue
         p["x"] += p["vx"] * k
         p["y"] += p["vy"] * k
-        p["vy"] += p.get("g", 0.30 * pet.zoom) * k
+        p["vy"] += p.get("g", 0.08 * pet.k) * k
         r = p.get("r")
         if r:
             # 扬灰是画布矩形，得给全四个坐标，给两个会抛 TclError
@@ -169,3 +169,4 @@ def step(pet, dt):
             pet.canvas.coords(p["item"], p["x"], p["y"])
         alive.append(p)
     pet.particles = alive
+

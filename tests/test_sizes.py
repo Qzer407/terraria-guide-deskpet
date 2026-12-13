@@ -18,9 +18,12 @@ from deskpet import art as pet_art  # noqa: E402
 UI = 1.2512          # 本机 DPI（harness 里已 DPI-aware）
 FRAME = pet_art.ATTACK_FRAME   # 射箭用的持弓帧
 
-for scale, s in (("芝麻", 0.26), ("中", 1.0), ("大", 1.32)):
-    zoom = s * UI
-    size = int(240 * zoom)
+# 档位现在是「世界缩放」，1.0 = 原版 100%；画布 = 64 游戏像素 × 缩放
+from deskpet.app import SIZES as PET_SIZES  # noqa: E402
+
+for scale in ("芝麻", "中", "大"):
+    zoom = PET_SIZES[scale] * UI
+    size = int(pet_art.BASE * zoom)
     body_h = size * 0.875
     k = og.k(zoom)
     info("%s 档" % scale, "画布 %d 角色高 %.0f 1 游戏像素=%.2f 桌面像素" % (size, body_h, k))

@@ -152,7 +152,7 @@ class Contact(Behavior):
         """扑出去：真位移（命中盒跟着走），够得着就伤人，扑空扬灰。"""
         sp = self.spec
         mob.x += mob.dir * mob.w * sp.atk_lunge
-        reach = (sp.contact_w * mob.w + sp.contact_pad * pet.zoom
+        reach = (sp.contact_w * mob.w + sp.contact_pad * pet.k
                  + sp.contact_pet * w) * sp.atk_reach
         if abs(mob.x - cx) < reach:
             pet.hit_by_mob(mob.x - cx)
@@ -264,21 +264,21 @@ class Gore(Behavior):
             px = mob.x - W * mob.k / 2 + (box[0] + cw / 2) * mob.k
             py = top + (box[1] + ch / 2) * mob.k
             ang = random.uniform(0, math.tau)
-            spd = random.uniform(240, 520) * pet.zoom
+            spd = random.uniform(64, 139) * pet.k
             mob.particles.image(px - mob.stage.vl, py - mob.stage.vt, img,
                                 ("gore", sp.sprite.path, box, round(mob.k, 3)),
                                 math.cos(ang) * spd,
-                                math.sin(ang) * spd - 200 * pet.zoom,
+                                math.sin(ang) * spd - 53.3 * pet.k,
                                 random.uniform(0.7, 1.2))
         if sp.gore_blood:
             for _ in range(10):
                 r = max(1, int(random.uniform(1.0, 2.4) * pet.ui))
-                px = mob.x - mob.stage.vl + random.uniform(-8, 8) * pet.zoom
+                px = mob.x - mob.stage.vl + random.uniform(-2.1, 2.1) * pet.k
                 py = top - mob.stage.vt + random.uniform(6, H * mob.k * 0.8)
                 mob.particles.block(px, py, r,
                                     random.choice(("#a3232b", "#7d1a20", "#c23a3f")),
-                                    random.uniform(-70, 70) * pet.zoom,
-                                    random.uniform(-90, -20) * pet.zoom,
+                                    random.uniform(-18.7, 18.7) * pet.k,
+                                    random.uniform(-24.0, -5.3) * pet.k,
                                     random.uniform(0.5, 1.0))
 
 
@@ -289,3 +289,4 @@ BEHAVIORS: dict[str, type] = {
     "drops": Drops,
     "gore": Gore,
 }
+

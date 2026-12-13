@@ -84,7 +84,7 @@ class BattleScene:
             return False
 
         spec = mobs.SPECS["slime"]
-        body_h = 240.0 * pet.zoom * 0.875
+        body_h = pet.k * 56.0
         sw = max(10, int(body_h * spec.w_ratio))
         # 射程要容得下「走位半步」：贴脸时往一侧挪 0.55 个身位，人还得在射程里，
         # 否则一走位就脱离射程、停火不动，看着像卡住了
@@ -213,3 +213,4 @@ class BattleScene:
             self.fps = self._nframes / (now - self._fps_t0)
             self._nframes = 0
             self._fps_t0 = now
+

@@ -43,7 +43,7 @@ class MobSpec:
     # 接触伤害
     contact_w: float = 0.0            # 自身宽的多少
     contact_pet: float = 0.30         # 向导宽的多少
-    contact_pad: float = 0.0          # 固定像素 × zoom
+    contact_pad: float = 0.0          # 固定长度（游戏像素，乘 k 换成桌面像素）
     contact_air_only: bool = False    # 只有腾空时才撞人（史莱姆是扑上去才算）
     hit_cool: float = 1.3
     spawn_cool: float = 0.0           # 出场多久内不撞人
@@ -59,7 +59,7 @@ class MobSpec:
 
     # 远程（behaviors 里挂了 "ranged" 才生效）
     shot_gap: float = 2.0             # 几秒一发
-    shot_range: float = 420.0         # 多近才开始射（屏幕像素，会乘 ui）
+    shot_range: float = 420.0         # 多近才开始射（**屏幕像素**，乘 ui；这是玩法射程，不跟世界缩放走）
     shot_dy: float = 0.0              # 从身体多高处射出（相对脚底往上，0 = aim_dy）
 
     # 死亡
@@ -78,3 +78,4 @@ class MobSpec:
     cheer: bool = True
     flash_color: tuple = (255, 255, 255)
     burst_cols: tuple = ("#cfc4b2", "#9a8f80", "#b9ad9c")   # 受击/那一下的碎屑配色
+

@@ -130,8 +130,10 @@ class LootSystem:
         if kind not in pet_art.LOOT_PATHS:
             kind = "coin"
         # 银币、金币的原图更高一点，按同一基准缩放，看着才有大小差
-        base = {"coin": 22.0, "coin_silver": 24.0, "coin_gold": 26.0}.get(kind, 22.0)
-        size = int(max(14, base * pet.zoom))
+        # 基准是游戏像素（原版金币 16 格像素那档），乘 k 换成桌面像素；
+        # 14 是**桌面像素**的下限：芝麻档按比例算只有 7 px，小到看不清币面
+        base = {"coin": 5.9, "coin_silver": 6.4, "coin_gold": 6.9}.get(kind, 5.9)
+        size = int(max(14.0, base * pet.k))
         photo = ImageTk.PhotoImage(pet_art.loot_image(kind, size))
         vl, vt, vr, vb = virtual_screen()
         x = max(vl + 6, min(sx - size / 2, vr - size - 6))

@@ -45,11 +45,15 @@ __all__ = [
     "PICKUP_FPS", "PICKUP_GRAB", "PICKUP_TAKE", "LOOT_MAX", "LOOT_LIFE",
 ]
 
-PET_BASE = 240          # 角色绘制基准像素
-HEADROOM = 100          # 角色上方留给粒子和气泡的空间
+PET_BASE = 64           # 画布基准（**游戏像素**）：56/0.875，和 art.BASE 同源
+HEADROOM = 26.667       # 角色上方留给粒子和气泡的空间（游戏像素 = 100/3.75）
 TAIL_ROOM = 0           # 底部留白
 
-SIZES = {"芝麻": 0.26, "袖珍": 0.42, "迷你": 0.56, "小": 0.72, "中": 1.0, "大": 1.32}
+# 档位 = **世界缩放**：1.0 就是原版 100%（1 游戏像素 = 1 桌面像素，
+# 1920 宽的屏正好放 120 格，角色 56 桌面像素高）。
+# 以前的数值是「画布 240 基准」的缩放，乘 3.75 换成世界缩放，像素大小不变；
+# 芝麻从 0.975 校正到 1.0 = 原版密度。
+SIZES = {"芝麻": 1.0, "袖珍": 1.575, "迷你": 2.1, "小": 2.7, "中": 3.75, "大": 4.95}
 
 # 随机场景的间隔不在这里了：看 `deskpet/scenes/__init__.py` 的 RULES
 # （每场戏带自己的 first / gap，加场景只改那张表）
@@ -248,9 +252,15 @@ class DeskPet:
     # ------------------------------------------------------------------ #
     # 基础几何
     # ------------------------------------------------------------------ #
+    @property
+    def k(self) -> float:
+        """1 游戏像素等于多少桌面像素（含 DPI）。长度换算一律走这里，
+        不要直接乘 zoom —— zoom 是「世界缩放」，两者只在 DENSITY=1 时数值相等。"""
+        return og.k(self.zoom)
+
     def _win_size(self):
-        w = int(PET_BASE * self.zoom)
-        return w, int((PET_BASE + HEADROOM) * self.zoom)
+        w = int(PET_BASE * self.k)
+        return w, int((PET_BASE + HEADROOM) * self.k)
 
     def _win_xy(self):
         return int(self.x), int(self.y)
@@ -616,7 +626,7 @@ class DeskPet:
             hx = 1.0 - hx
             sign = 1.0
         w, _h = self._win_size()
-        return hx * w + sign * iw * 0.18, hy * w - ih * 0.42 + HEADROOM * self.zoom
+        return hx * w + sign * iw * 0.18, hy * w - ih * 0.42 + HEADROOM * self.k
 
     def _dir_pressed(self):
         """方向键正被按着吗（接管时用来打断吃东西 / 捡东西这些一次性动作）。"""
@@ -627,7 +637,7 @@ class DeskPet:
     # ---------------- 站到窗口标题栏（实现在 perch.py） ---------------- #
     def _body_h(self):
         """角色本体（不含头顶那块留白）在屏幕上的高度，判断「顶边上方放不放得下」。"""
-        return PET_BASE * self.zoom * 0.875
+        return PET_BASE * self.k * 0.875
 
     def menu_perch(self):
         """菜单入口：站不上去要说清原因，不然看着就是「没反应」。"""
@@ -824,7 +834,7 @@ class DeskPet:
         # 只保住角色本体不被裁掉（HEADROOM 那块空白是可以出屏的）
         low = vt - h * 0.2
         if self.perch is not None or self._hop is not None:
-            low = vt - HEADROOM * self.zoom
+            low = vt - HEADROOM * self.k
         self.y = max(low, min(self.y, self.ground - 8))
         self.root.geometry(f"{w}x{h}+{int(self.x)}+{int(self.y)}")
 

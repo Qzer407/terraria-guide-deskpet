@@ -18,7 +18,8 @@ from PIL import Image, ImageDraw
 
 import deskpet.paths as paths
 
-BASE = 240.0
+BASE = 64.0             # 画布基准（**游戏像素**）：56/0.875 = 64，一帧角色高 56 格像素
+MEASURE = 240           # 量手心/嘴用的放大画布（坐标最后都除以它归一化，跟密度无关）
 SS = 3
 
 SHEET_PATH = paths.GUIDE_SHEET
@@ -118,7 +119,7 @@ def bow_image(h: int, flip: bool) -> Image.Image:
 def render(
     form: str = "ash",
     frame_index: int = 0,
-    size: int = 240,
+    size: int = int(BASE),
     flip: bool = False,
     squash: float = 1.0,
     lean: float = 0.0,
@@ -151,7 +152,7 @@ def render(
         body = img.resize((sw, sh), Image.BOX).rotate(roll, resample=Image.NEAREST)
         canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
         canvas.alpha_composite(body, ((size - body.width) // 2,
-                                      size - body.height - int(4 * size / BASE)))
+                                      size - body.height - int(1.07 * size / BASE)))
         return canvas
 
     ang = -(lean * 0.9)
@@ -160,7 +161,7 @@ def render(
 
     canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     x = (size - img.width) // 2
-    y = size - img.height - int(abs(legs) * 9 * size / BASE)
+    y = size - img.height - int(abs(legs) * 2.4 * size / BASE)
     canvas.alpha_composite(img, (x, y))
 
     if bow:
@@ -204,7 +205,7 @@ def bed_image(width: int) -> Image.Image:
     return im
 
 
-def lie_metrics(size: int = 240) -> dict:
+def lie_metrics(size: int = int(BASE)) -> dict:
     """躺姿的几何量（都按画布像素）：床宽高、被面高度、人长、人厚、1 游戏像素多大。
 
     **人躺下和站着一样大**：站立时 1 帧像素 = `size*0.875/56`（render 里的 body_h/FH），
@@ -293,7 +294,7 @@ def _lowest_row_upto(im: Image.Image, x_end: int) -> int:
     return lowest if lowest else h
 
 
-def render_lie(form: str = "ash", size: int = 240, breath: float = 0.0,
+def render_lie(form: str = "ash", size: int = int(BASE), breath: float = 0.0,
                with_bed: bool = True) -> Image.Image:
     """躺着睡：床贴底，床头（枕头）朝左，人物头朝左、脸朝上压在被面上。
 
@@ -391,15 +392,15 @@ def hand_tip(frame: int) -> tuple[float, float]:
         return HAND_OVERRIDE[frame]
     if frame in _HANDS:
         return _HANDS[frame]
-    im = render("ash", frame, size=240).convert("RGBA")
+    im = render("ash", frame, size=MEASURE).convert("RGBA")
     px = im.load()
 
     def skin(p):
         r, g, b = p[0], p[1], p[2]
         return p[3] > 200 and r > 190 and 90 < g < 170 and 50 < b < 120
 
-    top = int(240 * 0.36)
-    pts = [(x, y) for y in range(top, 240) for x in range(240) if skin(px[x, y])]
+    top = int(MEASURE * 0.36)
+    pts = [(x, y) for y in range(top, MEASURE) for x in range(MEASURE) if skin(px[x, y])]
     if not pts:
         _HANDS[frame] = (0.27, 0.62)
         return _HANDS[frame]
@@ -408,7 +409,7 @@ def hand_tip(frame: int) -> tuple[float, float]:
     blob = [(x, y) for x, y in pts if abs(x - x0) < 26 and abs(y - y0) < 26]
     cx = sum(p[0] for p in blob) / len(blob)
     cy = sum(p[1] for p in blob) / len(blob)
-    _HANDS[frame] = (cx / 240.0, cy / 240.0)
+    _HANDS[frame] = (cx / float(MEASURE), cy / float(MEASURE))
     return _HANDS[frame]
 
 
@@ -422,18 +423,18 @@ def mouth_point() -> tuple[float, float]:
     """
     global _MOUTH
     if _MOUTH is None:
-        closed = render("ash", 0, size=240).convert("RGB")
-        opened = render("ash", 19, size=240).convert("RGB")
+        closed = render("ash", 0, size=MEASURE).convert("RGB")
+        opened = render("ash", 19, size=MEASURE).convert("RGB")
         pc, po = closed.load(), opened.load()
         xs, ys = [], []
-        for y in range(240):
-            for x in range(240):
+        for y in range(MEASURE):
+            for x in range(MEASURE):
                 c, o = pc[x, y], po[x, y]
                 if abs(c[0] - o[0]) + abs(c[1] - o[1]) + abs(c[2] - o[2]) > 36:
                     xs.append(x)
                     ys.append(y)
         if xs:
-            _MOUTH = (sum(xs) / len(xs) / 240.0, sum(ys) / len(ys) / 240.0)
+            _MOUTH = (sum(xs) / len(xs) / float(MEASURE), sum(ys) / len(ys) / float(MEASURE))
         else:
             _MOUTH = (0.435, 0.548)
     return _MOUTH
@@ -478,3 +479,5 @@ def render_spark(size: int = 22, color=(255, 226, 140, 255)) -> Image.Image:
         star.append((50 + rr * math.cos(ang), 50 + rr * math.sin(ang)))
     d.polygon([(x * k, y * k) for x, y in star], fill=color)
     return img.resize((size, size), Image.LANCZOS)
+
+

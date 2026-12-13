@@ -101,7 +101,7 @@ class NymphEvent:
 
         pet = self.pet
         w, h = pet._win_size()
-        self.k = (240.0 * pet.zoom * 0.875) / 56.0
+        self.k = pet.k
         # 跟着人站的那条线（人站在窗口 / 任务栏上时，迷失女孩也出现在那条平台上）
         ground, lo, hi = pet.spawn_line()
         self.ground = ground
@@ -324,8 +324,10 @@ class NymphEvent:
             r = max(1, int(random.uniform(1.2, 2.8) * pet.ui))
             side = random.choice((-1, 1))
             x = self.x - self.stage.vl + random.uniform(0, 12) * side
-            y = self.ground - self.stage.vt - random.uniform(2, 14) * pet.zoom
+            y = self.ground - self.stage.vt - random.uniform(0.5, 3.7) * pet.k
             self.particles.block(x, y, r, random.choice(cols),
-                                 side * random.uniform(20, 70) * pet.zoom,
-                                 -random.uniform(20, 80) * pet.zoom,
+                                 side * random.uniform(5.3, 18.7) * pet.k,
+                                 -random.uniform(5.3, 21.3) * pet.k,
                                  random.uniform(0.30, 0.60))
+
+

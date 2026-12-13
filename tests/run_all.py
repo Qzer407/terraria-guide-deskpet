@@ -14,6 +14,7 @@ CASES = [
     ("项目结构", "test_structure.py"),
     ("素材目录", "test_assets.py"),
     ("尺寸与挂点", "test_sizes.py"),
+    ("单位与密度", "test_units.py"),
     ("持弓几何", "test_aim.py"),
     ("物理", "test_physics.py"),
     ("战斗节奏", "test_battle.py"),

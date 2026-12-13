@@ -17,6 +17,8 @@ from .abilities import BEHAVIORS
 from .motion import MOTIONS
 from .spec import MobSpec
 
+import deskpet.art as pet_art
+
 
 class Mob:
     """一只怪。长什么样、多硬在 spec；怎么动在 motion；会做什么在 behaviors。"""
@@ -51,7 +53,7 @@ class Mob:
         self.atk = None
         self.hold = False
 
-        body_h = 240.0 * pet.zoom * 0.875
+        body_h = pet_art.BASE * pet.k * 0.875
         self.w = max(10, int(body_h * spec.w_ratio))
         self.k = self.w / float(spec.sprite.fw)
         self.h = max(7, int(spec.sprite.fh * self.k))
@@ -84,7 +86,7 @@ class Mob:
         sp = self.spec
         if sp.contact_air_only and not self.motion.air:
             return False
-        reach = sp.contact_w * self.w + sp.contact_pad * self.pet.zoom + sp.contact_pet * pet_w
+        reach = sp.contact_w * self.w + sp.contact_pad * self.pet.k + sp.contact_pet * pet_w
         return abs(self.x - pet_cx) < reach
 
     def sees_pet(self) -> bool:
@@ -156,7 +158,7 @@ class Mob:
         for _ in range(n):
             ang = random.uniform(0, math.tau)
             spd = random.uniform(90, 340) * power
-            size = random.uniform(3.0, 6.5) * max(0.6, pet.zoom)
+            size = random.uniform(0.8, 1.73) * max(2.25, pet.k)   # 碎屑边长（游戏像素）
             self.particles.block(x, y, size / 2.0,
                                  random.choice(self.spec.burst_cols),
                                  math.cos(ang) * spd,
@@ -204,3 +206,6 @@ class Mob:
             canvas.itemconfig(self.item, state=("hidden" if self.gored else "normal"))
         except Exception:
             pass
+
+
+

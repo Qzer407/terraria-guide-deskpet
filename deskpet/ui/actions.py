@@ -45,7 +45,7 @@ def feed(pet):
     pet.intimacy += 1
     # 投喂原版苹果（assets/food/apple/apple.png，24x26）：苹果先从手掌里出现，
     # 跟着抬起来的手一路送到嘴边，到张嘴那一帧（EAT_BITE）消失。
-    apple = pet_art.apple_image(int(52 * pet.zoom))
+    apple = pet_art.apple_image(int(13.9 * pet.k))   # 13.9 游戏像素高
     pet._food_photo = ImageTk.PhotoImage(pet._to_photo(apple))
     if pet.food_item:
         pet.canvas.delete(pet.food_item)
@@ -75,7 +75,7 @@ def sync_food(pet, t):
         if pet.dir > 0:
             mx = 1.0 - mx
         ax = mx * w + sign * aw * 0.46
-        ay = my * w + 0.02 * w + pet.HEADROOM * pet.zoom
+        ay = my * w + 0.02 * w + pet.HEADROOM * pet.k
     pet.canvas.coords(pet.food_item, ax, ay)
 
 
@@ -247,3 +247,4 @@ def about(pet):
         "它还会跳到你正在用的窗口顶边站着，窗口动了也跟着晃。\n\n"
         f"配置文件：{CONFIG_PATH}",
     )
+
