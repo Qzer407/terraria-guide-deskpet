@@ -224,6 +224,8 @@ DISPATCH = {
     "pickup": state_timed,
     "hurt": state_timed,
     "chop": state_timed,      # 砍树：时长由 scenes/tree.py 管，这里只负责定格站住
+    "mine": state_timed,      # 挖矿：时长由 scenes/mining.py 管
+    "fish": state_timed,      # 钓鱼：时长由 scenes/fishing.py 管
 }
 
 
@@ -238,7 +240,7 @@ def run(pet, t, dt, ground_y):
 # 接管里也允许整段播完的动作：菜单点的（摸头 / 投喂 / 换色 / 蜷缩 / 打滚 / 睡觉 /
 # 散步 / 跑 / 捡东西 / 射箭）和它们演出来的 turn。玩家一动手就立刻让路。
 ACTION_MODES = ("eat", "pet", "transform", "pickup", "curl", "roll", "sleep",
-                "attack", "hurt", "chop")
+                "attack", "hurt", "chop", "mine", "fish")
 
 
 def _owns(pet):
@@ -273,6 +275,10 @@ def _cancel_action(pet):
     m = pet.mode
     if m == "chop":
         pet.chop.stop(drop_apples=False)  # 树连着窗口一起收，别把半棵树立在桌上
+    elif m == "mine":
+        pet.mining.stop(drop=False)       # 镐子收掉，挖到一半的石头不给了
+    elif m == "fish":
+        pet.fishing.stop(drop=False)      # 鱼线浮标一起收，这一竿算没钓着
     elif m == "pickup":
         pet.loot_sys.abort()             # 手里的直接进兜
     elif m == "eat":

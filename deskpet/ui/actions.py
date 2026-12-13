@@ -17,6 +17,7 @@ from PIL import ImageTk
 from tkinter import messagebox
 
 import deskpet.art as pet_art
+import deskpet.world as world
 from deskpet import store
 from deskpet.paths import APP_NAME, AUTOSTART_VBS, CONFIG_PATH
 from deskpet.win32 import virtual_screen
@@ -141,6 +142,27 @@ def chop_tree(pet):
     pet.chop.start()
 
 
+def go_fishing(pet):
+    """钓鱼：甩竿、等咬钩、收线，钓上来一条鱼或一个木匣（细节在 scenes/fishing.py）。
+
+    函数名不是 fish —— `pet.fish` 是「鱼仓里还有几条」，两者撞名。
+    """
+    if not _awake(pet):
+        return
+    if pet.fishing.active:
+        return
+    pet.fishing.start()
+
+
+def mine(pet):
+    """挖矿：抡三镐，崩石头和铜矿（细节在 scenes/mining.py）。"""
+    if not _awake(pet):
+        return
+    if pet.mining.active:
+        return
+    pet.mining.start()
+
+
 def curl_up(pet):
     if not _awake(pet):
         return
@@ -256,7 +278,9 @@ def show_status(pet):
     messagebox.showinfo(
         "状态",
         f"饱食 {int(pet.hunger)} · 心情 {int(pet.mood)} · 亲密 {pet.intimacy}\n"
-        f"金币 {pet.coins} 枚 · 苹果 {pet.apples} 个")
+        f"金币 {pet.coins} 枚 · 苹果 {pet.apples} 个 · 鱼 {pet.fish} 条\n"
+        f"石块 {pet.stones} 块 · 铜矿 {pet.ores} 块 · 木匣 {pet.crates} 个\n"
+        f"现在 {world.phase()} · 天气{world.weather()}")
 
 
 def about(pet):

@@ -202,6 +202,89 @@ def axe_image(h: int, flip: bool, angle: float = 0.0) -> tuple[Image.Image, tupl
     return _AXES[key]
 
 
+# --------------------------------------------------------------------------- #
+# 钓鱼 / 挖矿：木钓竿 + 铜镐
+# --------------------------------------------------------------------------- #
+ROD_PATH = paths.WOOD_FISHING_POLE
+PICK_PATH = paths.COPPER_PICKAXE
+
+# 两件道具都是「原版物品图、和 56 高的立绘同一把尺子」：竿 42 高、镐 32 高。
+ROD_SRC_H = 42
+PICK_SRC_H = 32
+
+# 握把位置（归一化）：钓竿握把在图的左下角，镐子柄尾也在左下。
+# 钓竿的竿梢在图的左上角 —— 鱼线就是从那一点垂下去的。
+ROD_GRIP = (0.03, 0.94)
+ROD_TIP = (0.42, 0.03)
+PICK_GRIP = (0.06, 0.93)
+
+# 三镐的角度：起手举到脑后、落镐啃到脚前、收势压到最低。
+# 四帧手位 21→24 一路往下（和砍树同一套帧），角度也一路往下扫。
+PICK_ANGLES = {21: -38.0, 22: 22.0, 23: 82.0, 24: 122.0}
+
+_TOOLS: dict[tuple, tuple] = {}
+
+
+def _tool_image(path: str, src_h: float, grip: tuple, h: int, flip: bool,
+                angle: float = 0.0) -> tuple:
+    """把一件道具缩到 h 高、按朝向镜像、绕**握把**转 angle，返回 (图, 握把像素坐标)。
+
+    绕图心转会把手里的东西甩出去（砍树第一版就是这么把斧子扔出去的），
+    所以旋转中心必须取握把：grip 是归一化坐标，旋转后再用同样的解析式子
+    算它在旋转后图里的位置。
+    """
+    h = max(6, int(h))
+    key = (path, h, flip, round(angle, 1))
+    got = _TOOLS.get(key)
+    if got is not None:
+        return got
+    im = Image.open(path).convert("RGBA")
+    k = h / float(im.height)
+    im = im.resize((max(3, int(round(im.width * k))), h), Image.NEAREST)
+    if not flip:
+        im = im.transpose(Image.FLIP_LEFT_RIGHT)
+    px, py = grip[0] * im.width, grip[1] * im.height
+    cx, cy = im.width / 2.0, im.height / 2.0
+    if abs(angle) > 0.5:
+        im = im.rotate(angle, resample=Image.NEAREST, expand=True)
+    a = math.radians(angle)
+    dx, dy = px - cx, py - cy
+    pos = (dx * math.cos(a) + dy * math.sin(a) + im.width / 2.0,
+           -dx * math.sin(a) + dy * math.cos(a) + im.height / 2.0)
+    _TOOLS[key] = (im, pos)
+    return _TOOLS[key]
+
+
+def rod_image(h: int, flip: bool) -> tuple:
+    """原版木钓竿（48x42），不转 —— 竿子本来就是斜着拿的。"""
+    return _tool_image(ROD_PATH, ROD_SRC_H, ROD_GRIP, h, flip, 0.0)
+
+
+def pick_image(h: int, flip: bool, angle: float = 0.0) -> tuple:
+    """原版铜镐（32x32）绕柄尾旋转，返回 (镐图, 柄尾像素坐标)。"""
+    return _tool_image(PICK_PATH, PICK_SRC_H, PICK_GRIP, h, flip, angle)
+
+
+def rod_tip(size: int, flip: bool, pad_x: int = 0, pad_top: int = 0,
+            frame_index: int = 22) -> tuple:
+    """竿梢在**这张立绘图**里的坐标（原点 = 立绘图左上角）。
+
+    钓鱼要在画布上从竿梢拉一条鱼线，所以得和 render 里放竿子的算法
+    一字不差地算同一遍 —— 别处另写一套偏移，线头就会离开竿梢。
+    """
+    size = int(max(24, size))
+    body = int(round(size * 0.875))
+    rod_h = max(8, int(round(ROD_SRC_H * (body / float(FH)))))
+    im, (gx, gy) = rod_image(rod_h, flip)
+    hxn, hyn = hand_tip(frame_index)
+    if flip:
+        hxn = 1.0 - hxn
+    left = hxn * size - gx + int(pad_x)
+    top = hyn * size - gy + int(pad_top)
+    tx = ROD_TIP[0] if flip else 1.0 - ROD_TIP[0]
+    return (left + tx * im.width, top + ROD_TIP[1] * im.height)
+
+
 _TREES: dict[int, Image.Image] = {}
 
 
@@ -232,6 +315,8 @@ def render(
     hold: bool = False,
     bow: bool = False,
     axe: bool = False,
+    rod: bool = False,
+    pick: bool = False,
     pad_x: int = 0,
     pad_top: int = 0,
     **legacy,
@@ -296,23 +381,41 @@ def render(
         big.alpha_composite(canvas, (pad_x, pad_top))
         canvas = big
 
+    # 手上的道具：斧 / 镐 / 钓竿，都是同一套「缩到原版高度、绕握把转、压在拳头上」。
+    # 三件互斥（一个人手上只拿得了一样），按参数挑一件贴上去。
+    tool = None
     if axe:
         # 铜斧同样是「道具和角色同一把像素尺子」：源图 32x28，56 高的立绘 ⇒ 28 高
         ah = max(8, int(round(AXE_SRC_H * (img.height / float(FH)))))
         ang = CHOP_AXE.get(frame_index, 0.0)
+        if flip:
+            ang = -ang
+        tool = axe_image(ah, flip, ang)
+    elif pick:
+        # 铜镐 32x32：起手到收势扫 160°，镐头一路砸到脚前
+        ah = max(8, int(round(PICK_SRC_H * (img.height / float(FH)))))
+        ang = PICK_ANGLES.get(frame_index, 0.0)
+        if flip:
+            ang = -ang
+        tool = pick_image(ah, flip, ang)
+    elif rod:
+        # 木钓竿 48x42，不转：原版拿竿本来就是斜的，竿梢朝前上方就是甩竿的姿态
+        ah = max(8, int(round(ROD_SRC_H * (img.height / float(FH)))))
+        tool = rod_image(ah, flip)
+
+    if tool is not None:
+        tim, grip = tool
         hxn, hyn = hand_tip(frame_index)
         if flip:
             hxn = 1.0 - hxn
-            ang = -ang
-        aim, (gx, gy) = axe_image(ah, flip, ang)
-        ax = int(round(hxn * size - gx)) + pad_x
-        ay = int(round(hyn * size - gy)) + pad_top
-        # 斧子可能伸出画布（留边之后不该再伸出去；万一伸了也不许夹坐标 ——
+        ax = int(round(hxn * size - grip[0])) + pad_x
+        ay = int(round(hyn * size - grip[1])) + pad_top
+        # 道具可能伸出画布（留边之后不该再伸出去；万一伸了也不许夹坐标 ——
         # 一夹就从拳头上滑走，那才是「斧子飘在胸口」的根源），照原坐标贴，裁掉就裁掉。
-        m = max(aim.width, aim.height)
+        m = max(tim.width, tim.height)
         layer = Image.new("RGBA", (canvas.width + 2 * m, canvas.height + 2 * m), (0, 0, 0, 0))
         layer.alpha_composite(canvas, (m, m))
-        layer.alpha_composite(aim, (m + ax, m + ay))
+        layer.alpha_composite(tim, (m + ax, m + ay))
         canvas = layer.crop((m, m, m + canvas.width, m + canvas.height))
 
     return canvas

@@ -14,6 +14,7 @@ import tkinter as tk
 
 import deskpet.mobs as mobs
 import deskpet.paths as paths
+import deskpet.world as world
 from deskpet.combat import guide_ai, projectile, target
 from deskpet.render import arena
 
@@ -42,6 +43,7 @@ class BattleScene:
         self.guide_target = target.GuideTarget(pet)
         self.active = False
         self.mob = None
+        self.spec_key = "slime"
         self.job = None
         self._t = 0.0
         self._lost_since = 0.0       # 从什么时候起看不见向导了
@@ -72,7 +74,12 @@ class BattleScene:
         return self.mob
 
     # ---------------- 开始 / 收场 ---------------- #
-    def start(self) -> bool:
+    def start(self, spec_key: str | None = None) -> bool:
+        """放一只怪出来。spec_key 为空时按系统时钟挑：白天史莱姆，夜里僵尸。
+
+        菜单手点「叫一只史莱姆来」永远给 "slime"（想看点什么是玩家的自由），
+        随机刷怪才按时间走。
+        """
         if self.active:
             return False
         pet = self.pet
@@ -83,7 +90,9 @@ class BattleScene:
         if not self.stage.ensure():
             return False
 
-        spec = mobs.SPECS["slime"]
+        key = spec_key or ("zombie" if world.is_night() else "slime")
+        self.spec_key = key
+        spec = mobs.SPECS[key]
         body_h = pet.k * 56.0
         sw = max(10, int(body_h * spec.w_ratio))
         # 射程要容得下「走位半步」：贴脸时往一侧挪 0.55 个身位，人还得在射程里，

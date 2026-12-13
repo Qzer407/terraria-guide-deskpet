@@ -26,12 +26,14 @@ import deskpet.config as og
 import deskpet.input_hook as input_hook
 import deskpet.art as pet_art
 import deskpet.win32 as win32
-from deskpet import fx, loot, perch, scenes, sprite, states, store
+from deskpet import fx, loot, perch, scenes, sprite, states, store, world
 from deskpet.body import jump_takeoff
 from deskpet.loot import (LOOT_LIFE, LOOT_MAX, PICKUP_ARM, PICKUP_CLIP,
                           PICKUP_FLY, PICKUP_FPS, PICKUP_GRAB, PICKUP_REACH,
                           PICKUP_TAKE)
 from deskpet.scenes import bunny as bunny_scene
+from deskpet.scenes import fishing as fishing_scene
+from deskpet.scenes import mining as mining_scene
 from deskpet.scenes import nymph, slime as battle, tree as chop_scene
 from deskpet.ui import actions, menu
 from deskpet.win32 import (KEY, cursor_pos, enable_dpi_awareness,
@@ -199,6 +201,10 @@ class DeskPet:
         self.perch_sys = perch.PerchSystem(self)
         self.coins = int(state.get("coins", 0))
         self.apples = int(state.get("apples", 0))     # 砍树掉下来的苹果，投喂会消耗
+        self.fish = int(state.get("fish", 0))         # 钓鱼钓上来的鱼
+        self.crates = int(state.get("crates", 0))     # 钓上来的木匣
+        self.stones = int(state.get("stones", 0))     # 挖矿崩出来的石头
+        self.ores = int(state.get("ores", 0))         # 挖矿挖到的铜矿
 
         # 站到窗口标题栏上：perch 是当前站着的窗口，_hop 是一次跳跃的插值
         self.perch = None
@@ -234,6 +240,9 @@ class DeskPet:
         self.chop = chop_scene.ChopTree(self)
         # 兔子：桌面上的原版小动物，不打架，纯溜达
         self.bunny = bunny_scene.Bunny(self)
+        # 钓鱼 / 挖矿：菜单点的一次性动作，和砍树一样不进 RULES
+        self.fishing = fishing_scene.Fishing(self)
+        self.mining = mining_scene.Mining(self)
         self.next_scene = {}
         for _rule in scenes.RULES:
             if not hasattr(self, _rule.enabled):
@@ -828,6 +837,12 @@ class DeskPet:
     def chop_tree(self):
         actions.chop_tree(self)
 
+    def go_fishing(self):
+        actions.go_fishing(self)
+
+    def mine(self):
+        actions.mine(self)
+
     def _sync_food(self, t):
         actions.sync_food(self, t)
 
@@ -1049,7 +1064,9 @@ class DeskPet:
         # 挨着这几条：同一时刻只演一场，谁 active 就全家让路。
         if (not self.dragging and not self.takeover and not self._hop
                 and self.mode in ("idle", "walk", "sleep")
-                and not any(getattr(self, r.attr).active for r in scenes.RULES)):
+                # 只让「占桌面」的那几场互相让路；兔子这种活的背景不算
+                and not any(getattr(self, r.attr).active
+                            for r in scenes.RULES if r.blocking)):
             now_s = time.time()
             for rule in scenes.RULES:
                 if not getattr(self, rule.enabled):
@@ -1069,6 +1086,10 @@ class DeskPet:
 
         # ---- 兔子：自己跳自己的 ----
         self.bunny.tick(t)
+
+        # ---- 钓鱼 / 挖矿：没有自己的窗口，鱼线浮标就画在主画布上 ----
+        self.fishing.tick(t)
+        self.mining.tick(t)
 
         # 走位标记（_fleeing）只在戏里算数。戏演完了它还挂着的话（那趟走被中途
         # set_mode 打断过），下面跟随就会一直以为「他正忙着」，从此再也不跟。
@@ -1138,9 +1159,22 @@ class DeskPet:
         # 放在绘制前：这一帧刚切进 chop 也能立刻撑开，不会第一下就削掉斧头。
         if self.mode == "chop":
             self._set_pad(int(round(CHOP_PAD_X * self.k)), int(round(CHOP_PAD_TOP * self.k)))
+        elif self.mode == "mine":
+            self._set_pad(int(round(mining_scene.MINE_PAD_X * self.k)),
+                          int(round(mining_scene.MINE_PAD_TOP * self.k)))
+        elif self.mode == "fish":
+            self._set_pad(int(round(fishing_scene.FISH_PAD_X * self.k)),
+                          int(round(fishing_scene.FISH_PAD_TOP * self.k)))
         else:
             self._set_pad(0, 0)
         self.sprite.draw(t)
+
+        # ---- 天气：下雨时在窗口顶上飘几条雨丝 ----
+        # 只有雨、没有全屏叠加窗：为了天气给桌面铺一层透明全屏窗，每秒要重绘
+        # 几十次，把刚压下去的稳态开销又抬回去不值当
+        if (world.raining() and not self.dragging and not self.battle.active
+                and self.mode in ("idle", "walk", "run") and random.random() < 0.05):
+            fx.rain(self, 2)
 
         if self.particles:
             self._step_particles(dt)
@@ -1157,6 +1191,14 @@ class DeskPet:
     def quit(self):
         try:
             self.bunny.stop()
+        except Exception:
+            pass
+        try:
+            self.fishing.stop()
+        except Exception:
+            pass
+        try:
+            self.mining.stop()
         except Exception:
             pass
         try:

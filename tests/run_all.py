@@ -31,6 +31,7 @@ CASES = [
     ("砍树", "test_chop.py"),
     ("自定义皮肤", "test_skins.py"),
     ("兔子", "test_bunny.py"),
+    ("钓鱼/挖矿/昼夜", "test_work.py"),
 ]
 
 

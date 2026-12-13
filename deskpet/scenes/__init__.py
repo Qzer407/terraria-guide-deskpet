@@ -23,6 +23,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .bunny import Bunny
+from .fishing import Fishing
+from .mining import Mining
 from .nymph import NymphEvent
 from .slime import BattleScene
 
@@ -37,6 +39,9 @@ class Rule:
     enabled `pet` 上这个场景的开关属性名（菜单勾选框写的也是它）
     first   第一次出现的时间窗（秒）
     gap     之后每次出现的时间窗（秒）
+    blocking 这一场在演的时候，别的场要不要让路。默认要（一场戏占住桌面）；
+            兔子这类「活的背景」设 False —— 它不打架也不掉东西，没必要把
+            史莱姆和迷失女孩的刷新往后压 20~40 秒。
     """
 
     key: str
@@ -45,18 +50,21 @@ class Rule:
     enabled: str
     first: tuple
     gap: tuple
+    blocking: bool = True
 
 
 RULES: tuple[Rule, ...] = (
     # 史莱姆来得早、来得勤：它是「常规敌人」
-    Rule(key="battle", label="随机刷新史莱姆", attr="battle", enabled="battle_on",
+    # 白天来史莱姆、夜里来僵尸 —— 挑谁来由 scenes/slime.py 读系统时钟决定
+    Rule(key="battle", label="随机刷怪", attr="battle", enabled="battle_on",
          first=(10.0, 25.0), gap=(40.0, 100.0)),
     # 迷失女孩是「稀有事件」：一场下来有金币，间隔拉长
     Rule(key="event", label="随机刷新迷失女孩", attr="event", enabled="event_on",
          first=(90.0, 180.0), gap=(180.0, 420.0)),
     # 兔子是「活的背景」：不打架、不掉东西，拿来溜达一圈就走
     Rule(key="bunny", label="随机刷新兔子", attr="bunny", enabled="bunny_on",
-         first=(30.0, 80.0), gap=(80.0, 170.0)),
+         first=(30.0, 80.0), gap=(80.0, 170.0), blocking=False),
 )
 
-__all__ = ["Rule", "RULES", "BattleScene", "NymphEvent", "Bunny"]
+__all__ = ["Rule", "RULES", "BattleScene", "NymphEvent", "Bunny",
+           "Fishing", "Mining"]

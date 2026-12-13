@@ -38,6 +38,24 @@ SPECS: dict[str, MobSpec] = {
         drops=(("coin", 1, 1, 1.00),),
         burst_cols=("#3d7ae0", "#6ba8f5", "#1d3f86", "#dfe9ff"),
     ),
+    # 僵尸：夜里从屏幕边上走过来撞人（原版 Fighter AI，type 3）
+    # 原版僵尸 46 HP、走得很慢；桌面按 5 箭配，速度取 1.2 px/tick
+    # （比宁芙的 1.5 慢，一眼能看出「僵尸就是拖拖拉拉」）
+    "zombie": MobSpec(
+        key="zombie",
+        sprite=Sprite(paths.ZOMBIE_SHEET, 34, 46, n=3, foot_pad=1),
+        hp=5,
+        w_ratio=34 / 56,
+        motion="chase",
+        params=dict(vmax=1.2, accel=og.FIGHT_ACCEL, stride=2.9, frames=3),
+        behaviors=("contact", "drops", "gore"),
+        hit_w=0.34, hit_h=0.82, hit_dy=0.60, aim_dy=0.62,
+        contact_w=0.30, contact_pet=0.26, contact_pad=4.0, hit_cool=1.5,
+        die_flash=0.10, die_drop=0.40, die_total=1.10,
+        gore_cols=4, gore_rows=5,
+        drops=(("coin", 1, 2, 1.00), ("coin_silver", 1, 1, 0.08)),
+        burst_cols=("#7d8a63", "#556b3d", "#9a4d4d", "#c9c2a8"),
+    ),
     # 宁芙：贴地走过来撞人（原版 AI_003_Fighters，type 196）
     # 原版满速 2 px/tick（NPC.cs:58131 那张 type 表里就有 196，上限写死 2f）。
     # 桌面按 1.5 跑：桌宠一屏只站得下原版 1/3 的格数，照搬 2 px/tick 会像飞奔。

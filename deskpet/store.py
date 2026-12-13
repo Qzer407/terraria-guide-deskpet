@@ -40,6 +40,10 @@ def save(pet):
         "bunny_on": bool(pet.bunny_on),
         "coins": int(pet.coins),
         "apples": int(getattr(pet, "apples", 0)),
+        "fish": int(getattr(pet, "fish", 0)),
+        "crates": int(getattr(pet, "crates", 0)),
+        "stones": int(getattr(pet, "stones", 0)),
+        "ores": int(getattr(pet, "ores", 0)),
     }
     try:
         os.makedirs(CONFIG_DIR, exist_ok=True)

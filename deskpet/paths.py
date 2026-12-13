@@ -44,12 +44,16 @@ GUIDE_SVG = os.path.join(CHARACTERS, "guide", "guide.svg")
 LOST_GIRL_SHEET = os.path.join(CHARACTERS, "lost_girl", "lost_girl_sheet.png")
 # 宁芙：38x56 一帧、14 帧
 NYMPH_SHEET = os.path.join(CHARACTERS, "nymph", "nymph_sheet.png")
+# 僵尸：34x46 一帧、3 帧（从 wiki 的 Zombie.gif 切出来），夜里刷的就是它
+ZOMBIE_SHEET = os.path.join(CHARACTERS, "zombie", "zombie_sheet.png")
 # 蓝史莱姆：32x22 单图（gif 是预览用的，程序不读）
 BLUE_SLIME = os.path.join(CHARACTERS, "blue_slime", "blue_slime.png")
 BLUE_SLIME_GIF = os.path.join(CHARACTERS, "blue_slime", "blue_slime.gif")
 
 # ---------------- 食物 ---------------- #
 APPLE = os.path.join(FOOD, "apple", "apple.png")
+# 鲈鱼：原版物品图 34x34，钓上来的就是它
+BASS = os.path.join(FOOD, "bass", "bass.png")
 
 # ---------------- 道具：钱 ---------------- #
 COPPER_COIN = os.path.join(ITEMS, "coins", "copper_coin.png")
@@ -71,6 +75,18 @@ WOODEN_ARROW = os.path.join(ITEMS, "weapons", "wooden_arrow", "wooden_arrow.png"
 # ---------------- 道具：工具 ---------------- #
 # 铜斧：原版物品图 32x28，斧刃在右上、柄往左下伸；砍树时按手柄尾端挂在拳头上
 COPPER_AXE = os.path.join(ITEMS, "tools", "copper_axe", "copper_axe.png")
+# 铜镐：原版物品图 32x32，镐头在上、柄往左下伸；挖矿时同样按柄尾挂手
+COPPER_PICKAXE = os.path.join(ITEMS, "tools", "copper_pickaxe", "copper_pickaxe.png")
+# 木钓竿：原版物品图 48x42，竿梢朝右上、卷线器在右上角；钓鱼时握把在手心
+WOOD_FISHING_POLE = os.path.join(ITEMS, "tools", "wood_fishing_pole",
+                                 "wood_fishing_pole.png")
+
+# ---------------- 道具：材料 ---------------- #
+# 木匣 34x34、石块 16x16、铜矿 16x16，都是原版物品图
+MATERIALS = os.path.join(ITEMS, "materials")
+WOODEN_CRATE = os.path.join(MATERIALS, "wooden_crate", "wooden_crate.png")
+STONE_BLOCK = os.path.join(MATERIALS, "stone_block", "stone_block.png")
+COPPER_ORE = os.path.join(MATERIALS, "copper_ore", "copper_ore.png")
 
 # ---------------- 场景 ---------------- #
 # 森林树：原版整棵树贴图 88x430（树干 2 格宽、约 27 格高），透明底
@@ -86,6 +102,10 @@ LOOT = {
     "coin_silver": SILVER_COIN,
     "coin_gold": GOLD_COIN,
     "apple": APPLE,          # 砍树掉的苹果，捡到进苹果仓
+    "fish": BASS,            # 钓鱼钓上来的鲈鱼，进鱼仓
+    "crate": WOODEN_CRATE,   # 钓鱼偶尔钓上木匣
+    "stone": STONE_BLOCK,    # 挖矿崩出来的石头
+    "copper_ore": COPPER_ORE,  # 挖矿挖到的铜矿
 }
 
 # ---------------- 用户数据 ---------------- #

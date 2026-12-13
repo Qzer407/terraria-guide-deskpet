@@ -46,6 +46,8 @@ def build_menu(pet):
     act.add_command(label="投喂", command=pet.feed)
     act.add_separator()
     act.add_command(label="砍树", command=pet.chop_tree)
+    act.add_command(label="钓鱼", command=pet.go_fishing)
+    act.add_command(label="挖矿", command=pet.mine)
     act.add_separator()
     act.add_command(label="散步", command=pet.wander)
     act.add_command(label="奔跑", command=pet.dash)
@@ -60,7 +62,8 @@ def build_menu(pet):
     evt = _sub(pet, "事件")
     evt.add_command(label="叫一只史莱姆来", command=pet.summon_slime)
     pet.battle_var = tk.BooleanVar(value=pet.battle_on)
-    evt.add_checkbutton(label="随机刷新史莱姆", variable=pet.battle_var,
+    # 白天来史莱姆、夜里来僵尸（按系统时钟挑，见 scenes/slime.py）
+    evt.add_checkbutton(label="随机刷怪", variable=pet.battle_var,
                         command=pet._toggle_battle)
     evt.add_separator()
     evt.add_command(label="叫迷失女孩来", command=pet.summon_lost_girl)

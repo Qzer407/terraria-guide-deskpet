@@ -141,6 +141,12 @@ CLIPS = {
     # 砍树：抬手(21) → 劈下(24) → 收势(22)，8fps 一斧子 0.375 秒；
     # 循环播，砍几下由 scenes/tree.py 的 CHOPS 管，播完那一刻树倒
     "chop": (list(pet_art.CHOP_FRAMES), 8.0, True, pose_none),
+    # 挖矿：同一套四帧手位，手上换铜镐（角度在 art.PICK_ANGLES）
+    "mine": (list(pet_art.CHOP_FRAMES), 8.0, True, pose_none),
+    # 钓鱼：握竿站在那儿等 —— 原版钓鱼时人也是不动的，动静全在浮标上。
+    # 帧 22（手横伸到胸前）是唯一一帧手位稳、脸和站立帧一致的手臂姿势，
+    # 换帧会让竿梢跳格，鱼线就跟着抖
+    "fish": ([pet_art.ATTACK_FRAME], 1.0, True, pose_none),
     # 捡东西：伸手 → 抬 → 抓 → 收。飞行时长按 PICKUP_GRAB 那一帧倒推，
     # 所以「东西进手」和「手抬到位」是同一帧（改帧率/帧号见 loot.py 顶部常量）
     "pickup": (list(PICKUP_CLIP), PICKUP_FPS, False, pose_none),
@@ -208,6 +214,10 @@ class SpriteView:
                     pose["bow"] = True     # 抬手射箭时手上要有弓
                 elif mode == "chop":
                     pose["axe"] = True     # 砍树时手上要有铜斧
+                elif mode == "mine":
+                    pose["pick"] = True    # 挖矿时手上要有铜镐
+                elif mode == "fish":
+                    pose["rod"] = True     # 钓鱼时手上要有钓竿
                 frames.append(self.bake(idx, pose))
             got = (frames, fps, loop)
             self.clips[key] = got

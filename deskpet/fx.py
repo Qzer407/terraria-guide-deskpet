@@ -86,6 +86,65 @@ def hit_spark(pet, dx=0.0, n=7):
         })
 
 
+def splash(pet, x, y, n=7):
+    """浮标咬钩：在浮标那儿溅起一小簇水花（x/y 是画布坐标）。
+
+    速度单位跟 dust 一样是「每 40ms 走多少像素」（fx.step 里 k = dt*25），
+    所以别拿 px/s 直接填进来。
+    """
+    cols = ("#dff2ff", "#a8dcf2", "#77bcd8", "#f6fdff")
+    for _ in range(n):
+        r = max(1, int(random.uniform(0.7, 1.4) * pet.ui))
+        item = pet.canvas.create_rectangle(x - r, y - r, x + r, y + r,
+                                           fill=random.choice(cols), width=0)
+        pet.particles.append({
+            "item": item, "photo": None, "x": x, "y": y, "r": r,
+            "vx": random.uniform(-0.9, 0.9) * pet.k,
+            "vy": -random.uniform(0.45, 1.3) * pet.k,
+            "life": random.uniform(0.30, 0.50),
+        })
+
+
+def stone(pet, n=8):
+    """镐子啃地：脚边崩起来的碎石（石头灰 + 一点点铜矿的赤）。"""
+    w, h = pet._win_size()
+    cx = w * 0.5 + 5.0 * pet.k
+    cy = h - 4.0 * pet.k
+    cols = ("#8b8b8b", "#6e6e6e", "#a9a49b", "#c07a3a")
+    for _ in range(n):
+        r = max(1, int(random.uniform(1.0, 2.2) * pet.ui))
+        side = random.choice((-1, 1))
+        x0 = cx + random.uniform(0.0, 6.0) * pet.k * side
+        item = pet.canvas.create_rectangle(x0 - r, cy - r, x0 + r, cy + r,
+                                           fill=random.choice(cols), width=0)
+        pet.particles.append({
+            "item": item, "photo": None, "x": x0, "y": cy, "r": r,
+            "vx": side * random.uniform(0.5, 1.5) * pet.k,
+            "vy": -random.uniform(0.6, 1.6) * pet.k,
+            "life": random.uniform(0.28, 0.50),
+        })
+
+
+def rain(pet, n=3):
+    """下雨：窗口顶部落下来的几条细雨丝。
+
+    只在他这一小块窗里下 —— 全屏铺一层透明窗去画雨，代价是每秒几十次
+    全屏重绘，为了天气把桌宠拖成卡顿不划算（性能那一轮刚把稳态压到 2.4%）。
+    """
+    w, h = pet._win_size()
+    for _ in range(n):
+        x0 = random.uniform(0, w)
+        ln = max(2, int(round(random.uniform(4.0, 9.0) * pet.k)))
+        item = pet.canvas.create_line(x0, 0, x0 - 1.5, ln, fill="#9fc7e8", width=1)
+        pet.particles.append({
+            "item": item, "photo": None, "x": x0, "y": 0.0,
+            "vx": -0.6 * pet.k,
+            "vy": random.uniform(9.0, 14.0) * pet.k,
+            "life": random.uniform(0.5, 0.9),
+            "line": ln, "rain": True,
+        })
+
+
 # 原版 Sleeping Icon：32x18，斜排的 Zzz。图标是原样贴上去的，不调 alpha：
 # Tk 的画布只有色键没有透明混合，半透明会糊出一圈棕边，抖动又会闪，不如原像素干净。
 _SLEEP_SRC = None
@@ -160,6 +219,12 @@ def step(pet, dt):
         p["x"] += p["vx"] * k
         p["y"] += p["vy"] * k
         p["vy"] += p.get("g", 0.08 * pet.k) * k
+        if p.get("rain"):
+            # 雨丝是 line：两个端点都得跟着走，不然它就钉在顶上不动
+            ln = p.get("line", 4)
+            pet.canvas.coords(p["item"], p["x"], p["y"], p["x"] - 1.5, p["y"] + ln)
+            alive.append(p)
+            continue
         r = p.get("r")
         if r:
             # 扬灰是画布矩形，得给全四个坐标，给两个会抛 TclError

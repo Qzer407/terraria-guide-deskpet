@@ -118,6 +118,10 @@ class LootSystem:
             "coin_silver": self.take_silver,
             "coin_gold": self.take_gold,
             "apple": self.take_apple,
+            "fish": self.take_fish,
+            "crate": self.take_crate,
+            "stone": self.take_stone,
+            "copper_ore": self.take_ore,
         }
 
     # ---------------- 掉在地上 ---------------- #
@@ -134,7 +138,11 @@ class LootSystem:
         # 乘 k 换成桌面像素，不额外缩放。6 是**桌面像素**的兜底下限，
         # 只在极端小的窗口里防 0 像素。
         base = {"coin": 12.0, "coin_silver": 14.0, "coin_gold": 16.0,
-                "apple": 26.0}.get(kind, 12.0)
+                "apple": 26.0,
+                # 鱼 34、木匣 34、石块 16、铜矿 16：都是原版物品图的长边，
+                # 和苹果一个规矩 —— 1:1，不额外缩小
+                "fish": 34.0, "crate": 34.0,
+                "stone": 16.0, "copper_ore": 16.0}.get(kind, 12.0)
         size = int(max(6.0, base * pet.k))
         photo = ImageTk.PhotoImage(pet_art.loot_image(kind, size))
         vl, vt, vr, vb = virtual_screen()
@@ -339,6 +347,30 @@ class LootSystem:
         pet.apples += 1
         pet.mood = min(100.0, pet.mood + 1.2)
         pet.hunger = min(100.0, pet.hunger + 4.0)
+
+    def take_fish(self, dot):
+        """钓上来的鲈鱼：进鱼仓（和苹果一样是个存货计数，不做菜谱）。"""
+        pet = self.pet
+        pet.fish += 1
+        pet.mood = min(100.0, pet.mood + 1.6)
+        pet.hunger = min(100.0, pet.hunger + 3.0)
+
+    def take_crate(self, dot):
+        """木匣：原版是开出来一堆杂货，桌面上简化成「一枚银币 + 一点心情」。"""
+        pet = self.pet
+        pet.crates += 1
+        pet.coins += 10
+        pet.mood = min(100.0, pet.mood + 3.0)
+
+    def take_stone(self, dot):
+        pet = self.pet
+        pet.stones += 1
+
+    def take_ore(self, dot):
+        """铜矿：原版是拿去熔成铜锭的原料，这里先记账。"""
+        pet = self.pet
+        pet.ores += 1
+        pet.mood = min(100.0, pet.mood + 0.6)
 
     # ---------------- 去哪捡 ---------------- #
     def same_level(self, dot, tol: float = 40.0) -> bool:

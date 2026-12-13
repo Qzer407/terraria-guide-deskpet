@@ -97,6 +97,20 @@ def main():
     check("存档里记了 bunny_on", payload.get("bunny_on") is True,
           str(payload.get("bunny_on")))
 
+    # ---- 7.5 兔子在场上不占刷怪名额 ----
+    check("兔子规则标了不挡别人",
+          next(r for r in RULES if r.key == "bunny").blocking is False)
+    p.bunny.start()
+    pump(p, 0.1)
+    p.battle_on = True
+    p.next_scene["battle"] = 0.0        # 假装史莱姆早就到点了
+    p.set_mode("idle")
+    pump(p, 1.2)
+    check("兔子在场时史莱姆照样刷出来", p.battle.active)
+    p.battle.stop()
+    p.bunny.stop()
+    p.next_scene["battle"] = time.time() + 1e9
+
     # ---- 8 被拖着 / 掉下去时不上场 ----
     # 直接写 mode：主循环会把没人拽着的 drag 收掉，得在 _tick 之外判这条闸
     p.mode = "drag"

@@ -1,0 +1,166 @@
+# -*- coding: utf-8 -*-
+"""钓鱼 / 挖矿 / 昼夜与天气：三块新东西的常识检查。
+
+这三块都是「菜单点的一次性动作 + 一点点世界状态」，所以测的重点一样：
+  · 起手之后状态真的切过去了（mode / pad / 画布上的东西）
+  · 收场之后画布干净、战利品进了账
+  · 数值是原版的（素材尺寸、持续时间），不是随手填的
+"""
+from __future__ import annotations
+
+import datetime
+import time
+
+# 先 import harness：它负责把项目根塞进 sys.path，之后才能 import deskpet.*
+from harness import check, check_true, close, info, pet, pump, finish
+
+import deskpet.art as pet_art
+import deskpet.config as og
+import deskpet.paths as paths
+import deskpet.world as world
+from deskpet.scenes import fishing, mining
+from deskpet.sprite import CLIPS
+
+
+# --------------------------------------------------------------------------- #
+# 素材：都必须是原版尺寸
+# --------------------------------------------------------------------------- #
+def _png_size(path):
+    from PIL import Image
+    im = Image.open(path)
+    return im.size
+
+
+check_true("木钓竿素材存在 48x42", _png_size(paths.WOOD_FISHING_POLE) == (48, 42),
+           str(_png_size(paths.WOOD_FISHING_POLE)))
+check_true("铜镐素材存在 32x32", _png_size(paths.COPPER_PICKAXE) == (32, 32),
+           str(_png_size(paths.COPPER_PICKAXE)))
+check_true("鲈鱼素材存在 34x34", _png_size(paths.BASS) == (34, 34),
+           str(_png_size(paths.BASS)))
+check_true("僵尸帧表是 34x46 的 3 帧", _png_size(paths.ZOMBIE_SHEET) == (34, 138),
+           str(_png_size(paths.ZOMBIE_SHEET)))
+
+check_true("CLIPS 里有 mine", "mine" in CLIPS)
+check_true("CLIPS 里有 fish", "fish" in CLIPS)
+check_true("钓鱼用帧 22（手横伸、脸和站立帧一致）",
+           CLIPS["fish"][0] == [pet_art.ATTACK_FRAME])
+check_true("挖矿借的是砍树那四帧手位",
+           list(CLIPS["mine"][0]) == list(pet_art.CHOP_FRAMES))
+
+
+
+
+# --------------------------------------------------------------------------- #
+# 昼夜 / 天气
+# --------------------------------------------------------------------------- #
+check_true("中午是白天", not world.is_night(datetime.datetime(2026, 12, 13, 12, 0)))
+check_true("凌晨 2 点是夜里", world.is_night(datetime.datetime(2026, 12, 13, 2, 0)))
+check_true("04:00 还没天亮", world.is_night(datetime.datetime(2026, 12, 13, 4, 0)))
+check_true("05:00 已经天亮", not world.is_night(datetime.datetime(2026, 12, 13, 5, 0)))
+check_true("19:00 还算白天", not world.is_night(datetime.datetime(2026, 12, 13, 19, 0)))
+check_true("20:00 天黑了", world.is_night(datetime.datetime(2026, 12, 13, 20, 0)))
+check_true("同一个小时天气不会变",
+           world.raining(datetime.datetime(2026, 12, 13, 9, 1))
+           is world.raining(datetime.datetime(2026, 12, 13, 9, 59)))
+
+
+# --------------------------------------------------------------------------- #
+# 钓鱼
+# --------------------------------------------------------------------------- #
+p = pet()
+k = p.k
+p.go_fishing()
+check_true("点了钓鱼就进 fish 状态", p.mode == "fish", p.mode)
+pump(p, 0.15)
+check("窗口按 FISH_PAD_X 撑开", fishing.FISH_PAD_X * k, p.pad, 2.0, "px")
+# 竿梢和浮标都必须落在画布里：出界的话鱼线从窗口外面拉过来
+art = p.art_size()
+tip_x, tip_y = pet_art.rod_tip(art, True, p.pad, p.pad_top)
+check_true("留边后竿梢在画布里",
+           0 < tip_x < art + 2 * p.pad and 0 < tip_y < art + p.pad_top,
+           "tip=(%.1f, %.1f)" % (tip_x, tip_y))
+base_x = p.fishing._geom()[1][0]
+check_true("浮标没被画布右边切掉", base_x + 3 * k <= art + 2 * p.pad,
+           "base=%.1f / 画布宽 %d" % (base_x, art + 2 * p.pad))
+check_true("鱼线画上了", p.fishing.line is not None)
+check_true("浮标画上了", p.fishing.bob_top is not None and p.fishing.bob_bot is not None)
+
+# 甩竿：浮标从竿梢飞出去，x 应该一路往右
+bob0 = p.canvas.coords(p.fishing.bob_top)[0]
+pump(p, 0.3)
+bob1 = p.canvas.coords(p.fishing.bob_top)[0]
+check_true("甩竿时浮标往前飞", bob1 > bob0 + 4, "%.1f -> %.1f" % (bob0, bob1))
+
+# 缩短等待，一直泵到「咬钩」那一刻再看水花（固定泵 0.25s 会赶在甩竿没完时
+# 就去看，偶尔一条水花都没溅出来 — 那是测试写死了时间，不是代码坏了）
+p.fishing.wait_for = 0.05
+p.fishing.t0 = time.perf_counter()
+before = len(p.particles)
+t_end = time.perf_counter() + 2.0
+while time.perf_counter() < t_end and p.fishing.phase != "bite":
+    pump(p, 0.05)
+check_true("真走到咬钩那一拍", p.fishing.phase == "bite", p.fishing.phase)
+check_true("咬钩时溅起水花", len(p.particles) > before)
+check_true("咬钩时浮标往下沉", p.canvas.coords(p.fishing.bob_top)[1] > 0)
+
+pump(p, 1.4)                       # 咬钩 + 收线
+# 落地就在脚边，捡东西会立刻接手 —— idle 或 pickup 都算「钓鱼演完了」
+check_true("钓完不再握竿", p.mode in ("idle", "pickup"), p.mode)
+check_true("鱼线上收干净了", p.fishing.line is None)
+check_true("钓上来一件东西", len(p.loot) == 1, "%d 件" % len(p.loot))
+check_true("钓上来的只能是鱼或木匣",
+           p.loot[0].kind in ("fish", "crate"), p.loot[0].kind)
+
+# 掉落图标按原版 34x34 画
+dot = p.loot[0]
+check("鲈鱼图标 34 格像素", 34.0 * k, float(dot.size), 2.0, "px")
+close(p)
+
+
+# --------------------------------------------------------------------------- #
+# 挖矿
+# --------------------------------------------------------------------------- #
+p = pet()
+p.mine()
+check_true("点了挖矿就进 mine 状态", p.mode == "mine", p.mode)
+pump(p, 0.2)
+check("窗口按 MINE_PAD_X 撑开", mining.MINE_PAD_X * p.k, p.pad, 2.0, "px")
+check_true("挖矿不另开窗口", p.mining.active and getattr(p, "loot", None) is not None)
+
+before = len(p.particles)
+pump(p, 1.6)                       # 3 镐 = 3*0.46 = 1.38 秒
+check("三镐见矿", 3.0, float(p.mining.hits), 0.0, "镐")
+check_true("每镐都崩石头", len(p.particles) > before)
+check_true("挖完不再抡镐", p.mode in ("idle", "pickup"), p.mode)
+check("挖完掉三件", 3.0, float(len(p.loot)), 0.0, "件")
+kinds = sorted(d.kind for d in p.loot)
+check_true("掉的是石块和铜矿", kinds == ["copper_ore", "stone", "stone"], str(kinds))
+check("石块图标 16 格像素", 16.0 * p.k, float(p.loot[0].size), 2.0, "px")
+
+# 结算：走到跟前捡起来，石头 / 铜矿各进各的账
+p.stones = 0
+p.ores = 0
+p.next_loot_at = 0
+pump(p, 6.0)
+check("石头进账两块", 2.0, float(p.stones), 0.0, "块")
+check("铜矿进账一块", 1.0, float(p.ores), 0.0, "块")
+close(p)
+
+
+# --------------------------------------------------------------------------- #
+# 夜里刷的是僵尸
+# --------------------------------------------------------------------------- #
+p = pet()
+ok = p.battle.start("zombie")
+check_true("僵尸能出场", ok and p.battle.mob is not None)
+if p.battle.mob is not None:
+    check_true("刷出来的确实是僵尸规格", p.battle.mob.spec.key == "zombie")
+    # 僵尸 46 高、34 宽：和 56 高的立绘同一把尺子
+    check("僵尸高度 46/56 身高", 46.0 / 56.0,
+          p.battle.mob.h / (pet_art.BASE * p.k * 0.875), 0.06)
+p.battle.stop()
+close(p)
+
+info("钓鱼等待窗", "%s 秒" % (fishing.WAIT,))
+info("一镐", "%.2f 秒" % mining.SWING)
+finish()
