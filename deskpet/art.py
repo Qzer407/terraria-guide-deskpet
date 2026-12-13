@@ -24,6 +24,7 @@ SS = 3
 SHEET_PATH = paths.GUIDE_SHEET
 BOW_PATH = paths.WOODEN_BOW
 APPLE_PATH = paths.APPLE
+BED_PATH = paths.BED
 LOOT_PATHS = paths.LOOT
 
 FW, FH = 40, 56
@@ -176,6 +177,62 @@ def render(
         by = max(0, min(by, size - bim.height))
         canvas.alpha_composite(bim, (bx, by))
 
+    return canvas
+
+
+# --------------------------------------------------------------------------- #
+# 睡觉：原版的床 + 躺上去的人
+# --------------------------------------------------------------------------- #
+# 床的原版贴图是 64x32（4x2 格）：床头板在右（x58-63 一整条），枕头在右上，
+# 被面从 y=10 起，底下的木架从 y=20 起。躺下的人背要落在被面上（y≈11）。
+BED_SURFACE_Y = 11
+
+_BEDS: dict[int, Image.Image] = {}
+
+
+def bed_image(width: int) -> Image.Image:
+    """原版「已放置的床」按最近邻放大到指定宽度。"""
+    width = max(24, int(width))
+    got = _BEDS.get(width)
+    if got is not None:
+        return got
+    im = Image.open(BED_PATH).convert("RGBA")
+    k = width / float(im.width)
+    im = im.resize((width, max(8, int(round(im.height * k)))), Image.NEAREST)
+    _BEDS[width] = im
+    return im
+
+
+def render_lie(form: str = "ash", size: int = 240, breath: float = 0.0) -> Image.Image:
+    """躺着睡：床贴底，人物顺时针转 90°（头朝右、脸朝上）压在被面上。
+
+    朝左的站立立绘顺时针转 90°：原来的「上」变成「右」，所以头正好落在
+    右边的枕头上；原来的「前」（脸朝左）变成「上」，于是是仰躺。
+    画布和 render() 一样是 size x size、底边对齐地面，直接用 anchored="s" 贴。
+    """
+    size = int(max(24, size))
+    bed = bed_image(int(round(size * 0.97)))
+    canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    canvas.alpha_composite(bed, ((size - bed.width) // 2, size - bed.height))
+
+    # 躺下的身子比站着小一圈：整张 40x56 的方框横过来和床一样长，
+    # 头会顶出床头板、身子厚得像座山；0.62 刚好整个人窝进床里
+    body_h = size * 0.62
+    k = body_h / FH
+    bw = max(1, int(round(FW * k)))
+    bh = max(1, int(round(FH * k)))
+    body = frame(0, form).resize((bw, bh), Image.NEAREST)
+    body = body.rotate(-90, expand=True, resample=Image.NEAREST)
+    box = body.getbbox()
+    if box:
+        body = body.crop(box)
+
+    # 被面离画布底有多高；再往下压几像素，背陷进被子里，不像悬在半空
+    surface = bed.height * ((32 - BED_SURFACE_Y) / 32.0)
+    sink = max(2, int(round(size * 0.055)))
+    bottom = size - int(round(surface)) + sink + int(round(breath))
+    x = (size - body.width) // 2 - max(1, int(round(size * 0.05)))
+    canvas.alpha_composite(body, (x, bottom - body.height))
     return canvas
 
 

@@ -14,7 +14,9 @@ from harness import ROOT, check_true, close, finish, info, pet, pump  # noqa: E4
 sys.path.insert(0, ROOT)
 
 from deskpet import states  # noqa: E402
+from deskpet import art, paths  # noqa: E402
 from deskpet.ui import actions  # noqa: E402
+from PIL import Image  # noqa: E402
 
 
 def main():
@@ -67,6 +69,39 @@ def main():
     pump(p, 0.2)
     check_true("睡完能回到自己的事上", p.mode in ("idle", "walk", "run"),
                "mode=%s" % p.mode)
+
+    # ---------- 6. 睡觉要有床：原版贴图 + 人躺在上面 ----------
+    bed_src = Image.open(paths.BED).convert("RGBA")
+    check_true("床是原版 64x32 的放置贴图", bed_src.size == (64, 32),
+               "实际 %s" % (bed_src.size,))
+
+    lie = art.render_lie(size=78)
+    px = lie.load()
+    w, h = lie.size
+    # 床底那一排木头（棕色）、被面（偏蓝）、上半部分的人，缺一样都不算「睡在床上」
+    wood = sum(1 for x in range(w)
+               if (lambda p: p[3] > 200 and p[0] > p[2] + 20)(px[x, h - 3]))
+    blue = sum(1 for y in range(h - 18, h - 8) for x in range(w)
+               if (lambda p: p[3] > 200 and p[2] > p[0] + 12)(px[x, y]))
+    body = sum(1 for y in range(0, h - 20) for x in range(w) if px[x, y][3] > 200)
+    check_true("床上铺满木头和被子", wood > w * 0.6 and blue > 40,
+               "木头 %d/%d，被子 %d 像素" % (wood, w, blue))
+    check_true("被子里躺着人", body > 150, "上身像素 %d" % body)
+
+    # 三种配色都能躺，不能只有 ash 有床
+    forms_ok = all(art.render_lie(form=f, size=78).getbbox() is not None
+                   for f in art.FORM_ORDER)
+    check_true("三种配色都躺得上床", forms_ok)
+
+    # ---------- 7. Z 从枕头上方冒（头在右边） ----------
+    from deskpet import fx
+    made = []
+    real_create = p.canvas.create_text
+    p.canvas.create_text = lambda x, y, **kw: made.append((x, y)) or real_create(x, y, **kw)
+    fx.zzz(p)
+    p.canvas.create_text = real_create
+    check_true("Z 在枕头那一侧（右边）", made and made[0][0] > w * 0.6,
+               "Z 位置 %s" % (made[:1],))
 
     info("睡觉", "窗口 %.0f~%.0f 秒，犯困骰子 %.0f~%.0f 秒一次"
          % (actions.SLEEP_TIME[0], actions.SLEEP_TIME[1],

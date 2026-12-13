@@ -65,8 +65,9 @@ def zzz(pet):
     """睡觉时往上飘的 Z。"""
     size = int(14 * pet.zoom)
     w, h = pet._win_size()
-    x = w * 0.68 + random.uniform(-4, 4)
-    y = h * 0.42
+    # 躺在床上时头在右边枕头上，Z 从枕头上方冒出来
+    x = w * 0.74 + random.uniform(-4, 4)
+    y = h * 0.40
     item = pet.canvas.create_text(x, y, text="Z", fill="#7a5236",
                                   font=("Segoe UI", max(8, int(size * 0.9)), "bold"))
     pet.particles.append({"item": item, "photo": None, "x": x, "y": y,

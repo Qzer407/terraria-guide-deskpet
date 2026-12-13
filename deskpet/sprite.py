@@ -31,8 +31,9 @@ def pose_none(i, n):
 
 
 def pose_sleep(i, n):
+    # 躺床上睡：整张图（床 + 人）由 art.render_lie 烘，这里只给呼吸的上下 1px
     ph = 2 * math.pi * i / n
-    return dict(squash=0.86 + 0.015 * math.sin(ph))
+    return dict(lie=True, breath=-0.8 * math.sin(ph))
 
 
 def pose_curl(i, n):
@@ -158,9 +159,14 @@ class SpriteView:
     def bake(self, frame_index, pose):
         pet = self.pet
         size = pet._win_size()[0]
-        return ImageTk.PhotoImage(
-            to_photo(pet_art.render(form=pet.form, frame_index=frame_index,
-                                    size=size, **pose)))
+        if pose.get("lie"):
+            # 睡觉是「床 + 人」合成一张图，不走 render() 的站立构图
+            img = pet_art.render_lie(form=pet.form, size=size,
+                                     breath=pose.get("breath", 0.0))
+        else:
+            img = pet_art.render(form=pet.form, frame_index=frame_index,
+                                 size=size, **pose)
+        return ImageTk.PhotoImage(to_photo(img))
 
     def clip(self, mode):
         """取（必要时先烘焙）某个动作的一组帧。"""

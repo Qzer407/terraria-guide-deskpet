@@ -55,6 +55,10 @@ SILVER_COIN = os.path.join(ITEMS, "coins", "silver_coin.png")
 GOLD_COIN = os.path.join(ITEMS, "coins", "gold_coin.png")
 PLATINUM_COIN = os.path.join(ITEMS, "coins", "platinum_coin.png")
 
+# ---------------- 道具：家具 ---------------- #
+# 床：原版「已放置的床」贴图，64x32（4x2 格），枕头在右、床头板也在右
+BED = os.path.join(ITEMS, "bed", "bed.png")
+
 # ---------------- 道具：武器 ---------------- #
 WOODEN_BOW = os.path.join(ITEMS, "weapons", "wooden_bow", "wooden_bow.png")
 WOODEN_ARROW = os.path.join(ITEMS, "weapons", "wooden_arrow", "wooden_arrow.png")
