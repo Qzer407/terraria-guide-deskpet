@@ -225,7 +225,7 @@ def lie_metrics(size: int = 240) -> dict:
 
 
 def render_lie(form: str = "ash", size: int = 240, breath: float = 0.0) -> Image.Image:
-    """躺着睡：床贴底，床头（枕头）朝左，人物逆时针转 90°（头朝左、脸朝上）压在被面上。
+    """躺着睡：床贴底，床头（枕头）朝左，人物头朝左、脸朝上压在被面上。
 
     尺寸和位置照原版量：玩家贴图 40x56、床 64x32，躺下就是站立帧转 90°，
     所以躺长正好占床宽的 56/64，床左右各剩 4/64 的空；
@@ -244,7 +244,10 @@ def render_lie(form: str = "ash", size: int = 240, breath: float = 0.0) -> Image
     bw = max(1, int(round(FW * k)))
     bh = max(1, int(round(FH * k)))
     body = src.resize((bw, bh), Image.NEAREST)
-    body = body.rotate(90, expand=True, resample=Image.NEAREST)
+    # 先顺时针转（头朝右、鼻子朝上），再水平镜像成头朝左、鼻子仍朝上。
+    # 直接逆时针转会把鼻尖转进枕头里（正面立绘的鼻子在脸偏左，转了 90° 就朝下）。
+    body = body.rotate(-90, expand=True, resample=Image.NEAREST)
+    body = body.transpose(Image.FLIP_LEFT_RIGHT)
     box = body.getbbox()
     if box:
         body = body.crop(box)
