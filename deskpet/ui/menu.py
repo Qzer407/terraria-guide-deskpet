@@ -67,6 +67,11 @@ def build_menu(pet):
     pet.event_var = tk.BooleanVar(value=pet.event_on)
     evt.add_checkbutton(label="随机刷新迷失女孩", variable=pet.event_var,
                         command=pet._toggle_event)
+    evt.add_separator()
+    evt.add_command(label="叫只兔子", command=pet.summon_bunny)
+    pet.bunny_var = tk.BooleanVar(value=pet.bunny_on)
+    evt.add_checkbutton(label="随机兔子", variable=pet.bunny_var,
+                        command=pet._toggle_bunny)
 
     pet.takeover_var = tk.BooleanVar(value=False)
     pet.menu.add_checkbutton(label="接管", variable=pet.takeover_var,

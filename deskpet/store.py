@@ -37,6 +37,7 @@ def save(pet):
         "intimacy": pet.intimacy,
         "battle_on": bool(pet.battle_on),
         "event_on": bool(pet.event_on),
+        "bunny_on": bool(pet.bunny_on),
         "coins": int(pet.coins),
         "apples": int(getattr(pet, "apples", 0)),
     }

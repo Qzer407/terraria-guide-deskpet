@@ -30,6 +30,7 @@ CASES = [
     ("加新怪", "test_mobs.py"),
     ("砍树", "test_chop.py"),
     ("自定义皮肤", "test_skins.py"),
+    ("兔子", "test_bunny.py"),
 ]
 
 

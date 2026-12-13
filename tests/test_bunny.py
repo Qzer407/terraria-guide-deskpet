@@ -1,0 +1,113 @@
+# -*- coding: utf-8 -*-
+"""兔子：原版小动物，上场 → 跳着走 → 人靠近就逃 → 待够了自己走掉。
+
+跑：python tests\test_bunny.py
+"""
+from __future__ import annotations
+
+import json
+import time
+
+from harness import check as check_n, check_true as check, finish, pet, pump
+
+from deskpet import store
+from deskpet.scenes import RULES
+from deskpet.scenes import bunny as bunny_mod
+
+
+def main():
+    p = pet()
+    k = p.k
+    print("[info] 开始                       画布 %s，k=%.4f" % (p._win_size(), k))
+
+    # ---- 1 默认开着、还没上场 ----
+    check("默认允许刷兔子", p.bunny_on is True)
+    check("一开始没有兔子", not p.bunny.active)
+    rule = [r for r in RULES if r.key == "bunny"]
+    check("规则表里有兔子", len(rule) == 1)
+    check("规则挂在 bunny_on 上", bool(rule) and rule[0].enabled == "bunny_on")
+
+    # ---- 2 素材是原版 30x28、7 帧 ----
+    check_n("一帧 30x28", 30 / 28.0, bunny_mod.SRC_W / float(bunny_mod.SRC_H), 0.001)
+    check("切成 7 帧", bunny_mod.N_FRAMES == 7, str(bunny_mod.N_FRAMES))
+
+    # ---- 3 叫一只出来 ----
+    p.summon_bunny()
+    pump(p, 0.15)
+    b = p.bunny
+    check("兔子上场了", b.active and b.win is not None)
+    check_n("窗口按 30x28 的比例", 30 / 28.0, b.w / float(b.h), 0.06, note="%dx%d" % (b.w, b.h))
+    check_n("脚踩在人的落脚线上", 0.0, b.y + b.h - p.stand_feet(), 2.0,
+            note="底边 %.1f / 落脚线 %.1f" % (b.y + b.h, p.stand_feet()))
+    check("有 7 张正向帧", len(b.photos) == 7)
+    check("有 7 张镜像帧", len(b.photos_flip) == 7)
+
+    # ---- 4 会跳着走 ----
+    x0 = b.x
+    pump(p, 1.6)
+    check("跳着挪了位置", abs(b.x - x0) > 6.0 * k, "%.1f -> %.1f" % (x0, b.x))
+    check("没跳出屏幕还在", b.active)
+
+    # ---- 5 人一靠近就逃 ----
+    b.phase = "rest"
+    b.t_next = time.perf_counter()
+    b.x = p.x + p._win_size()[0] * 0.5 - b.w * 0.5 - 8.0 * k   # 贴在人的左边
+    b.dir = 1
+    b.deadline = time.perf_counter() + 30.0
+    b.leaving = False
+    pump(p, 0.12)
+    check("从人左边靠近就往左逃", b.dir == -1, "dir=%d" % b.dir)
+
+    b.x = p.x + p._win_size()[0] * 0.5 + 8.0 * k               # 换到右边
+    b.dir = -1
+    b.phase = "rest"
+    b.t_next = time.perf_counter()
+    pump(p, 0.12)
+    check("从人右边靠近就往右逃", b.dir == 1, "dir=%d" % b.dir)
+
+    # ---- 6 待够了自己走掉 ----
+    b.deadline = time.perf_counter() - 0.01
+    b.phase = "rest"
+    b.t_next = time.perf_counter()
+    pump(p, 0.1)
+    check("到点就进入离场", b.leaving)
+    # 把它一路推出屏幕
+    for _ in range(40):
+        b.x = (b.x + (b.w + 40) * b.dir)
+        pump(p, 0.02)
+        if not b.active:
+            break
+    check("出屏就收场", not b.active and b.win is None)
+
+    # ---- 7 开关与存档 ----
+    p.bunny_var.set(False)
+    p._toggle_bunny()
+    check("勾掉就不再刷", p.bunny_on is False)
+    p.bunny_var.set(True)
+    p._toggle_bunny()
+    check("勾回来又刷", p.bunny_on is True)
+
+    store.save(p)
+    payload = {}
+    try:
+        with open(store.CONFIG_PATH, encoding="utf-8") as f:
+            payload = json.load(f)
+    except Exception:
+        pass
+    check("存档里记了 bunny_on", payload.get("bunny_on") is True,
+          str(payload.get("bunny_on")))
+
+    # ---- 8 被拖着 / 掉下去时不上场 ----
+    # 直接写 mode：主循环会把没人拽着的 drag 收掉，得在 _tick 之外判这条闸
+    p.mode = "drag"
+    check("被拖着时叫不出来", p.summon_bunny() is False)
+    p.mode = "idle"
+    check("放开就能叫出来", p.summon_bunny() is True)
+    pump(p, 0.1)
+    p.bunny.stop()
+
+    finish()
+
+
+if __name__ == "__main__":
+    main()

@@ -37,6 +37,8 @@ ITEMS = os.path.join(ASSETS, "items")
 # ---------------- 角色 ---------------- #
 # 向导：40x56 一帧、竖排 26 帧
 GUIDE_SHEET = os.path.join(CHARACTERS, "guide", "guide_sheet.png")
+# 兔子：30x28 一帧、横排 7 帧（原版 Bunny 的跑跳循环，从 wiki 的动画图切出来）
+BUNNY_SHEET = os.path.join(CHARACTERS, "bunny", "bunny_sheet.png")
 GUIDE_SVG = os.path.join(CHARACTERS, "guide", "guide.svg")
 # 迷失女孩：20x46 一帧、7 帧
 LOST_GIRL_SHEET = os.path.join(CHARACTERS, "lost_girl", "lost_girl_sheet.png")

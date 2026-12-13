@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import math
+import random
 import time
 import tkinter as tk
 
@@ -39,6 +40,11 @@ FALL_TIME = 0.52
 FALL_FPS = 18.0
 # 树心离人身多远（游戏像素）
 TREE_GAP = 23.0
+
+# 砍中那一下崩出来的木屑 / 掉下来的叶子：颜色直接从 tree.png 里采
+CHIP_BARK = ("#97714b", "#785537", "#3b2a1e")
+CHIP_LEAF = ("#197b3c", "#0c6123", "#22a851", "#0a4a1b")
+CHIP_N = 9
 # 树高（游戏像素）：原版这棵小树贴图就是 142 高、76 宽（4.75x8.9 格），1:1 直接用
 TREE_W, TREE_H = 76, 142
 # 砍完掉几颗苹果
@@ -65,6 +71,8 @@ class ChopTree:
         self.shake_dir = 1.0
         self.cw = self.ch = 0
         self._sig = None
+        self.chips = []             # 崩出来的木屑 / 叶子
+        self._last_step = 0.0
 
     # ---------------- 开场 / 收场 ---------------- #
     def start(self):
@@ -102,6 +110,7 @@ class ChopTree:
         self.active = False
         self.phase = "idle"
         self.img = None
+        self.chips = []
 
     def _drop_apples(self):
         pet = self.pet
@@ -153,6 +162,71 @@ class ChopTree:
             make_click_through(self.win.winfo_id())
         except Exception:
             pass
+
+    # ---------------- 木屑 ---------------- #
+    def _chips(self, big=False):
+        """挨斧子那一下：树干崩木屑，树冠掉几片叶子（原版砍树的尘土感）。"""
+        if self.canvas is None:
+            return
+        k = self.pet.k
+        pad = (self.cw - self.w) // 2
+        # 落点在树干上、大概胸口那么高；最后一斧多崩一点，树要倒了
+        cx = pad + self.w // 2 + self.w * 0.06
+        cy = self.h * 0.58
+        n = CHIP_N * (2 if big else 1)
+        for i in range(n):
+            leaf = random.random() < (0.35 if not big else 0.6)
+            r = max(1, int(round(random.uniform(0.8, 1.6) * k if leaf else
+                                 random.uniform(0.7, 1.3) * k)))
+            side = 1 if random.random() < 0.55 else -1       # 多数往外面崩
+            x = cx + random.uniform(-1.5, 2.5) * k
+            y = cy + random.uniform(-6, 6) * k
+            col = random.choice(CHIP_LEAF if leaf else CHIP_BARK)
+            item = self.canvas.create_rectangle(x - r, y - r, x + r, y + r,
+                                                fill=col, width=0)
+            self.chips.append({
+                "item": item, "x": x, "y": y,
+                "vx": side * random.uniform(30.0, 95.0) * k,
+                "vy": -random.uniform(40.0, 120.0) * k,
+                "life": random.uniform(0.35, 0.75) if not leaf else random.uniform(0.7, 1.4),
+                "leaf": leaf,
+            })
+
+    def _step_chips(self, t):
+        if not self.chips:
+            return
+        if self.canvas is None:
+            self.chips = []
+            return
+        g = 900.0 * self.pet.k
+        # 真实帧间隔：主循环偶尔挤帧，写死 0.033 会让碎屑一秒就没了
+        dt = t - getattr(self, "_chip_t", t)
+        self._chip_t = t
+        dt = min(0.05, max(0.001, dt))
+        alive = []
+        for c in self.chips:
+            c["life"] -= dt
+            if c["life"] <= 0:
+                try:
+                    self.canvas.delete(c["item"])
+                except Exception:
+                    pass
+                continue
+            # 叶子下落慢、左右摆；木屑直往下掉
+            c["vy"] += (g * (0.22 if c["leaf"] else 1.0)) * dt
+            if c["leaf"]:
+                c["vx"] *= 0.97
+            dx = c["vx"] * dt
+            dy = c["vy"] * dt
+            c["x"] += dx
+            c["y"] += dy
+            try:
+                # 矩形四个角，用 move 挪，别用 coords（坐标数不对会抛 TclError）
+                self.canvas.move(c["item"], dx, dy)
+            except Exception:
+                continue
+            alive.append(c)
+        self.chips = alive
 
     def _close_window(self):
         if self.win is not None:
@@ -224,6 +298,7 @@ class ChopTree:
                 self.hits = done + 1
                 self.shake_until = t + 0.09
                 self.shake_dir = -self.shake_dir
+                self._chips(self.hits >= CHOPS)
             falloff = 0.0
         else:
             falloff = min(1.0, (t - self.t0) / FALL_TIME)
@@ -231,3 +306,4 @@ class ChopTree:
                 self.stop(drop_apples=True)
                 return
         self._paint(self.img, FALL_ANGLE * falloff)
+        self._step_chips(t)

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .bunny import Bunny
 from .nymph import NymphEvent
 from .slime import BattleScene
 
@@ -53,6 +54,9 @@ RULES: tuple[Rule, ...] = (
     # 迷失女孩是「稀有事件」：一场下来有金币，间隔拉长
     Rule(key="event", label="随机刷新迷失女孩", attr="event", enabled="event_on",
          first=(90.0, 180.0), gap=(180.0, 420.0)),
+    # 兔子是「活的背景」：不打架、不掉东西，拿来溜达一圈就走
+    Rule(key="bunny", label="随机刷新兔子", attr="bunny", enabled="bunny_on",
+         first=(30.0, 80.0), gap=(80.0, 170.0)),
 )
 
-__all__ = ["Rule", "RULES", "BattleScene", "NymphEvent"]
+__all__ = ["Rule", "RULES", "BattleScene", "NymphEvent", "Bunny"]

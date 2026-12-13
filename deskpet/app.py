@@ -31,6 +31,7 @@ from deskpet.body import jump_takeoff
 from deskpet.loot import (LOOT_LIFE, LOOT_MAX, PICKUP_ARM, PICKUP_CLIP,
                           PICKUP_FLY, PICKUP_FPS, PICKUP_GRAB, PICKUP_REACH,
                           PICKUP_TAKE)
+from deskpet.scenes import bunny as bunny_scene
 from deskpet.scenes import nymph, slime as battle, tree as chop_scene
 from deskpet.ui import actions, menu
 from deskpet.win32 import (KEY, cursor_pos, enable_dpi_awareness,
@@ -231,6 +232,8 @@ class DeskPet:
         self.event = nymph.NymphEvent(self)
         # 砍树：菜单点的一次性动作，不进 RULES（它不是敌人，是「他在干活」）
         self.chop = chop_scene.ChopTree(self)
+        # 兔子：桌面上的原版小动物，不打架，纯溜达
+        self.bunny = bunny_scene.Bunny(self)
         self.next_scene = {}
         for _rule in scenes.RULES:
             if not hasattr(self, _rule.enabled):
@@ -719,6 +722,12 @@ class DeskPet:
     def _toggle_event(self):
         self.event_on = bool(self.event_var.get())
 
+    def _toggle_bunny(self):
+        self.bunny_on = bool(self.bunny_var.get())
+
+    def summon_bunny(self):
+        return self.bunny.start()
+
     # ---------------- 跳跃 ----------------
     def jump(self):
         """原地蹦一下。睡着也照蹦：动作排在睡觉前面。"""
@@ -1057,6 +1066,9 @@ class DeskPet:
         # ---- 砍树：树在自己的小窗口上，自己推进（不占 _tick 的分支）----
         self.chop.tick(t)
 
+        # ---- 兔子：自己跳自己的 ----
+        self.bunny.tick(t)
+
         # 走位标记（_fleeing）只在戏里算数。戏演完了它还挂着的话（那趟走被中途
         # set_mode 打断过），下面跟随就会一直以为「他正忙着」，从此再也不跟。
         if not (self.battle.active or self.event.active):
@@ -1142,6 +1154,10 @@ class DeskPet:
 
 
     def quit(self):
+        try:
+            self.bunny.stop()
+        except Exception:
+            pass
         try:
             self.battle.stop()
         except Exception:

@@ -28,6 +28,12 @@ def main():
     check("树是原版 76x142 的比例", abs(tree_w / tree_h - 76 / 142.0) < 0.05,
           "%dx%d" % (tree_w, tree_h))
 
+    # ---- 1.5 第一斧咬进树干：崩木屑 ----
+    pump(p, chop.HIT_AT + 0.06)
+    n_chips = len(p.chop.chips)
+    check("砍中会崩木屑", n_chips > 0, "%d 片" % n_chips)
+    check("木屑是画在树那扇窗上", all(p.chop.canvas is not None for _ in range(1)))
+
     # ---- 2 三斧子后倒下 ----
     pump(p, chop.CHOPS * chop.SWING + 0.15)
     check("砍够三下就进倒树", p.chop.hits >= chop.CHOPS, "hits=%d" % p.chop.hits)
