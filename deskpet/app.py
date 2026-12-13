@@ -631,6 +631,13 @@ class DeskPet:
         self.keys.clear()
         self._click = None
         self._jump_queued = False
+        self._down_queued = False        # 不清的话切回来第一帧会莫名从平台上跳下去
+        # 一次性动作留下的画布东西一起收：否则吃掉一半的苹果会永远挂在窗口里
+        if self.food_item:
+            self.canvas.delete(self.food_item)
+            self.food_item = None
+        self.loot_sys.abort()            # 手上那件直接进兜
+        self.attack_until = 0.0
         if want:
             if not self.hook.install():
                 self.takeover = False
@@ -644,7 +651,8 @@ class DeskPet:
             self.next_wander = time.time() + random.uniform(6, 14)
         self.jz = 0.0
         self.jv = 0.0
-        self.y = self._ground_y()
+        # 站窗口上切接管就留在平台上，别先摔回地面再弹回去
+        self.y = self._stand_y()
         self._place()
         self.set_mode("idle")
 

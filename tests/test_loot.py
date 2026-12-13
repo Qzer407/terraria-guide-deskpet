@@ -149,6 +149,67 @@ def main_():
     check_true("接管时按方向键能中断动作", started and not stuck,
                "动作开始 %s，0.6 秒内退出 %s" % (started, not stuck))
     check_true("中断时东西也进兜", c4 not in p.loot, "还在 %s" % (c4 in p.loot))
+
+    # --- 接管时吃苹果：按方向键也得松口，人要走不能被 1.5 秒的吃东西钉住 ---
+    p.feed()
+    time.sleep(0.05)
+    p.root.update()
+    started_eat = p.mode == "eat"
+    p.keys.add(input_hook.VK_D)
+    t6 = time.perf_counter()
+    while p.mode == "eat" and time.perf_counter() - t6 < 0.6:
+        p.root.update()
+        time.sleep(0.004)
+    stuck_eat = p.mode == "eat"
+    p.keys.discard(input_hook.VK_D)
+    check_true("接管时按方向键能中断吃东西", started_eat and not stuck_eat,
+               "开始 %s，0.6 秒内退出 %s" % (started_eat, not stuck_eat))
+    check_true("中断后苹果从画布上收走", p.food_item is None)
+
+    # --- 接管时点左键射箭：吃 / 摸头这些也得让路 ---
+    p.feed()
+    time.sleep(0.05)
+    p.root.update()
+    started_eat2 = p.mode == "eat"
+    p._click = (p.x + 300.0, p.y + 40.0)
+    t7 = time.perf_counter()
+    while p.mode == "eat" and time.perf_counter() - t7 < 0.6:
+        p.root.update()
+        time.sleep(0.004)
+    check_true("接管时点左键能顶掉吃东西", started_eat2 and p.mode != "eat",
+               "开始 %s，现在 %s" % (started_eat2, p.mode))
+    p._click = None
+
+    # --- 动作播到一半切接管：画布上不许留残影 ---
+    p.set_mode("idle")
+    p.feed()
+    time.sleep(0.05)
+    p.root.update()
+    had_apple = p.food_item is not None
+    # 走菜单那条路（接管开关）；钩子换成假的，别真去装全局键盘钩子
+    p.hook.install = lambda: True
+    p.hook.uninstall = lambda: None
+    p.takeover = False
+    p.takeover_var.set(True)
+    p._toggle_takeover()
+    check_true("切接管时收掉半只苹果", had_apple and p.food_item is None,
+               "切之前有苹果 %s，切之后 %s" % (had_apple, p.food_item))
+
+    # --- 接管期间菜单里的自主动作不生效（否则闪一帧就被主循环顶掉） ---
+    p.set_mode("idle")
+    p.wander()
+    wander_mode = p.mode
+    p.curl_up()
+    curl_mode = p.mode
+    p.roll()
+    roll_mode = p.mode
+    p.sleep()
+    sleep_mode = p.mode
+    check_true("接管时自主动作不抢控制权",
+               wander_mode == "idle" and curl_mode == "idle"
+               and roll_mode == "idle" and sleep_mode == "idle",
+               "wander=%s curl=%s roll=%s sleep=%s"
+               % (wander_mode, curl_mode, roll_mode, sleep_mode))
     p.takeover = False
 
     close(p)

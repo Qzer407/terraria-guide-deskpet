@@ -219,17 +219,38 @@ def run(pet, t, dt, ground_y):
 # --------------------------------------------------------------------------- #
 # 玩家接管
 # --------------------------------------------------------------------------- #
+def _cancel_oneshot(pet):
+    """把正在播的一次性动作收干净，交还控制权。
+
+    吃了半口 / 摸到一半 / 换色换到一半、捡东西捡到一半时人按了方向键：
+    以前这里直接 return（吃）或只处理捡东西，结果是「按着 A 也走不动 1.5 秒」，
+    画布上还留着半只苹果。收尾要连画布上的东西一起收。
+    """
+    m = pet.mode
+    if m == "pickup":
+        pet.loot_sys.abort()             # 手里的直接进兜
+    elif m == "eat":
+        if pet.food_item:
+            pet.canvas.delete(pet.food_item)
+            pet.food_item = None
+    pet.set_mode("idle")
+
+
 def takeover(pet, t, dt, ground_y):
     """接管：A/D 走、空格跳、S 下平台、左键射箭。
 
     一次性动作（吃 / 摸头 / 换色 / 射箭 / 捡东西）有自己的播放窗口，接管不能把它顶掉：
     否则苹果刚生成、下一帧就被切回 idle（看着就是「出现了但不吃」），捡东西同理。
+    但玩家一按方向键就说明想走了 —— 这时候动作让路，别把人钉在原地。
     """
     w, h = pet._win_size()
     vl, vt, vr, vb = virtual_screen()
 
-    if pet.mode == "pickup" and pet._dir_pressed():
-        pet.loot_sys.abort()             # 玩家要走：东西直接进兜，不拖着动作
+    if pet._dir_pressed() and pet.mode in ("eat", "pet", "transform", "pickup"):
+        _cancel_oneshot(pet)
+    elif pet._click is not None and pet.mode in ("eat", "pet", "transform", "pickup"):
+        # 想射箭（按了左键）时也一样让路：怪都到脚边了，不能还在嚼苹果
+        _cancel_oneshot(pet)
     if pet.mode_until and pet.mode in ("eat", "pet", "transform", "attack", "pickup"):
         if t < pet.mode_until:
             if pet.mode == "eat":
