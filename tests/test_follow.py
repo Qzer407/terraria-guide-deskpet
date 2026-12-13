@@ -87,6 +87,39 @@ def main():
                "target=%s x %.0f → %.0f（钱在 %.0f）"
                % (p.loot_sys.target is not None, x0, p.x, coin_x))
 
+    # ---------- 4. 捡到一半不许被跟随自己掐断 ----------
+    # 跟随那段以前只判「这段走是不是我起的」，没管当前是不是一次性动作：
+    # 蹲下捡东西那一帧 mode 已经是 pickup，跟随照样 set_mode("walk")，
+    # 于是捡起动作被顶掉、重来一遍，看着就是「一直捡不起来」。
+    # 现在量的是「pickup 有没有被换成走」——start_pickup 每帧都会被 check_pickup
+    # 叫一次（里面自己早退），所以不能数它。
+    for d in list(p.loot):
+        try:
+            d.destroy()
+        except Exception:
+            pass
+    p.loot.clear()
+    p.loot_sys.target = None
+    p.loot_sys.next_at = 0.0
+    p.set_mode("idle")
+    p.x = 700.0
+    p.drop_loot(700.0, float(p.ground), "coin")
+    coins_before = p.coins
+    cuts = []
+    modes = []
+    t0 = time.perf_counter()
+    while time.perf_counter() - t0 < 3.2 and p.coins == coins_before:
+        p.root.update()
+        time.sleep(0.004)
+        if not modes or modes[-1][1] != p.mode:
+            modes.append((time.perf_counter() - t0, p.mode))
+    for (ta, ma), (tb, mb) in zip(modes, modes[1:]):
+        if ma == "pickup" and mb in ("walk", "run") and tb - ta < 0.2:
+            cuts.append("%s@%.2f" % (mb, tb))
+    check_true("跟随不掐断捡东西", not cuts and p.coins == coins_before + 1,
+               "被打断 %s，金币 %d→%d"
+               % (", ".join(cuts) or "无", coins_before, p.coins))
+
     p.follow = False
     appmod.cursor_pos = real_cursor
     close(p)

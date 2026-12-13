@@ -914,6 +914,9 @@ class DeskPet:
 
         # ---- 跟随鼠标 ----
         # 只在他**闲着**、或者正被跟随带起来走的时候才接管方向。
+        # mode 必须先落在 idle / walk / run 里：蹲下捡东西、吃东西、蜷缩这些
+        # 一次性动作要是也被放行，跟随会一帧就把 pickup 顶成 walk —— 捡东西
+        # 天天重来一遍，看着就是「一直捡不起来」。
         # 以前只排除了拖拽 / 平台 / 战斗，于是和「自己的事」撞车：宁芙那场戏每帧都在
         # walk_to(她)，这里同一帧又改 target_x 指向鼠标，人就一边抖一边挪；
         # 捡东西、走位（_fleeing）、散步（_auto_walk）也一样被抢。
@@ -928,6 +931,7 @@ class DeskPet:
         busy = (self.battle.active or self.event.active or self._fleeing
                 or self._auto_walk or self.loot_sys.target is not None)
         if (self.follow and not self.takeover and not self.dragging and not busy
+                and self.mode in ("idle", "walk", "run")
                 and (self.mode == "idle" or self._follow_walk)):
             cx, cy = cursor_pos()
             vl, vt, vr, vb = virtual_screen()
