@@ -23,6 +23,7 @@ CASES = [
     ("任务栏平台", "test_perch.py"),
     ("跨平台与落脚线", "test_platform.py"),
     ("跟随鼠标", "test_follow.py"),
+    ("睡着与叫醒", "test_sleep.py"),
     ("怪物与向导脱离", "test_independence.py"),
     ("加新怪", "test_mobs.py"),
 ]

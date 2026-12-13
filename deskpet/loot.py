@@ -351,6 +351,23 @@ class LootSystem:
                 best, bestd = dot, d
         return best, bestd
 
+    def in_reach(self) -> bool:
+        """脚边是不是就有一件能立刻伸手的（还没起飞的）。
+
+        给优先级阶梯用：走到硬币跟前那一帧 `target` 刚好被清掉，要是跟随
+        这时抢进来，人会先朝鼠标跑半步再折回来捡 —— 看着就是「钱都不要了」。
+        """
+        pet = self.pet
+        w, _h = pet._win_size()
+        cx = pet.x + w / 2
+        reach = max(w * PICKUP_REACH, 38.0 * pet.ui)
+        for dot in self.dots:
+            if dot.in_flight or not self.same_level(dot):
+                continue
+            if abs(dot.x + dot.size / 2 - cx) < reach:
+                return True
+        return False
+
     def check_pickup(self):
         """走到手边（约 0.55 个身位）才伸手，且一次只捡最近的一件。
 

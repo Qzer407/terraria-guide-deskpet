@@ -21,6 +21,9 @@ from deskpet import store
 from deskpet.paths import APP_NAME, AUTOSTART_VBS, CONFIG_PATH
 from deskpet.win32 import virtual_screen
 
+# 睡觉的时长窗（秒）：自然醒。菜单点的和随机犯困的都用这一个
+SLEEP_TIME = (45.0, 130.0)
+
 
 # --------------------------------------------------------------------------- #
 # 互动
@@ -125,7 +128,18 @@ def roll(pet):
 
 
 def sleep(pet, announce=True):
-    pet.set_mode("sleep")
+    """睡一觉。以前不设时长、只有点击/拖动才醒，勾着跟随就等于永久罢工；
+    现在给个自然醒的窗口，被怪刷出来还会提前叫醒（见 scenes 里的 start）。"""
+    pet.set_mode("sleep", random.uniform(SLEEP_TIME[0], SLEEP_TIME[1]))
+
+
+def wake(pet, reason=""):
+    """把睡着的人叫醒。睡着的时候什么都不干，怪来了总得起来打。"""
+    if pet.mode != "sleep":
+        return False
+    pet.set_mode("idle")
+    pet.next_doze = time.time() + random.uniform(90, 240)
+    return True
 
 
 def switch_form(pet, key: str, announce: bool = True):

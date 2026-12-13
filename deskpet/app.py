@@ -183,6 +183,7 @@ class DeskPet:
         self.perch = None
         self._hop = None
         self.next_perch = time.time() + random.uniform(35, 80)
+        self.next_doze = time.time() + random.uniform(60, 150)   # 自己犯困的骰子
 
         # 接管操控：A/D 移动 · 空格跳 · 左键朝鼠标射箭
         self.takeover = False
@@ -263,6 +264,42 @@ class DeskPet:
         或任务栏上以后，怪的落点、瞄准线还死死盯在屏幕底部。
         """
         return self._stand_y() + self._win_size()[1]
+
+    def spawn_line(self):
+        """刷怪那条线：(脚底 y, 左界, 右界)。
+
+        站在任务栏 / 窗口上时，怪就刷在那块平台的顶面上、横向夹在平台两个边
+        之间 —— 以前「站平台上不刷怪」一解除，怪会从屏幕边上的半空里走过来。
+        """
+        feet = float(self.stand_feet())
+        if self.perch is not None:
+            rect = win32.window_rect(self.perch["hwnd"])
+            if rect is not None:
+                return feet, float(rect[0]), float(rect[2])
+        vl, vt, vr, vb = virtual_screen()
+        return feet, float(vl), float(vr)
+
+    def _direction_owner(self):
+        """这一帧谁在用这个人的手脚。从上往下取第一个有人的那层：
+
+            接管时（有操作）＞ 动作 ＞ 向导AI ＞ 接管时（无操作）＞ 跟随
+
+        * 动作 = 菜单点的一次性动作（摸头 / 投喂 / 捡东西 / 蜷缩 / 打滚 / 睡觉 /
+          射箭 / 捡钱），以及散步、跑这两个「自己走」的整段
+        * 向导AI = 战斗、事件（含走向迷失女孩）、走位、捡东西的目标、瞎逛
+        * 跟随鼠标排在最后：他自己有事就一律让路，只在真没事干的时候才接管方向
+        """
+        if self.takeover and states.input_pressed(self):
+            return "input"
+        if states.owns_action(self):
+            return "action"
+        if (self.battle.active or self.event.active or self._fleeing
+                or self._auto_walk or self.loot_sys.target is not None
+                or self.loot_sys.in_reach()):
+            return "ai"
+        if self.takeover:
+            return "takeover"
+        return "follow"
 
 
     # ------------------------------------------------------------------ #
@@ -728,6 +765,9 @@ class DeskPet:
     def sleep(self, announce=True):
         actions.sleep(self, announce)
 
+    def wake(self, reason=""):
+        return actions.wake(self, reason)
+
     def show_status(self):
         actions.show_status(self)
 
@@ -887,11 +927,13 @@ class DeskPet:
         if self.perch is not None and self._hop is None:
             self._tick_perch(t, dt)
 
-        # ---- 随机场景：按 scenes.RULES 那张表逐个问「该你了吗」 ----
-        # 以前是两段并列的 if，加第三场就得再抄一段，「互斥」还得每段各写一遍。
-        # 现在只在这里写一次：同一时刻只演一场，谁 active 就全家让路。
-        if (not self.dragging and not self.takeover and not self.perch
-                and not self._hop and self.mode in ("idle", "walk", "sleep")
+        # ---- 随机场景（就是「刷怪」）----
+        # 只负责在到点的时候放一只怪出来；怎么打、打谁全在 scenes 与 combat 里。
+        # 站在任务栏 / 窗口上照样能刷：怪刷在那块平台的顶面（见 spawn_line）。
+        # 睡着也能刷 —— 怪一出来会把人叫醒（各场景 start 里调 pet.wake()）。
+        # 挨着这几条：同一时刻只演一场，谁 active 就全家让路。
+        if (not self.dragging and not self.takeover and not self._hop
+                and self.mode in ("idle", "walk", "sleep")
                 and not any(getattr(self, r.attr).active for r in scenes.RULES)):
             now_s = time.time()
             for rule in scenes.RULES:
@@ -912,15 +954,11 @@ class DeskPet:
         if not (self.battle.active or self.event.active):
             self._fleeing = False
 
-        # ---- 跟随鼠标 ----
-        # 只在他**闲着**、或者正被跟随带起来走的时候才接管方向。
-        # mode 必须先落在 idle / walk / run 里：蹲下捡东西、吃东西、蜷缩这些
-        # 一次性动作要是也被放行，跟随会一帧就把 pickup 顶成 walk —— 捡东西
-        # 天天重来一遍，看着就是「一直捡不起来」。
-        # 以前只排除了拖拽 / 平台 / 战斗，于是和「自己的事」撞车：宁芙那场戏每帧都在
-        # walk_to(她)，这里同一帧又改 target_x 指向鼠标，人就一边抖一边挪；
-        # 捡东西、走位（_fleeing）、散步（_auto_walk）也一样被抢。
-        # 现在把这些全当「他自己有事」，跟随让路，等回到 idle 再接着跟。
+        # ---- 跟随鼠标（优先级最低）----
+        # 身上只能有一只手在用他。谁在用，只有一个判定：`_direction_owner()`
+        # 那张阶梯（接管有操作 ＞ 动作 ＞ 向导AI ＞ 接管无操作 ＞ 跟随）。
+        # 跟随是最后一名：他打架、走向迷失女孩、捡钱、散步、蹲下捡东西、
+        # 播菜单动作，任何一件在干，都不许改他的方向。
         # 三个坑都在这里：
         # 1) 不能每帧都 set_mode，一重置动画就永远停第一帧；
         # 2) 判断距离必须用「夹取之后」的目标 —— 鼠标贴屏幕边时原始目标够不着，
@@ -928,11 +966,11 @@ class DeskPet:
         # 3) 走 / 跑切换要留迟滞，否则在阈值附近会一帧走一帧跑，腿抽筋。
         # 站窗口 / 任务栏上也照样跟：走到平台边沿时 perch 自己会放手，
         # 人掉到下面那层再接着往鼠标那头走。
-        busy = (self.battle.active or self.event.active or self._fleeing
-                or self._auto_walk or self.loot_sys.target is not None)
-        if (self.follow and not self.takeover and not self.dragging and not busy
-                and self.mode in ("idle", "walk", "run")
-                and (self.mode == "idle" or self._follow_walk)):
+        # 「跟随自己走出来的 walk」不会被误判成向导AI：阶梯里散步看 `_auto_walk`、
+        # 捡钱看 loot target，都不沾跟随，所以 owner 一直是 follow，不会走一帧停一帧。
+        owner = self._direction_owner()
+        if (self.follow and not self.dragging and owner == "follow"
+                and self.mode in ("idle", "walk", "run")):
             cx, cy = cursor_pos()
             vl, vt, vr, vb = virtual_screen()
             tx = max(0, min(cx - w / 2, vr - w))

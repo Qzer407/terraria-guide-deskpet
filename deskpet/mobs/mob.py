@@ -25,7 +25,7 @@ class Mob:
     team = "mob"
 
     def __init__(self, spec: MobSpec, pet, stage, particles, x, ground,
-                 dir_=-1, cool=None, arrows=None):
+                 dir_=-1, cool=None, arrows=None, bounds=None):
         self.spec = spec
         self.pet = pet
         self.stage = stage
@@ -33,6 +33,7 @@ class Mob:
         self.arrows = arrows
         self.x = float(x)
         self.ground = float(ground)
+        self.bounds = bounds          # 刷在平台上的话，(左界, 右界)：游走别走出平台
         self.feet_y = float(ground)
         self.dir = dir_
         self.dead = False
@@ -81,6 +82,17 @@ class Mob:
             return False
         reach = sp.contact_w * self.w + sp.contact_pad * self.pet.zoom + sp.contact_pet * pet_w
         return abs(self.x - pet_cx) < reach
+
+    def sees_pet(self) -> bool:
+        """看得见向导吗 —— 只有「站在同一条线上」才算。
+
+        人会跳上任务栏 / 窗口顶边、被打退时也会从平台边沿掉下去。以前怪只会盯着
+        他的水平位置一路走，人上了另一层就贴着那片墙原地推，看着像卡死。
+        现在看不见就自己溜达，等他又回到这条线上再接着追。
+        """
+        pet = self.pet
+        tol = 60.0 * max(1.0, float(getattr(pet, "ui", 1.0)))
+        return abs(float(pet.stand_feet()) - self.ground) <= tol
 
     # ---------------- 钩子转发 ---------------- #
     def _fire(self, hook: str, ctx, *extra):

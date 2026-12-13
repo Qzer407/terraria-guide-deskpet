@@ -43,6 +43,7 @@ TRIGGER = 250.0
 # 喊打喊杀的节奏：射程、间隔都跟打史莱姆保持一致
 SHOOT_GAP = 0.9         # 向导自动射箭间隔（0.52 秒拉弓 + 间隙）
 CONTACT_WARMUP = 0.6    # 变身完先给 0.6 秒，别一出场就撞
+LOST_GIVE_UP = 15.0     # 看不见向导（人换了一层）这么久之后自行走掉
 
 GIRL = mobs.Sprite(LG_PATH, LG_FW, LG_FH, n=LG_N, foot_pad=2)
 
@@ -66,6 +67,7 @@ class NymphEvent:
 
         self.x = 0.0            # 她 / 它的中心 x（屏幕坐标）
         self.ground = 0.0       # 脚底 y
+        self.bounds = None      # 刷在平台上时的左右边，不然就是虚拟屏
         self.k = 1.0            # 每个源像素多大
         self.dir = -1
         self.stage_t0 = 0.0
@@ -73,6 +75,7 @@ class NymphEvent:
         self.squash = 1.0
         self.lean = 0.0
         self.anim = 0.0
+        self._lost_since = 0.0
 
     # ---------------- 对外 ---------------- #
     @property
@@ -90,9 +93,8 @@ class NymphEvent:
             return False
         if self.pet.mode in ("drag", "fall"):
             return False
-        # 站在别人窗口上的时候先落地，不然会悬在半空开打
-        if self.pet.perch is not None:
-            self.pet._hop_down()
+        # 睡着也把他叫起来 —— 门口有人哭
+        self.pet.wake("迷失女孩上门")
 
         if not self.stage.ensure():
             return False
@@ -101,13 +103,15 @@ class NymphEvent:
         w, h = pet._win_size()
         self.k = (240.0 * pet.zoom * 0.875) / 56.0
         # 跟着人站的那条线（人站在窗口 / 任务栏上时，迷失女孩也出现在那条平台上）
-        self.ground = float(pet.stand_feet())
+        ground, lo, hi = pet.spawn_line()
+        self.ground = ground
+        self.bounds = (lo, hi)
 
         cx = pet.x + w / 2.0
         side = random.choice((-1, 1))
         self.x = cx + side * random.uniform(420, 700) * pet.ui
-        self.x = max(self.stage.vl + 40 * pet.ui,
-                     min(self.x, self.stage.vl + self.stage.vw - 40 * pet.ui))
+        pad = 40 * pet.ui
+        self.x = max(lo + pad, min(self.x, hi - pad))
         self.dir = 1 if self.x < cx else -1
 
         self.stage.clear()
@@ -199,7 +203,11 @@ class NymphEvent:
         cx = pet.x + w / 2.0
         gap = abs(cx - self.x)
         near = gap < TRIGGER * pet.ui
-        on_ground = pet.mode in ("idle", "walk", "run", "land", "attack", "pet") and pet.perch is None
+        # 「同一条线」才算过来看她：站平台上时，人也在这块平台上（stand_feet 对齐）
+        same_line = (pet.perch is None
+                     or abs(pet.stand_feet() - self.ground) < 60 * pet.ui)
+        on_ground = (pet.mode in ("idle", "walk", "run", "land", "attack", "pet")
+                     and same_line)
         # 一个人在那儿发抖：小幅呼吸 + 左右轻晃，别像贴纸一样钉着
         self.squash = 1.0 + 0.012 * math.sin(age * 3.4)
         self.lean = 1.5 * math.sin(age * 1.7)
@@ -236,7 +244,7 @@ class NymphEvent:
                 pass
         self.mob = mobs.Mob(spec, pet, self.stage, self.particles, self.x, self.ground,
                             dir_=self.dir, cool=CONTACT_WARMUP,
-                            arrows=self.arrows_sys)
+                            arrows=self.arrows_sys, bounds=self.bounds)
         w = pet._win_size()[0]
         # 射程和打史莱姆同一个量级（那边是 max(150, 史莱姆宽*3.4)）
         self.ai.range = max(150.0, w * 1.9)
@@ -252,15 +260,27 @@ class NymphEvent:
             return
 
         mob.step(dt, t)
-        # 别穿到屏幕外
+        # 别穿到屏幕外；刷在平台上就只在平台里走
         pad = 30 * pet.ui
-        mob.x = max(self.stage.vl + pad, min(mob.x, self.stage.vl + self.stage.vw - pad))
+        lo, hi = (self.bounds if self.bounds else
+                  (self.stage.vl, self.stage.vl + self.stage.vw))
+        if hi - lo > pad * 2:
+            mob.x = max(lo + pad, min(mob.x, hi - pad))
         self.x = mob.x
         self.dir = mob.dir
 
         if not mob.dead:
             # 撞人由 mob 自己的 "contact" 行为负责，这里不再判接触
             self.ai.tick(t, mob)
+            # 人在另一层（跳上平台 / 掉下去了）：她自己在那一层游走，久了就走掉
+            if hasattr(mob, "sees_pet") and not mob.sees_pet():
+                if not self._lost_since:
+                    self._lost_since = t
+                elif t - self._lost_since > LOST_GIVE_UP:
+                    self._set_state("leave")
+                    self._lost_since = 0.0
+            else:
+                self._lost_since = 0.0
 
         # 箭由这一层自己管：目标就是面前这只宁芙；向导也在表里（远程怪打他）
         self.arrows_sys.step(

@@ -195,6 +195,36 @@ def main():
     p.follow = False
     check_true("勾选跟随立刻存档", ok_save, "saved=%s" % saved)
 
+    # --- 13. 站在任务栏 / 窗口上也能刷怪，而且怪刷在平台顶面 ---
+    win32mod.window_rect = lambda hwnd: PLAT_A if hwnd == FAKE_A else None
+    p._perch_candidates = lambda: [(FAKE_A, PLAT_A)]
+    p._covered_at = lambda *a: False
+    p.perch = {"hwnd": FAKE_A, "rect": PLAT_A, "until": time.time() + 120}
+    p.x = 300.0
+    p.y = float(PLAT_A[1] - h)
+    p.set_mode("idle")
+    p.follow = False
+    p.battle.stop()
+    p.battle_on = True                 # 假存档里这条可能被别的测试关过
+    p.next_scene["battle"] = 0.0
+    p.next_scene["event"] = time.time() + 1e9
+    t4 = time.perf_counter()
+    while not p.battle.active and time.perf_counter() - t4 < 1.5:
+        p.root.update()
+        time.sleep(0.004)
+    mob = p.battle.mob
+    ok_line = bool(mob) and abs(mob.ground - PLAT_A[1]) < 0.01
+    ok_inside = bool(mob) and (PLAT_A[0] <= mob.x <= PLAT_A[2])
+    check_true("站在平台上也会刷怪", p.battle.active and mob is not None,
+               "active=%s perch=%s" % (p.battle.active, p.perch is not None))
+    check_true("怪刷在平台顶面、且在平台里", ok_line and ok_inside,
+               "ground=%s x=%.0f 平台=%s" % (mob and mob.ground, mob.x if mob else -1,
+                                            PLAT_A))
+    p.battle.stop()
+    p.perch = None
+    p._covered_at = real_covered
+    win32mod.window_rect = REAL_WINDOW_RECT
+
     close(p)
 
 

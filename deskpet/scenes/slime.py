@@ -8,7 +8,6 @@
 """
 from __future__ import annotations
 
-import math
 import random
 import time
 import tkinter as tk
@@ -24,6 +23,9 @@ projectile.bind(paths.WOODEN_ARROW)
 KEY = arena.KEY
 KEY_RGB = arena.KEY_RGB
 click_through = arena.click_through
+
+# 怪看不见向导多久算「跟丢了」：这之后它自己游走，再过这么久就走掉
+GIVE_UP = 15.0
 
 
 class BattleScene:
@@ -42,6 +44,7 @@ class BattleScene:
         self.mob = None
         self.job = None
         self._t = 0.0
+        self._lost_since = 0.0       # 从什么时候起看不见向导了
         self.fps = 0.0
         self._nframes = 0
         self._fps_t0 = 0.0
@@ -75,6 +78,8 @@ class BattleScene:
         pet = self.pet
         if pet.mode in ("drag", "fall"):
             return False
+        # 怪都到家门口了，睡着也给他叫起来
+        pet.wake("史莱姆上门")
         if not self.stage.ensure():
             return False
 
@@ -89,24 +94,24 @@ class BattleScene:
         cx = pet.x + w / 2.0
         # 刷怪线跟着人站的那条线走：人站到窗口 / 任务栏上，怪就从那条平台上刷出来，
         # 不再永远锁在屏幕最底下
-        ground = float(pet.stand_feet())
+        ground, lo, hi = pet.spawn_line()
         # 原版史莱姆一跳只前进约一个身位，两次跳之间还要站一会儿，
         # 出现距离按这个节奏收短，不然得等七八秒才开打
         far = max(140.0, min(520.0, 520.0 * (sw / 120.0)))
+        # 站在平台上时别从屏幕边上的半空里刷：夹在平台两个边之间
+        room = (hi - lo) - sw * 1.2
+        dist = min(far, max(40.0, room * 0.5))
         side = random.choice((-1, 1))
-        if side < 0:
-            start_x = self.stage.vl - sw * 0.6
-        else:
-            start_x = self.stage.vl + self.stage.vw + sw * 0.6
-        if abs(start_x - cx) > far:
-            start_x = cx + math.copysign(far, start_x - cx)
+        start_x = max(lo + sw * 0.6, min(cx + side * dist, hi - sw * 0.6))
+        if abs(start_x - cx) < sw * 0.6:
+            start_x = max(lo + sw * 0.6, min(cx - side * dist, hi - sw * 0.6))
 
         self.stage.clear()
         self.arrows_sys.arrows = []
         self.particles.items = []
         self.mob = mobs.Mob(spec, pet, self.stage, self.particles, start_x, ground,
                             dir_=1 if start_x > cx else -1, cool=0.0,
-                            arrows=self.arrows_sys)
+                            arrows=self.arrows_sys, bounds=(lo, hi))
         self.ai.reset(home_x=pet.x)
 
         self.stage.show()
@@ -185,6 +190,18 @@ class BattleScene:
         self.arrows_sys.step(dt, [mob, self.guide_target], ground)
         self.particles.step(dt, ground)
         mob.draw()
+
+        # 看不见人（人上了别的层）：它自己溜达；溜达够久就散了，别永远在这一层转圈
+        if not mob.dead and hasattr(mob, "sees_pet") and not mob.sees_pet():
+            if not self._lost_since:
+                self._lost_since = now
+            elif now - self._lost_since > GIVE_UP:
+                self._lost_since = 0.0
+                pet.set_mode("idle")
+                self.stop()
+                return
+        else:
+            self._lost_since = 0.0
 
         if mob.gone(now):
             pet.set_mode("idle")

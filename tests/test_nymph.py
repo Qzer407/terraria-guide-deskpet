@@ -121,6 +121,29 @@ def main():
     check_true("掉金币", bool(dropped), "实际 %d 件" % len(dropped))
     info("金币", "%s -> %s" % (coins0, p.coins))
 
+    # ---- 站在任务栏 / 窗口上也能遇到她：不再先把自己跳回地面 ----
+    from deskpet import win32 as win32mod  # noqa: E402
+    PLAT, FAKE = (200, 500, 900, 540), 700001
+    real_rect = win32mod.window_rect
+    win32mod.window_rect = lambda hwnd: PLAT if hwnd == FAKE else None
+    p._perch_candidates = lambda: [(FAKE, PLAT)]
+    p._covered_at = lambda *a: False
+    p.perch = {"hwnd": FAKE, "rect": PLAT, "until": time.time() + 120}
+    p.y = float(PLAT[1] - p._win_size()[1])
+    p.set_mode("idle")
+    ev.stop()
+    started = ev.start()
+    check_true("平台上也能遇到迷失女孩", started and ev.active, "start=%s" % started)
+    check_true("她出现在平台顶面、人还站在平台上",
+               abs(ev.ground - PLAT[1]) < 0.01 and p.perch is not None,
+               "她脚 %.0f / 平台顶 %d / perch=%s"
+               % (ev.ground, PLAT[1], p.perch is not None))
+    check_true("她夹在平台左右边之间", PLAT[0] <= ev.x <= PLAT[2],
+               "x %.0f 平台 %s" % (ev.x, PLAT))
+    ev.stop()
+    p.perch = None
+    win32mod.window_rect = real_rect
+
     ev._set_state = orig_set
     close(p)
 

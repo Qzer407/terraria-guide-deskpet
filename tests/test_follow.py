@@ -14,6 +14,7 @@ from harness import ROOT, check_true, close, finish, info, pet, pump  # noqa: E4
 sys.path.insert(0, ROOT)
 
 import deskpet.app as appmod  # noqa: E402
+import deskpet.input_hook as hooks  # noqa: E402
 
 
 class FakeEvent:
@@ -119,6 +120,27 @@ def main():
     check_true("跟随不掐断捡东西", not cuts and p.coins == coins_before + 1,
                "被打断 %s，金币 %d→%d"
                % (", ".join(cuts) or "无", coins_before, p.coins))
+
+    # ---------- 5. 那条阶梯本身：接管有操作 ＞ 动作 ＞ 向导AI ＞ 接管无操作 ＞ 跟随 ----------
+    p.follow = True
+    p.set_mode("idle")
+    p.takeover = False
+    ladder = [("闲着", p._direction_owner(), "follow")]
+    p.takeover = True
+    ladder.append(("接管、没按键", p._direction_owner(), "takeover"))
+    p.keys.add(hooks.VK_D)
+    ladder.append(("接管、按着 D", p._direction_owner(), "input"))
+    p.keys.clear()
+    p.takeover = False
+    p.set_mode("curl", 2.0)
+    ladder.append(("正在蜷缩", p._direction_owner(), "action"))
+    p.set_mode("idle")
+    p.battle.active = True
+    ladder.append(("打着架", p._direction_owner(), "ai"))
+    p.battle.active = False
+    bad = ["%s=%s(应 %s)" % (n, got, want) for n, got, want in ladder if got != want]
+    check_true("优先级阶梯：跟随垫底", not bad, "；".join(bad) or
+               " / ".join("%s→%s" % (n, got) for n, got, _w in ladder))
 
     p.follow = False
     appmod.cursor_pos = real_cursor

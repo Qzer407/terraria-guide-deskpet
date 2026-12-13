@@ -26,6 +26,10 @@ from deskpet.win32 import virtual_screen
 # 自动跳窗口（自己随机跑别人标题栏上站着）：关掉，只在菜单里手动触发
 AUTO_PERCH = False
 
+# 自己犯困：每隔这么久掷一次骰子，掷中就睡一觉（时长在 ui/actions.sleep）
+DOZE_GAP = (70.0, 190.0)
+DOZE_CHANCE = 0.45
+
 # 落地扬灰的门限：慢慢滑下来那种别跟着冒烟
 DUST_IMPACT = 300.0
 # 落地补偿动作的时长（秒）：掉下来砸地上 / 半路踩到平台，脚步压力不一样
@@ -101,6 +105,14 @@ def state_idle(pet, t, dt, ground_y):
         pet.next_perch = time.time() + random.uniform(70, 160)
         if random.random() < 0.6:
             pet.perch_on_window()
+    # 犯困：跟瞎逛一样是「自己的事」，但优先级更低一档 —— 有活干（打架 / 捡钱 /
+    # 跟着鼠标走）就先不睡。睡着的时长和「被怪吵醒」在 ui/actions.sleep 与
+    # 各场景的 start() 里。
+    elif (time.time() > pet.next_doze and not pet.dragging and not fighting
+            and not pet.perch and not pet.takeover and pet.loot_sys.target is None):
+        pet.next_doze = time.time() + random.uniform(*DOZE_GAP)
+        if random.random() < DOZE_CHANCE:
+            pet.sleep()
     # 跟随鼠标 / 接管时不自己乱逛：否则漫游会偷偷改 target_x、还会插一段转身，
     # 和「去鼠标那儿」抢同一个目标，人就会停在原地一直迈步。
     elif (time.time() > pet.next_wander and not pet.dragging and not fighting
@@ -242,6 +254,11 @@ def _input_pressed(pet):
     """玩家这一帧动没动手：A/D 左右、空格跳、S 下平台、左键射箭。"""
     return bool(pet._dir_pressed() or pet._click is not None
                 or pet._jump_queued or pet._down_queued)
+
+
+# 对外只读的小门面：优先级判定只有一份，别再各写一套
+owns_action = _owns
+input_pressed = _input_pressed
 
 
 def _cancel_action(pet):

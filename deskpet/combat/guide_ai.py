@@ -65,6 +65,11 @@ class GuideFighter:
             self.pending = None
             self.retreat_x = None
             return
+        # 不在同一条线上就别射了（人跳上平台 / 掉下去，怪在另一层）
+        if hasattr(mob, "sees_pet") and not mob.sees_pet():
+            self.pending = None
+            self.retreat_x = None
+            return
 
         w = pet._win_size()[0]
         dx = mob.x - (pet.x + w / 2.0)

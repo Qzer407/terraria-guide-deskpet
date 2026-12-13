@@ -202,6 +202,45 @@ def main():
     check_true("怪的箭不会打自己", sg.hp == shooter.hp, "剩血 %d / %d" % (sg.hp, shooter.hp))
     p.hit_by_mob = orig_slap2
 
+    # ---------- 7. 失去索敌：自己游走，别再顶着空气推 ----------
+    # 人跳上任务栏 / 被打退掉下平台之后，怪还在原来那条线上。以前它只会朝人的
+    # 水平位置走，走到脚下就顶着那片空气原地推；现在看不见就自己溜达，
+    # 等人回到这条线上再接着追。
+    up_ground = p.stand_feet() - 300.0
+    # 给它一块窄平台：走到边沿必须掉头，这样「两边都走过」不靠随机
+    p_col = p.x + p._win_size()[0] / 2.0
+    lost_mob = mobs.Mob(walker, p, stage, parts, p_col + 120, up_ground,
+                        bounds=(p_col - 90, p_col + 190))
+    pre_pet = p.stand_feet
+    check_true("不在一条线上就算跟丢", lost_mob.sees_pet() is False,
+               "人脚 %.0f / 怪脚 %.0f" % (pre_pet(), up_ground))
+    x0 = lost_mob.x
+    trace = []
+    dirs = set()
+
+    def lost_tick(dt, now):
+        lost_mob.step(dt, now)
+        trace.append(lost_mob.x)
+        dirs.add(lost_mob.motion.wander_dir)
+
+    # 游走每 1.2~2.8 秒换一次方向：跑 6 秒足够看见两边都走过
+    _drive(p, 6.0, lost_tick)
+    span = max(trace) - min(trace)
+    check_true("跟丢之后会自己游走", span > 20,
+               "x %.0f→%.0f，来回幅度 %.0f px" % (x0, lost_mob.x, span))
+    # 游走要两边都走，不能一直朝人那边顶
+    check_true("游走会换方向", dirs == {-1, 1}, "走过的方向 %s" % sorted(dirs))
+
+    # 人回到这条线上：重新盯上他。先把它挪到 200px 开外，免得游走正好停在脚边
+    p.stand_feet = lambda: up_ground
+    cx2 = p.x + p._win_size()[0] / 2.0
+    lost_mob.x = cx2 + 200.0
+    d0 = abs(lost_mob.x - cx2)
+    _drive(p, 1.6, lost_tick)
+    d1 = abs(lost_mob.x - cx2)
+    check_true("看见人之后接着追", d1 < d0 - 60, "%.0f → %.0f px" % (d0, d1))
+    p.stand_feet = pre_pet
+
     info("新怪", "只写了一条 MobSpec，没改任何逻辑代码")
     close(p)
 

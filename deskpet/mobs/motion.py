@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import math
+import random
 
 import deskpet.config as og
 
@@ -66,12 +67,15 @@ class SlimeHop(Motion):
         self.hops = 0
         self.last_big = False
         self.landed = 0.0
+        self.lost = False
+        self.wander_dir = 1
 
     def step(self, dt, now):
         mob = self.mob
         zoom = mob.pet.zoom
         cx, ground = mob.pet_center()
         dist = mob.x - cx
+        self.lost = not mob.sees_pet()
         self.t += dt
         squash = 1.0
 
@@ -82,6 +86,12 @@ class SlimeHop(Motion):
             mob.feet_y += self.vy * dt + 0.5 * g * dt * dt
             self.vy += g * dt
             mob.x += self.vx * dt
+            if mob.bounds is not None:
+                lo, hi = mob.bounds
+                if mob.x < lo or mob.x > hi:
+                    # 刷在平台上就只在平台里面蹦，别跳到半空外面去
+                    mob.x = max(lo, min(hi, mob.x))
+                    self.vx = -self.vx * 0.4
             if mob.feet_y >= ground:
                 mob.feet_y = ground
                 self.air = False
@@ -105,7 +115,13 @@ class SlimeHop(Motion):
                 jv = self.big_v if big else self.jump_v
                 rv = self.big_vx if big else self.jump_vx
                 self.vy = -og.v(jv, zoom)
-                self.vx = math.copysign(og.v(rv, zoom), -dist if abs(dist) > 1.0 else 1.0)
+                if self.lost:
+                    # 看不见人就朝自己那边蹦，别一直朝着人所在的墙上撞
+                    if random.random() < 0.5:
+                        self.wander_dir = -self.wander_dir
+                    self.vx = math.copysign(og.v(rv, zoom) * 0.6, self.wander_dir)
+                else:
+                    self.vx = math.copysign(og.v(rv, zoom), -dist if abs(dist) > 1.0 else 1.0)
                 self.last_big = big
                 if big:
                     self.hops = 0
@@ -139,6 +155,9 @@ class WalkerChase(Motion):
         self.stop_ratio = p.get("stop_ratio", 0.0)   # 贴到自身宽多少倍就停
         self.frames = p.get("frames", 14)            # 循环帧数（精灵表用）
         self.vx = 0.0
+        self.wander_dir = 1           # 失去索敌后往哪边溜达
+        self.wander_until = 0.0
+        self.lost = False
 
     def step(self, dt, now):
         mob = self.mob
@@ -147,6 +166,27 @@ class WalkerChase(Motion):
         prev_x = mob.x
         vmax = og.v(self.vmax, zoom)
         accel = og.acc(self.accel, zoom)
+        self.lost = not mob.sees_pet()
+        if self.lost:
+            self._wander(dt, now, vmax, accel)
+        else:
+            self._chase(cx, dt, vmax, accel)
+        moved = mob.x - prev_x
+        # 朝向只看「人在哪边」，不看这一帧往哪挪 —— 挨箭震退时位移是反的，
+        # 以前按位移算朝向，一挨打就猛地转身，看着像朝错方向。
+        # 失去索敌的时候看向自己走的那一边。
+        if self.lost:
+            mob.dir = self.wander_dir
+        elif abs(cx - mob.x) > 1.0:
+            mob.dir = 1 if cx > mob.x else -1
+        stride = max(8.0, mob.w * self.stride)
+        self.anim = (self.anim + abs(moved) / stride) % 1.0
+        self.moving = abs(moved) > 0.05
+        self.squash = 1.0
+        self.air = False
+
+    def _chase(self, cx, dt, vmax, accel):
+        mob = self.mob
         stop = mob.w * self.stop_ratio
         gap = abs(mob.x - cx) - stop
         if gap > 1.0:
@@ -154,23 +194,45 @@ class WalkerChase(Motion):
             self.vx += d * accel * dt
             self.vx = max(-vmax, min(vmax, self.vx))
             mob.x += max(-gap, min(gap, self.vx * dt))
-            if abs(cx - mob.x) > 1.0:
-                mob.dir = 1 if cx > mob.x else -1
         else:
-            # 到跟前就撒手，速度按原版那样每 tick ×0.8 刹住
             self.vx *= 0.8 ** (dt * 60.0)
             if abs(self.vx) < 1.0:
                 self.vx = 0.0
-        moved = mob.x - prev_x
-        # 朝向只看「人在哪边」，不看这一帧往哪挪 —— 挨箭震退时位移是反的，
-        # 以前按位移算朝向，一挨打就猛地转身，看着像朝错方向。
-        if abs(cx - mob.x) > 1.0:
-            mob.dir = 1 if cx > mob.x else -1
-        stride = max(8.0, mob.w * self.stride)
-        self.anim = (self.anim + abs(moved) / stride) % 1.0
-        self.moving = abs(moved) > 0.05
-        self.squash = 1.0
-        self.air = False
+
+    def _wander(self, dt, now, vmax, accel):
+        """看不见人就自己溜达：换方向、慢走、不走出脚下这块地方。
+
+        以前只会朝人的水平位置推，人跳上平台 / 掉下去之后它就一直顶着那面空气，
+        看着像卡死；现在到点换个方向，像原版那种「游荡」。
+        """
+        mob = self.mob
+        if now >= self.wander_until:
+            self.wander_dir = 1 if random.random() < 0.5 else -1
+            self.wander_until = now + random.uniform(1.2, 2.8)
+        speed = vmax * 0.45
+        self.vx += self.wander_dir * accel * dt
+        self.vx = max(-speed, min(speed, self.vx))
+        x = mob.x + self.vx * dt
+        lo, hi = self._bounds()
+        if x < lo or x > hi:
+            # 走到这块平台的边沿就掉头，别走出去悬空
+            x = max(lo, min(hi, x))
+            self.wander_dir = -self.wander_dir
+            self.vx = 0.0
+            self.wander_until = 0.0
+        mob.x = x
+
+    def _bounds(self):
+        """能溜达的范围：刷在平台上就是那块平台的左右边，否则整块虚拟屏。"""
+        mob = self.mob
+        if mob.bounds is not None:
+            lo, hi = mob.bounds
+            pad = mob.w * 0.6
+            if hi - lo > pad * 2:
+                return lo + pad, hi - pad
+        vl = mob.stage.vl
+        vr = vl + mob.stage.vw
+        return vl + mob.w * 0.5, vr - mob.w * 0.5
 
     def visual(self):
         n = max(1, int(self.p.get("frames", 14)))
