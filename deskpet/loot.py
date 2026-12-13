@@ -129,11 +129,11 @@ class LootSystem:
         pet = self.pet
         if kind not in pet_art.LOOT_PATHS:
             kind = "coin"
-        # 银币、金币的原图更高一点，按同一基准缩放，看着才有大小差
-        # 基准是游戏像素（原版金币 16 格像素那档），乘 k 换成桌面像素；
-        # 14 是**桌面像素**的下限：芝麻档按比例算只有 7 px，小到看不清币面
-        base = {"coin": 5.9, "coin_silver": 6.4, "coin_gold": 6.9}.get(kind, 5.9)
-        size = int(max(14.0, base * pet.k))
+        # 币面尺寸就是原版贴图的长边（铜 12、银 14、金 16 游戏像素），
+        # 乘 k 换成桌面像素，不额外缩放。6 是**桌面像素**的兜底下限，
+        # 只在极端小的窗口里防 0 像素。
+        base = {"coin": 12.0, "coin_silver": 14.0, "coin_gold": 16.0}.get(kind, 12.0)
+        size = int(max(6.0, base * pet.k))
         photo = ImageTk.PhotoImage(pet_art.loot_image(kind, size))
         vl, vt, vr, vb = virtual_screen()
         x = max(vl + 6, min(sx - size / 2, vr - size - 6))
@@ -415,3 +415,5 @@ class LootSystem:
         pet.dir = 1 if tx > pet.x else -1
         pet.set_mode("run" if abs(tx - pet.x) > 220 * pet.ui else "walk")
         self.next_at = time.time() + 3.0
+
+

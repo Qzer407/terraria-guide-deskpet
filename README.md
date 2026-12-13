@@ -213,7 +213,7 @@ assets/<用途>/<系列?>/<物件>/<物件>.<png>
 - **加新怪**：`mobs/registry.py` 的 `SPECS` 加一条 `MobSpec`（素材 + 参数 + 点名的 behaviors），再写个出场剧本。完整 checklist 见 `docs/怪物接入指南.md`，跑 `tests\test_mobs.py` 验通。
 - **让怪会远程**：`behaviors` 里加 `"ranged"`，配 `shot_gap` / `shot_range` / `shot_dy`。箭会自动按阵营过滤，打不到别的怪。
 - **加一场戏**：写 `scenes/xxx.py`（暴露 `active/start/stop/shoot_at/win`），在 `scenes/__init__.py` 的 `RULES` 加一条，`app.py` 里建实例、菜单加一行。
-- **改持弓姿势**：`art.ATTACK_FRAME`（现在 22：握拳在胸前，脸和站立帧逐像素一致）+ `art.HAND_OVERRIDE`（弓心位置，默认按肤色自动找）。弓长 `BOW_SRC_H` 28、箭长 `config.ARROW_DRAW` 22，改完跑 `tests\test_aim.py` 看有没有压到脸。
+- **改持弓姿势**：`art.ATTACK_FRAME`（现在 22：握拳在胸前，脸和站立帧逐像素一致）+ `art.HAND_OVERRIDE`（弓心位置，默认按肤色自动找）。弓长 `BOW_SRC_H` 32、箭长 `config.ARROW_DRAW` 32（都按原版 1:1），改完跑 `tests\test_aim.py` 看有没有压到脸。
 - **改数值**：所有「原版是多少」都在 `deskpet/config.py`，改那里等于改整个桌面的物理；换算公式与出处见 `docs/原版数值对照.md`。
 - **改完怎么验**：跑 `python tests\run_all.py`。用例建的是离屏实例，不碰你正在用的那只，也不写存档；详见 `tests/README.md`。
 - **换台词**：已移除对话气泡，`CHAT_*` 常量不再使用。
@@ -241,3 +241,4 @@ pyinstaller -F -w -n 向导桌宠 --add-data "assets;assets" main.py
 - 本项目是非商业的个人练手 / 技术演示作品：不附赠游戏本体，不包含任何游戏逻辑的再分发，不用于盈利，也不授权任何形式的二次商用。
 - 代码部分可自由参考；素材部分请勿商用或另行搬运，需要请在正版游戏中获取，并遵守 Re-Logic 的相关条款（<https://www.terraria.org/>）。
 - 若权利方认为本项目存在侵权，请通过仓库 Issues 告知，会立即删除相应素材。
+

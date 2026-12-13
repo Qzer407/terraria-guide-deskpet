@@ -119,9 +119,9 @@ def zzz(pet):
             return
     w, h = pet._win_size()
     m = pet_art.lie_metrics(w)
-    # 原版是「半个床宽」，这里取 38%：床按站立比例放大到满画布以后，
-    # 34% 贴着脑袋显得小气，38% 比脑袋（12 游戏像素长）大约两倍，读得清又不压人。
-    width = max(10, int(round(m["bed_w"] * 38 / 100.0)))
+    # 原版 Sleeping Icon 就是 32x18、正好半个床宽（床 64），这里照抄 50%，
+    # 不再按「读得清」另调 —— 尺寸一律以原版贴图为准。
+    width = max(10, int(round(m["bed_w"] * 50 / 100.0)))
     img = _sleep_image(width)
     photo = ImageTk.PhotoImage(pet._to_photo(img))
     # 头顶位置按躺姿几何算（床头朝左）：脑袋中心 = 床头 + 帧顶透明边 + 半个头
@@ -169,4 +169,7 @@ def step(pet, dt):
             pet.canvas.coords(p["item"], p["x"], p["y"])
         alive.append(p)
     pet.particles = alive
+
+
+
 

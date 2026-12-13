@@ -31,9 +31,9 @@ for scale in ("芝麻", "中", "大"):
     bow_px = pet_art.BOW_SRC_H * (body_h / 56.0)
     arrow_px = og.dist(og.ARROW_DRAW, zoom)
 
-    # 弓不能压到人：原版 0.79 倍身高，桌面缩到 0.5 倍，箭/弓 保持 0.7~0.85
-    check("%s 弓长/身高" % scale, 0.5, bow_px / body_h, 0.05)
-    check("%s 箭长/弓长" % scale, 0.79, arrow_px / bow_px, 0.06)
+    # 全部按原版 1:1：弓源图高 32（56 高的立绘）→ 0.571 倍身高；木箭 32 长，箭/弓 = 1.0
+    check("%s 弓长/身高" % scale, 32 / 56.0, bow_px / body_h, 0.05)
+    check("%s 箭长/弓长" % scale, 1.0, arrow_px / bow_px, 0.06)
 
     # 弓不能被画布裁掉：按 render 里的锚点算一次上边缘
     img = pet_art.render("ash", FRAME, size=size, bow=True)
@@ -52,3 +52,4 @@ check_true("hand_pos 复用 hand_tip",
            "hand_tip" in open(ROOT + r"\deskpet\app.py", encoding="utf-8").read())
 
 sys.exit(finish())
+

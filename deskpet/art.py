@@ -36,11 +36,10 @@ N_FRAMES = 26
 # 取 22：握着拳、位置在胸口不高、脸和站立帧逐像素一致。
 ATTACK_FRAME = 22
 
-BOW_SRC_H = 28          # 弓长（游戏像素）。原版 32x32 的斜弓转正后包围盒是 16x44，
-                        # 但 44 和 40 放到桌面上都比人还高，弓弧会切到脸；
-                        # 28（0.5 倍身高）握着才像个弓，不挡脸
-ARROW_SRC_LEN = 22      # 箭长（游戏像素）。原版木箭 32，同样缩到 22（0.39 倍身高），
-                        # 箭/弓 = 0.79，和原版 32/44 = 0.73 差不多
+# 弓按原版 1:1：源图 16x32，和 56 高的立绘同一把尺子（0.571 倍身高）。
+# 以前缩到 28 是怕顶到画布边，那时画布还是 240 的老尺子；现在画布 64 游戏像素，不需要。
+# 箭长在 config.ARROW_DRAW（游戏像素），projectile 直接用它。
+BOW_SRC_H = 32          # 弓长（源图像素）
 
 # 持弓锚点的手工标定（归一化，按立绘正方形边长）。不填就用 hand_tip 自动找。
 # 帧 22 自动找到的拳头在 (0.259, 0.495)，和脸的下沿一样高（脸在画布上 y34-44），
@@ -341,8 +340,9 @@ def render_lie(form: str = "ash", size: int = int(BASE), breath: float = 0.0,
 _APPLES: dict[int, Image.Image] = {}
 
 
-def apple_image(size: int = 46) -> Image.Image:
+def apple_image(size: int = 26) -> Image.Image:
     """投喂用的苹果：原版图标 assets/food/apple/apple.png（24x26）。
+    size 是画出来的**高度**（游戏像素），原版 1:1 就是 26。
     按最近邻缩放，跟角色立绘一个路数，不做插值以免糊掉像素边。"""
     size = max(6, int(size))
     got = _APPLES.get(size)
@@ -479,5 +479,8 @@ def render_spark(size: int = 22, color=(255, 226, 140, 255)) -> Image.Image:
         star.append((50 + rr * math.cos(ang), 50 + rr * math.sin(ang)))
     d.polygon([(x * k, y * k) for x, y in star], fill=color)
     return img.resize((size, size), Image.LANCZOS)
+
+
+
 
 

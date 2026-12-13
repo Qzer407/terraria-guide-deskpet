@@ -50,7 +50,7 @@ SPECS: dict[str, MobSpec] = {
         params=dict(vmax=1.5, accel=og.FIGHT_ACCEL, stride=2.9, frames=14),
         behaviors=("contact", "drops", "gore"),
         hit_w=0.30, hit_h=0.58, hit_dy=0.48, aim_dy=0.53,
-        contact_w=0.0, contact_pet=0.30, contact_pad=20.0, hit_cool=1.3,
+        contact_w=0.0, contact_pet=0.30, contact_pad=5.33, hit_cool=1.3,
         die_flash=0.10, die_drop=0.45, die_total=1.15,
         gore_cols=4, gore_rows=5,
         drops=(("coin", 1, 3, 1.00), ("coin_silver", 1, 1, 0.12),
@@ -62,3 +62,4 @@ SPECS: dict[str, MobSpec] = {
 
 def get(key: str) -> MobSpec:
     return SPECS[key]
+
