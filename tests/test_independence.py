@@ -151,6 +151,27 @@ def main():
     check_true("别层的东西不伸手", low in p.loot and p.coins == before_coins,
                "还剩 %d 件，coins %d -> %d" % (len(p.loot), before_coins, p.coins))
 
+    # ---------------- 五、单击不算拖：不能卡在被拎起来那个姿势 ----------------
+    # 现场反馈：点一下（按下就抬）人会被切成 drag，松手又走不到 fall，卡在被拎着的姿势，
+    # 得再拖一次才放得下。规矩是「挪过鼠标才算拖」。
+    p.set_mode("idle")
+    pump(p, 0.2)
+    p.on_press(type("E", (), {"x_root": p.x + 20, "y_root": p.y + 40})())
+    pump(p, 0.25)
+    check_true("按着没动不切 drag", p.mode != "drag", "mode=%s" % p.mode)
+    p.on_release(type("E", (), {"x_root": p.x + 20, "y_root": p.y + 40})())
+    pump(p, 0.35)
+    check_true("单击后没卡在 drag", p.mode != "drag", "mode=%s" % p.mode)
+
+    # 真的拖起来还是要有被拎起来的姿势（松手往下掉）
+    p.on_press(type("E", (), {"x_root": p.x + 20, "y_root": p.y + 40})())
+    p.on_drag(type("E", (), {"x_root": p.x + 60, "y_root": p.y + 70})())
+    pump(p, 0.2)
+    check_true("真拖起来有 drag 姿势", p.mode == "drag", "mode=%s" % p.mode)
+    p.on_release(type("E", (), {"x_root": p.x + 60, "y_root": p.y + 70})())
+    pump(p, 0.1)
+    check_true("松手就离开 drag", p.mode != "drag", "mode=%s" % p.mode)
+
     win32mod.window_rect = REAL_WINDOW_RECT
     close(p)
 

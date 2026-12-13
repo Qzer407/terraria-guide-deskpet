@@ -458,6 +458,9 @@ class DeskPet:
         was_moved = self.drag_moved
         self.dragging = False
         if not was_moved:
+            # 保底：单击不该停在「被拎起来」那个姿势上，万一还是被切成了 drag 就放回来
+            if self.mode == "drag":
+                self.set_mode("idle")
             # 稍等一下再摸头，好让双击有机会取消
             self._click_job = self.root.after(240, self.pet_head)
             return
@@ -1091,7 +1094,10 @@ class DeskPet:
         # 鼠标按在它身上就是拖：别的分支这时一律不许抢位置。
         # 以前只靠 on_drag 设一次 "drag"，鼠标不动的那几帧会被 walk（AI 回的指令）
         # 顶掉，y 又被往地面上拽 —— 看着就是拖着的向导上下闪。
-        if self.dragging and self.mode != "drag":
+        # 但「按一下就走」不算拖：单击（按下没挪过鼠标）以前也会掉进这里被切成 drag，
+        # 松手时 drag_moved 是 False 又走不到 fall，于是就卡在被拎起来那个姿势里，
+        # 得再拖一次才放得下。所以要挪过鼠标才认。
+        if self.dragging and self.drag_moved and self.mode != "drag":
             self.set_mode("drag")
         fighting = self.battle.active or self.event.active
         if self._hop is not None:
