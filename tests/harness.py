@@ -50,6 +50,12 @@ def pet(hidden: bool = True, scale: str | None = None):
     p.next_event = time.time() + 1e9
     p.next_perch = time.time() + 1e9
     p.set_mode("idle")
+    # 假存档里的 y=600 和真地面（_stand_y）差着一大截，刚建出来会先「从半空往下掉」，
+    # 各测试头 0.3 秒都在下坠状态里 —— 有的场景（迷失女孩 / 刷怪）会被 fall 挡在门外，
+    # 于是整组偶发失败。这里直接放到地面上站稳再交给测试。
+    p.y = float(p._stand_y())
+    p._place()
+    p.root.update()
     if hidden:
         p.root.withdraw()
     return p

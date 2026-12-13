@@ -42,7 +42,7 @@ def main():
     p.root.update()
 
     b = p.battle
-    b.start()
+    b.start("slime")          # 点明要史莱姆：不传的话晚上会刷成僵尸，这条就测不着「弹跳」
     t0 = time.perf_counter()
     while time.perf_counter() - t0 < 0.5:
         p.root.update()
@@ -82,6 +82,12 @@ def main():
     b.stop()
 
     # ---------------- 二、拖动：迷失女孩不消失 ----------------
+    # 上一段留了 set_mode("fall")：落地的动画没跑完的话，迷失女孩 start() 会
+    # 直接拒收（mode 还在 fall），等它落地站稳再叫，别赌帧数
+    t_land = time.perf_counter()
+    while p.mode in ("fall", "drag") and time.perf_counter() - t_land < 3.0:
+        p.root.update()
+        time.sleep(0.004)
     ok = p.event.start()
     check_true("迷失女孩出场", ok and p.event.active)
     t1 = time.perf_counter()

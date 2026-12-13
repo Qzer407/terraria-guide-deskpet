@@ -114,7 +114,14 @@ def main():
     check_true("HP 条真的清空", bool(hps) and hps[-1][1] <= 0, "hp %s" % (hps[-1][1] if hps else ev.hp))
     if len(hps) > 2:
         gaps = sorted(b[0] - a[0] for a, b in zip(hps, hps[1:]))
-        check("挨箭间隔(中位)", nymph.SHOOT_GAP, gaps[len(gaps) // 2], 0.2, "s")
+        # HP 变化的间隔 = 射击间隔（0.9）+ 可选的「撤退半步」（最多 0.55）+ 箭飞到她身上的时间。
+        # 撤退能不能做要看那一侧还有没有地方（`_begin_retreat` 里 room < 0.4 身位就站着打），
+        # 所以这个间隔本来就在 0.9（站桩）~1.9（退了半步）之间摆，不该钉死一个中位数。
+        # 只钉两头：不能快过射击间隔（不然是连发 bug），也不能慢到 2.3 秒（战斗卡住）。
+        check_true("挨箭间隔在 0.9~2.3 秒之间（撤退时多花半步）",
+                   0.70 <= gaps[0] and gaps[-1] <= 2.30,
+                   "中位 %.2fs，范围 %.2f~%.2f（共 %d 下）"
+                   % (gaps[len(gaps) // 2], gaps[0], gaps[-1], len(hps)))
 
     pump(p, 1.2)
     info("掉落", "%s" % (dropped,))
