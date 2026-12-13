@@ -222,6 +222,7 @@ DISPATCH = {
     "curl": state_timed,
     "attack": state_timed,
     "pickup": state_timed,
+    "hurt": state_timed,
 }
 
 
@@ -236,7 +237,7 @@ def run(pet, t, dt, ground_y):
 # 接管里也允许整段播完的动作：菜单点的（摸头 / 投喂 / 换色 / 蜷缩 / 打滚 / 睡觉 /
 # 散步 / 跑 / 捡东西 / 射箭）和它们演出来的 turn。玩家一动手就立刻让路。
 ACTION_MODES = ("eat", "pet", "transform", "pickup", "curl", "roll", "sleep",
-                "attack")
+                "attack", "hurt")
 
 
 def _owns(pet):

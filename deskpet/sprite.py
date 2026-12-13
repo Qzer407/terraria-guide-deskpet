@@ -88,6 +88,17 @@ def pose_transform(i, n):
     return dict(squash=1 + 0.13 * math.sin(math.pi * i / max(1, n - 1)))
 
 
+def pose_hurt(i, n):
+    """挨了一下：先往后一仰（lean_away 由 clip() 按朝向翻符号），再弹回来。
+
+    之前受击是借 `land` 演的 —— 落地压一下，跟"挨打"没有半点关系，
+    看着就像走路时自己蹲了一下。这里单独一条：仰 + 抬脚 + 压身，
+    再配上击退位移（app.hit_by_mob），才认得出是被撞了。
+    """
+    k = 1.0 - i / max(1, n - 1)          # 1 → 0
+    return dict(squash=1.0 - 0.14 * k, lean_away=12.0 * k, legs=1.4 * k)
+
+
 # eat 序列到这一步（张嘴帧 19）咬下去，苹果该消失了
 EAT_BITE = 3
 
@@ -128,6 +139,8 @@ CLIPS = {
     # 所以「东西进手」和「手抬到位」是同一帧（改帧率/帧号见 loot.py 顶部常量）
     "pickup": (list(PICKUP_CLIP), PICKUP_FPS, False, pose_none),
     "land":  ([0] * 6, 20.0, False, pose_land),
+    # 受击：5 帧仰倒再回正，0.34 秒（app.HURT_TIME 与之对齐）
+    "hurt":  ([0] * 5, 14.0, False, pose_hurt),
     "transform": ([0] * 8, 16.0, False, pose_transform),
 }
 
@@ -180,6 +193,11 @@ class SpriteView:
             for i, idx in enumerate(seq):
                 pose = dict(flip=right)
                 pose.update(poser(i, len(seq)))
+                if "lean_away" in pose:
+                    # 「往后仰」是相对朝向说的：朝右时整帧已经镜像过，
+                    # 屏幕上的角度得反过来，不然会往攻击者怀里倒
+                    mag = pose.pop("lean_away")
+                    pose["lean"] = -mag if right else mag
                 if mode == "attack":
                     pose["bow"] = True     # 抬手射箭时手上要有弓
                 frames.append(self.bake(idx, pose))

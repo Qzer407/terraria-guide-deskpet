@@ -61,6 +61,14 @@ FOLLOW_WALK_GAP = 200.0
 # 拖到窗口顶边松手时，脚底离顶边多近算「落在上面了」（屏幕像素，会乘 ui）
 ATTACH_TOL = 64.0
 
+# 受击：动作时长 / 无敌时间 / 被击退多远、退多久。
+# 无敌时间照着原版「挨打后有半秒打不着」的手感来（30 tick ≈ 0.5 秒），
+# 不设无敌的话两只怪贴上来会一秒扣七八下心情，看着像坏了。
+HURT_TIME = 0.34
+INVULN_TIME = 0.50
+KNOCK_DIST = 9.0        # 游戏像素：退半步（乘 k 换成桌面像素）
+KNOCK_TIME = 0.16       # 这段位移摊到多少秒里，摊完就停
+
 # 掉落与拾取的参数（掉多少件、多久消失、吸多久、抓的哪三帧）都在 deskpet/loot.py。
 
 FONT_CANDIDATES = [
@@ -197,6 +205,11 @@ class DeskPet:
         self._click = None
         self._auto_walk = False      # 菜单点的散步 / 跑：接管时也让路，一动手就交还
         self._follow_walk = False    # 这段走是跟鼠标走出来的：跟着走的下一帧还得认它
+        # 受击：无敌到什么时候（perf_counter）、还剩多少击退距离、往哪边退
+        self.invuln_until = 0.0
+        self.knock_left = 0.0
+        self.knock_dir = 1.0
+        self.knock_speed = 0.0
         self.hook = input_hook.InputHook(self._on_key, self._on_click)
 
         # ---- 随机场景（剧本）----
@@ -480,11 +493,40 @@ class DeskPet:
         return self.x + ax * w, self.y + top + ay * w
 
     def hit_by_mob(self, dx=0.0):
-        """被怪撞到，晃一下。近战接触伤害统一走这里，跟是哪只怪无关。"""
-        if self.mode in ("drag", "fall"):
-            return
-        self.set_mode("land", 0.28)
+        """被怪打到（近战扑中 / 箭射中）：后仰、被击退、半秒无敌。
+
+        dx 是伤害来源相对人中心的水平偏移（>0 表示从右边来），用来决定往哪边退。
+        改这一版之前只有一句 `set_mode("land") + 心情 -1.2`：借的是落地压身那一帧，
+        看不出挨打，也没有任何反馈说不该连着挨 —— 两只怪贴上来就是无脑掉心情。
+        """
+        if self.mode in ("drag", "fall") or self.takeover:
+            return False
+        now = time.perf_counter()
+        if now < self.invuln_until:
+            return False              # 无敌帧里的后续伤害直接吞掉
+        self.invuln_until = now + INVULN_TIME
+        if self.mode == "sleep":
+            self.wake()               # 睡着被打，先醒
+        elif self.mode == "pickup":
+            self.loot_sys.abort()     # 手里那件先收进兜，别举着半只手挨打
+        self.set_mode("hurt", HURT_TIME)
+        self.dir = 1 if dx >= 0 else -1        # 面朝攻击来的方向，后仰才朝外
+        self.knock_left = og.dist(KNOCK_DIST, self.zoom)
+        self.knock_dir = -1.0 if dx >= 0 else 1.0
+        self.knock_speed = self.knock_left / KNOCK_TIME
         self.mood = max(0.0, self.mood - 1.2)
+        fx.hit_spark(self, dx)
+        return True
+
+    def _tick_knock(self, dt):
+        """把剩下的击退距离走完。只挪 x，不改状态、不碰 y。"""
+        if self.knock_left <= 0.5:
+            self.knock_left = 0.0
+            return
+        step = min(self.knock_left, self.knock_speed * dt)
+        self.x += self.knock_dir * step
+        self.knock_left -= step
+        self._place()
 
     # 老名字留着：外部脚本 / 旧测试可能还在调
     hit_by_slime = hit_by_mob
@@ -922,6 +964,11 @@ class DeskPet:
             self._tick_takeover(t, dt, ground_y)
         else:
             states.run(self, t, dt, ground_y)
+
+        # ---- 受击后的击退：几帧里退完，只挪 x ----
+        # 放在状态机之后：挨打那一帧已经把 mode 切成 hurt，这里只负责把人推开，
+        # 不和 walk / jump / 站平台抢位置。
+        self._tick_knock(dt)
 
         # ---- 站在窗口上：跟窗口走（跳 / 掉 / 拖期间它自己让开） ----
         if self.perch is not None and self._hop is None:

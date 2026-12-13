@@ -52,28 +52,116 @@ class Behavior:
 
 
 # --------------------------------------------------------------------------- #
-# 近战：贴身就是伤害
+# 近战：蓄力 → 扑 → 收招
 # --------------------------------------------------------------------------- #
-class Contact(Behavior):
-    """贴身撞人。判定范围见 spec.contact_w / contact_pet / contact_pad。
+# 出手的三段。以前"贴身就掉心情"是一瞬间的事：看不出是谁打的、没有躲的余地、
+# 怪的立绘也毫无反应。现在走过去打的怪先压一下身子（windup），再扑出去（strike），
+# 扑空就收招（recover）—— 和原版怪物抬手再撞是同一个节奏。
+ATK_IDLE, ATK_WINDUP, ATK_STRIKE, ATK_RECOVER = "idle", "windup", "strike", "recover"
 
-    史莱姆是 `contact_air_only=True`（只有腾空扑到身上才算），宁芙是常驻接触。
-    冷却由 `spec.hit_cool` 控制，写在 mob.cool 上，所以一只怪多个行为共用一个冷却。
+
+class Contact(Behavior):
+    """近战。判定范围见 spec.contact_w / contact_pet / contact_pad。
+
+    两种打法：
+      * `contact_air_only=True`（史莱姆）：扑到身上才算。**它的一跳就是出手**，
+        原版也是这样，所以不进那套蓄力状态机，保持一触即伤。
+      * 其它（宁芙）：贴着向导就压身蓄力，0.3 秒后扑一下，扑中的那一下才算伤害。
+        蓄力期间站定不动（mob.hold），给玩家「看到了、能拉开」的余地。
+
+    冷却仍然写在 mob.cool 上，所以一只怪多个行为共用一个冷却；
+    出手一整段（蓄力+扑+收招）也记进冷却里，不会收完招立刻再来一下。
     """
 
+    def __init__(self, spec):
+        super().__init__(spec)
+        self.phase = ATK_IDLE
+        self.t = 0.0
+
+    # ---- 小工具 ---- #
+    def _rest(self, mob):
+        self.phase = ATK_IDLE
+        self.t = 0.0
+        mob.atk = None
+        mob.hold = False
+
     def step(self, mob, ctx, dt, now):
-        if mob.dead or mob.cool > 0:
+        if mob.dead:
+            self._rest(mob)
             return
         pet = ctx.pet
+        sp = self.spec
         w = pet._win_size()[0]
         cx = pet.x + w / 2.0
-        if not mob.touching(cx, w):
+
+        # 腾空扑人（史莱姆）：跳过去撞上才算。跳本身就是它的出手动作
+        if sp.contact_air_only:
+            if mob.cool <= 0 and mob.touching(cx, w):
+                mob.cool = sp.hit_cool
+                if not getattr(pet, "takeover", False):
+                    pet.hit_by_mob(mob.x - cx)
+                mob.burst(mob.x - mob.stage.vl,
+                          mob.feet_y - mob.h * 0.5 - mob.stage.vt, 0.4)
             return
-        mob.cool = self.spec.hit_cool
-        if not getattr(pet, "takeover", False):
+
+        # 接管时怪不出手，也不留半个架子挂在身上
+        if getattr(pet, "takeover", False):
+            self._rest(mob)
+            return
+
+        self.t += dt
+        if self.phase == ATK_IDLE:
+            mob.atk = None
+            mob.hold = False
+            # 站不到同一条线上就不出手：人跳到平台上时，怪在地上贴着那面墙
+            # 也能「隔空打到」就太离谱了（见 Mob.sees_pet）
+            if mob.cool <= 0 and mob.sees_pet() and mob.touching(cx, w):
+                self.phase = ATK_WINDUP
+                self.t = 0.0
+                # 冷却从抬手就算，整整一段打完之前不会第二次抬手
+                mob.cool = sp.hit_cool + sp.atk_windup + sp.atk_strike + sp.atk_recover
+                mob.dir = 1 if cx > mob.x else -1
+                mob.hold = True
+                mob.motion.vx = 0.0
+
+        elif self.phase == ATK_WINDUP:
+            k = min(1.0, self.t / max(1e-6, sp.atk_windup))
+            # 后坐下压：身子压低、往后仰一点，看得出「要来了」。
+            # lean 的方向要跟着朝向走（精灵朝左/朝右镜像过，屏幕角度是反的）
+            mob.atk = dict(squash=1.0 - 0.16 * k, lean=-6.0 * k * mob.dir)
+            mob.x -= mob.dir * mob.w * 0.6 * dt      # 蓄力时往后坐一点点
+            if self.t >= sp.atk_windup:
+                self.phase = ATK_STRIKE
+                self.t = 0.0
+                self._strike(mob, pet, cx, w)
+
+        elif self.phase == ATK_STRIKE:
+            k = min(1.0, self.t / max(1e-6, sp.atk_strike))
+            mob.atk = dict(squash=1.0 + 0.10 * k, lean=5.0 * k * mob.dir)
+            if self.t >= sp.atk_strike:
+                self.phase = ATK_RECOVER
+                self.t = 0.0
+
+        else:  # ATK_RECOVER
+            k = 1.0 - min(1.0, self.t / max(1e-6, sp.atk_recover))
+            mob.atk = dict(squash=1.0 + 0.04 * k, lean=3.0 * k * mob.dir)
+            if self.t >= sp.atk_recover:
+                self._rest(mob)
+
+    def _strike(self, mob, pet, cx, w):
+        """扑出去：真位移（命中盒跟着走），够得着就伤人，扑空扬灰。"""
+        sp = self.spec
+        mob.x += mob.dir * mob.w * sp.atk_lunge
+        reach = (sp.contact_w * mob.w + sp.contact_pad * pet.zoom
+                 + sp.contact_pet * w) * sp.atk_reach
+        if abs(mob.x - cx) < reach:
             pet.hit_by_mob(mob.x - cx)
-        mob.burst(mob.x - mob.stage.vl,
-                  mob.feet_y - mob.h * 0.5 - mob.stage.vt, 0.4)
+            mob.burst(mob.x - mob.stage.vl,
+                      mob.feet_y - mob.h * 0.5 - mob.stage.vt, 0.45)
+        else:
+            # 扑空：只有一小撮灰，别演成打中了
+            mob.burst(mob.x - mob.stage.vl,
+                      mob.feet_y - mob.h * 0.1 - mob.stage.vt, 0.18)
 
 
 # --------------------------------------------------------------------------- #

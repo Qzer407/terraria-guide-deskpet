@@ -161,6 +161,14 @@ class WalkerChase(Motion):
 
     def step(self, dt, now):
         mob = self.mob
+        if getattr(mob, "hold", False):
+            # 出手期间站定：蓄力 / 扑出去 / 收招的位置由 abilities.Contact 摆，
+            # 走位让开（否则它会一边抬手一边往人身上蹭，扑的距离就看不出来了）
+            self.moving = False
+            self.vx = 0.0
+            self.squash = 1.0
+            self.air = False
+            return
         cx, _ = mob.pet_center()
         zoom = mob.pet.zoom
         prev_x = mob.x

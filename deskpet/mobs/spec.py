@@ -48,6 +48,15 @@ class MobSpec:
     hit_cool: float = 1.3
     spawn_cool: float = 0.0           # 出场多久内不撞人
 
+    # 出手（只有「走过去打」的近战怪用得上，见 abilities.Contact）：
+    # 蓄力 → 扑 → 收招。以前一贴身就是一瞬间掉心情，看不出是谁打的，
+    # 也没有躲的余地 —— 原版怪物扑过来之前都有个抬手/下压的动作。
+    atk_windup: float = 0.30          # 蓄力多久（后仰、下压，给人反应）
+    atk_strike: float = 0.14          # 扑出去那一瞬
+    atk_recover: float = 0.26         # 收招，收完才回身接着追
+    atk_lunge: float = 0.20           # 扑多远（自身宽的倍数，真位移，命中盒跟着走）
+    atk_reach: float = 1.15           # 出手判定 = 接触范围 × 这个（>1 才够得着）
+
     # 远程（behaviors 里挂了 "ranged" 才生效）
     shot_gap: float = 2.0             # 几秒一发
     shot_range: float = 420.0         # 多近才开始射（屏幕像素，会乘 ui）

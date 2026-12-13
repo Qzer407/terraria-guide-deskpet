@@ -46,6 +46,10 @@ class Mob:
         self.cool = spec.spawn_cool if cool is None else cool
         self.item = None
         self._now = 0.0
+        # 出手姿态 / 站定：由 behavior（abilities.Contact）写，绘制与运动读。
+        # 分开一条通道是为了不让攻击去抢 motion 的 squash —— 那两个一帧一换会打架。
+        self.atk = None
+        self.hold = False
 
         body_h = 240.0 * pet.zoom * 0.875
         self.w = max(10, int(body_h * spec.w_ratio))
@@ -136,6 +140,8 @@ class Mob:
         self.dead = True
         self.dead_t0 = now if now is not None else self._now
         self.flash = 1.0
+        self.atk = None          # 死在半招上：把出手姿态收掉，别带着前倾定格
+        self.hold = False
         if self.spec.cheer:
             try:
                 self.pet.cheer()
@@ -181,13 +187,16 @@ class Mob:
         if canvas is None or self.item is None:
             return
         v = self.motion.visual()
+        # 出手的姿态盖在运动姿态上：蓄力下压 / 扑出去前倾，都在这条通道里
+        atk = self.atk or {}
+        squash = atk.get("squash", v.get("squash", 1.0))
+        lean = atk.get("lean", v.get("lean", 0.0))
         flash = round(self.flash, 1)
         flip = self.spec.sprite.facing(self.dir)
         img = self.spec.sprite.frame(v.get("idx", 0), self.k, flip=flip,
-                                     squash=v.get("squash", 1.0), flash=flash,
-                                     lean=v.get("lean", 0.0))
+                                     squash=squash, flash=flash, lean=lean)
         tag = (self.spec.key, v.get("idx", 0), img.size, flip,
-               round(v.get("squash", 1.0), 2), flash, round(v.get("lean", 0.0), 1))
+               round(squash, 2), flash, round(lean, 1))
         photo = self.stage.photo(img, tag)
         try:
             canvas.itemconfig(self.item, image=photo)

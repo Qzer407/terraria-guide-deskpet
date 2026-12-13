@@ -63,6 +63,29 @@ def dust(pet, n=5):
         })
 
 
+def hit_spark(pet, dx=0.0, n=7):
+    """挨打那一下：身上崩出几粒白/红的小碎点，朝被打的反方向飞。
+
+    原版挨打会飘一个伤害数字，桌宠没有血条，就让这几点代替「被打到了」的反馈。
+    位置取窗口里的躯干（立绘贴在窗口底边、高 = 窗口宽，躯干约在 0.42 身高处）。
+    """
+    w, h = pet._win_size()
+    side = -1.0 if dx >= 0 else 1.0          # 从哪边被打，就往另一边溅
+    cols = ("#ffffff", "#ffd9d0", "#c8483f")
+    for _ in range(n):
+        r = max(1, int(random.uniform(1.2, 2.4) * pet.ui))
+        x0 = w * 0.5 + random.uniform(-0.10, 0.10) * w
+        y0 = h - w * 0.42 + random.uniform(-0.10, 0.10) * w
+        item = pet.canvas.create_rectangle(x0 - r, y0 - r, x0 + r, y0 + r,
+                                           fill=random.choice(cols), width=0)
+        pet.particles.append({
+            "item": item, "photo": None, "x": x0, "y": y0, "r": r,
+            "vx": side * random.uniform(1.6, 4.2) * pet.zoom * 2,
+            "vy": -random.uniform(0.6, 2.2) * pet.zoom * 2,
+            "life": random.uniform(0.22, 0.40),
+        })
+
+
 # 原版 Sleeping Icon：32x18，斜排的 Zzz。图标是原样贴上去的，不调 alpha：
 # Tk 的画布只有色键没有透明混合，半透明会糊出一圈棕边，抖动又会闪，不如原像素干净。
 _SLEEP_SRC = None
