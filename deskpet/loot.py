@@ -148,6 +148,10 @@ class LootSystem:
 
     def tick_bob(self, t):
         """掉落物的呼吸式上下浮动，超时没捡就消失。"""
+        # 「正要去捡的那件」已经不在场上了（超时 / 被清掉 / 手动销毁）就立刻放下：
+        # 这个标记还留着的话，跟随鼠标会一直给它让路，人站着不动。
+        if self.target is not None and self.target not in self.dots:
+            self.target = None
         if not self.dots:
             return
         if t - self.tick_t < 0.1:

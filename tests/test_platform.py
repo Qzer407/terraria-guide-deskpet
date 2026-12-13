@@ -12,7 +12,7 @@ import sys
 import time
 from types import SimpleNamespace
 
-from harness import ROOT, check, check_true, close, finish, pet, pump  # noqa: E402
+from harness import ROOT, check, check_true, close, finish, info, pet, pump  # noqa: E402
 
 sys.path.insert(0, ROOT)
 

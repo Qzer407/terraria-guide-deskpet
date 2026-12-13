@@ -99,6 +99,9 @@ def main():
     check_true("新怪能挨箭打死", m.dead, "剩血 %d / %d" % (m.hp, demo.hp))
 
     loot0 = len(p.loot)
+    # 量「掉没掉」之前先把向导自己捡东西按暂停：它已经开始往硬币那头走了，
+    # 赶上这一秒就捡走，`len(p.loot)` 时 0 时 1 —— 全量跑的时候偶发一条红
+    p.next_loot_at = time.time() + 1e9
     _drive(p, demo.die_total + 0.3, shoot_tick)
     check_true("新怪死了会掉东西", len(p.loot) > loot0,
                "%d -> %d 件" % (loot0, len(p.loot)))

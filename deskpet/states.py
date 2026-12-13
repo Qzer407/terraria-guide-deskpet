@@ -89,8 +89,10 @@ def state_idle(pet, t, dt, ground_y):
     # 地上有东西就先捡东西，捡完了才轮到自己瞎逛。
     # 站在平台上也算：同一层掉的战利品凭什么不捡（以前 `not self.perch`
     # 把整个平台上的人都排除在外，打赢了钱就躺在脚边没人要）
+    # 跟随鼠标的也照样捡：跟随现在会让路给 `loot_sys.target`，
+    # 不然勾着跟随就永远不收钱，看着像捡东西又坏了。
     if (pet.loot and not pet.dragging and not fighting
-            and not pet.follow and not pet.takeover):
+            and not pet.takeover):
         pet.loot_sys.go()
     # 隔一阵子跳到前台窗口的标题栏上站一会儿（AUTO_PERCH 关着就只剩菜单手动触发）
     elif (AUTO_PERCH and time.time() > pet.next_perch and not pet.dragging

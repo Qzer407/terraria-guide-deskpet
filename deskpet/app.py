@@ -195,6 +195,7 @@ class DeskPet:
         self._down_queued = False    # 接管时按 S：从平台上下去
         self._click = None
         self._auto_walk = False      # 菜单点的散步 / 跑：接管时也让路，一动手就交还
+        self._follow_walk = False    # 这段走是跟鼠标走出来的：跟着走的下一帧还得认它
         self.hook = input_hook.InputHook(self._on_key, self._on_click)
 
         # ---- 随机场景（剧本）----
@@ -906,23 +907,35 @@ class DeskPet:
         if self.event.active:
             self.event.tick(t, dt)
 
+        # 走位标记（_fleeing）只在戏里算数。戏演完了它还挂着的话（那趟走被中途
+        # set_mode 打断过），下面跟随就会一直以为「他正忙着」，从此再也不跟。
+        if not (self.battle.active or self.event.active):
+            self._fleeing = False
+
         # ---- 跟随鼠标 ----
+        # 只在他**闲着**、或者正被跟随带起来走的时候才接管方向。
+        # 以前只排除了拖拽 / 平台 / 战斗，于是和「自己的事」撞车：宁芙那场戏每帧都在
+        # walk_to(她)，这里同一帧又改 target_x 指向鼠标，人就一边抖一边挪；
+        # 捡东西、走位（_fleeing）、散步（_auto_walk）也一样被抢。
+        # 现在把这些全当「他自己有事」，跟随让路，等回到 idle 再接着跟。
         # 三个坑都在这里：
         # 1) 不能每帧都 set_mode，一重置动画就永远停第一帧；
         # 2) 判断距离必须用「夹取之后」的目标 —— 鼠标贴屏幕边时原始目标够不着，
         #    gap 永远大于阈值，就会在 walk / idle 之间每帧来回切，看着就是原地抽；
         # 3) 走 / 跑切换要留迟滞，否则在阈值附近会一帧走一帧跑，腿抽筋。
-        # 站窗口 / 任务栏上也照样跟：以前这里排掉了 perch，于是任务栏成了平台之后，
-        # 人在上面点「跟随鼠标」纹丝不动，看着就像整个功能坏了。走到平台边沿时
-        # perch 自己会放手，人掉到下面那层再接着往鼠标那头走。
-        if (self.follow and not self.takeover and not self.dragging
-                and not self.battle.active and self.mode in ("idle", "walk", "run")):
+        # 站窗口 / 任务栏上也照样跟：走到平台边沿时 perch 自己会放手，
+        # 人掉到下面那层再接着往鼠标那头走。
+        busy = (self.battle.active or self.event.active or self._fleeing
+                or self._auto_walk or self.loot_sys.target is not None)
+        if (self.follow and not self.takeover and not self.dragging and not busy
+                and (self.mode == "idle" or self._follow_walk)):
             cx, cy = cursor_pos()
             vl, vt, vr, vb = virtual_screen()
             tx = max(0, min(cx - w / 2, vr - w))
             gap = abs(tx - self.x)
             # 起步门槛 / 停步门槛 / 走跑切换门槛，三档都乘 ui
             if gap < 10 * self.ui:
+                self._follow_walk = False
                 if self.mode != "idle":
                     self.set_mode("idle")
             elif gap > 60 * self.ui:
@@ -935,8 +948,11 @@ class DeskPet:
                     want = self.mode if self.mode in ("walk", "run") else "walk"
                 if self.mode != want:
                     self.set_mode(want)
+                self._follow_walk = True
                 self.target_x = tx
                 self.dir = 1 if tx - self.x > 0 else -1
+        else:
+            self._follow_walk = False
 
         # ---- 掉落物：浮动、超时清理、顺手捡 ----
         self.loot_sys.tick_bob(t)
