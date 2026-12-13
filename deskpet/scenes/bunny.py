@@ -18,7 +18,7 @@ import tkinter as tk
 from PIL import Image, ImageTk
 
 import deskpet.paths as paths
-from deskpet.win32 import KEY, make_click_through, virtual_screen
+from deskpet.win32 import KEY, make_click_through, place_below, virtual_screen
 
 SRC_W, SRC_H = 30, 28      # 原版 Bunny 一帧
 N_FRAMES = 7               # 跑跳循环
@@ -127,9 +127,10 @@ class Bunny:
             make_click_through(self.win.winfo_id())
         except Exception:
             pass
-        # 兔子在人后面：桌宠和它的 Z 序一样要排一次，不然会压住人
+        # 兔子在人后面：后建的 Toplevel 默认压在人身上，排一次 Z 序
         try:
             pet.root.lift()
+            place_below(self.win.winfo_id(), pet.root.winfo_id())
         except Exception:
             pass
 
