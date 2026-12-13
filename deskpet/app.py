@@ -48,6 +48,11 @@ __all__ = [
 PET_BASE = 64           # 画布基准（**游戏像素**）：56/0.875，和 art.BASE 同源
 HEADROOM = 26.667       # 角色上方留给粒子和气泡的空间（游戏像素 = 100/3.75）
 TAIL_ROOM = 0           # 底部留白
+# 挥斧时窗口临时加宽 / 加高（游戏像素）。立绘那 64x64 的一格只有左右各 12 格空，
+# 原版斧子 28 格长，绕握把抡到收势那帧必然出格 —— 原版是画在世界里不裁，
+# 桌面宠物只能把窗口临时撑开。身体位置不动，砍完就收回去。
+CHOP_PAD_X = 14
+CHOP_PAD_TOP = 10
 
 # 档位 = **世界缩放**：1.0 就是原版 100%（1 游戏像素 = 1 桌面像素，
 # 1920 宽的屏正好放 120 格，角色 56 桌面像素高）。
@@ -138,6 +143,8 @@ class DeskPet:
 
         self.scale_name = state.get("scale_name", "芝麻")
         self.zoom = SIZES.get(self.scale_name, 1.0) * self.ui
+        self.pad = 0            # 挥斧时窗口左右各撑开的像素（平时 0）
+        self.pad_top = 0        # 同上，往头顶多留的高度
 
         W, H = self._win_size()
         self.canvas = tk.Canvas(self.root, width=W, height=H, bg=KEY,
@@ -262,8 +269,12 @@ class DeskPet:
         return og.k(self.zoom)
 
     def _win_size(self):
-        w = int(PET_BASE * self.k)
+        w = int(PET_BASE * self.k) + 2 * self.pad
         return w, int((PET_BASE + HEADROOM) * self.k)
+
+    def art_size(self) -> int:
+        """立绘那一格的边长（不含挥斧留边）。"""
+        return int(PET_BASE * self.k)
 
     def _win_xy(self):
         return int(self.x), int(self.y)
@@ -845,6 +856,29 @@ class DeskPet:
         self.y = max(low, min(self.y, self.ground - 8))
         self.root.geometry(f"{w}x{h}+{int(self.x)}+{int(self.y)}")
 
+    def _set_pad(self, px: int, top: int = 0):
+        """挥斧留边改了就重开画布：立绘按新宽度重烘，窗口左右对称撑开。
+
+        self.x 一直是**窗口**左边，立绘在窗口里居中，所以窗口一撑宽就要把
+        x 往左挪同样的量，屏幕上的角色才站得住不乱跳。
+        """
+        px, top = int(px), int(top)
+        if px == self.pad and top == self.pad_top:
+            return
+        grew = px - self.pad
+        self.pad = px
+        self.pad_top = top
+        self.x -= grew
+        w, h = self._win_size()
+        self.canvas.config(width=w, height=h)
+        self.sprite.clips.clear()
+        if self.sprite.item is not None:
+            self.canvas.delete(self.sprite.item)
+            self.sprite.item = None
+            self.sprite.photo = None
+        self._place()
+        # 贴图在 _tick 末尾统一重画（这里不重复 draw，免得一帧烘两遍）
+
     def set_scale(self, name):
         actions.set_scale(self, name)
 
@@ -1080,6 +1114,12 @@ class DeskPet:
             self.mood += (target_mood - self.mood) * 0.06
 
         # ---- 绘制 ----
+        # 挥斧时窗口临时撑开，好让 1:1 的斧子整把甩得开；别的时候收回去。
+        # 放在绘制前：这一帧刚切进 chop 也能立刻撑开，不会第一下就削掉斧头。
+        if self.mode == "chop":
+            self._set_pad(int(round(CHOP_PAD_X * self.k)), int(round(CHOP_PAD_TOP * self.k)))
+        else:
+            self._set_pad(0, 0)
         self.sprite.draw(t)
 
         if self.particles:

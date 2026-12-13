@@ -137,7 +137,7 @@ CLIPS = {
     "attack": ([22], 1.0, False, pose_none),
     # 砍树：抬手(21) → 劈下(24) → 收势(22)，8fps 一斧子 0.375 秒；
     # 循环播，砍几下由 scenes/tree.py 的 CHOPS 管，播完那一刻树倒
-    "chop": (list(pet_art.CHOP_FRAMES), 8.0, True, pose_none),
+    "chop": (list(pet_art.CHOP_FRAMES), 10.0, True, pose_none),
     # 捡东西：伸手 → 抬 → 抓 → 收。飞行时长按 PICKUP_GRAB 那一帧倒推，
     # 所以「东西进手」和「手抬到位」是同一帧（改帧率/帧号见 loot.py 顶部常量）
     "pickup": (list(PICKUP_CLIP), PICKUP_FPS, False, pose_none),
@@ -174,21 +174,21 @@ class SpriteView:
     # ---------------- 烘焙 ---------------- #
     def bake(self, frame_index, pose):
         pet = self.pet
-        size = pet._win_size()[0]
+        size = pet.art_size()
         if pose.get("lie"):
             # 睡觉是「床 + 人」合成一张图，不走 render() 的站立构图
             img = pet_art.render_lie(form=pet.form, size=size,
                                      breath=pose.get("breath", 0.0))
         else:
             img = pet_art.render(form=pet.form, frame_index=frame_index,
-                                 size=size, **pose)
+                                 size=size, pad_x=pet.pad, pad_top=pet.pad_top, **pose)
         return ImageTk.PhotoImage(to_photo(img))
 
     def clip(self, mode):
         """取（必要时先烘焙）某个动作的一组帧。"""
         pet = self.pet
         right = pet.dir > 0          # 原版精灵朝左，向右走时镜像
-        key = ("clip", mode, pet.form, round(pet.zoom, 3), right)
+        key = ("clip", mode, pet.form, round(pet.zoom, 3), right, pet.pad, pet.pad_top)
         got = self.clips.get(key)
         if got is None:
             seq, fps, loop, poser = CLIPS[mode]

@@ -55,16 +55,22 @@ AXE_PATH = paths.COPPER_AXE
 TREE_PATH = paths.TREE
 
 AXE_SRC_H = 28          # 铜斧源图 32x28，和 56 高的立绘同一把尺子（1:1）
-# 三帧一挥：21 手举到头顶（抬手）、24 手劈到身前（落斧）、22 收回胸前（收势）。
-# 原版向导没有砍树动作，这三帧是整张表里手位唯一能连成「举—劈—收」的组合。
-CHOP_FRAMES = (21, 24, 22)
-# 每帧斧头怎么摆：(旋转角, 命中点x, 命中点y)。
-# 角是「斧子绕手柄转」的度数，正数往里劈；x/y 是斧图上挂在拳头上的那个点
-# （0.30, 0.62 落在柄尾偏上，握把的感觉）。这几个数是 5 倍放大逐个试出来的。
+# 斧子握在柄尾：图里斧柄从左下 (2,26) 斜到右上 (17,9)，刃在右上。
+# 拳头抓在柄的最后 8% 处，也就是 (0.16, 0.80) —— 比原来抓在柄中间那版
+# 少露半截柄在拳头外面，挥起来才像「人手一支斧」，而不是「斧子插在胸上」。
+AXE_GRIP = (0.16, 0.80)
+
+# 玩家挥斧：四帧，手位 21 → 22 → 23 → 24 一路往下走（0.379 → 0.560 → 0.625 → 0.692），
+# 斧头同时绕握把往下扫 145°，是一条连续的弧，不再是「举—劈—收」那种来回摆。
+# 帧位来自角色表本身，所以换任何皮肤（同一套 40x56x26 帧）挥出来都是同一套动作。
+CHOP_FRAMES = (21, 22, 23, 24)
+# 每帧斧子的旋转角（度，正 = 斧刃往身前压）。
+# 抬手那帧斧刃立在头顶前上方，落斧两帧扫过胸前，收势压到膝下。
 CHOP_AXE = {
-    21: (-30.0, 0.30, 0.62),
-    24: (35.0, 0.30, 0.62),
-    22: (10.0, 0.30, 0.62),
+    21: -5.0,
+    22: 50.0,
+    23: 100.0,
+    24: 140.0,
 }
 
 FORMS = {
@@ -164,11 +170,16 @@ def bow_image(h: int, flip: bool) -> Image.Image:
     return im
 
 
-_AXES: dict[tuple, Image.Image] = {}
+_AXES: dict[tuple, tuple] = {}
 
 
-def axe_image(h: int, flip: bool, angle: float = 0.0) -> Image.Image:
-    """原版铜斧（32x28）。斧刃在右上、柄往左下；角色朝左时镜像，让斧刃朝前。"""
+def axe_image(h: int, flip: bool, angle: float = 0.0) -> tuple[Image.Image, tuple]:
+    """原版铜斧（32x28）绕握把旋转，返回 (斧图, 斧图里握把的像素坐标)。
+
+    斧刃在右上、柄往左下。角色朝左（flip=False）时镜像，让斧刃朝前。
+    旋转必须绕握把而不是绕图心 —— 原来绕图心再按 bbox 比例挂到拳头上，
+    一转 40° 握把就从拳头上滑走半截柄，「斧子飘在胸口」就是这么来的。
+    """
     h = max(6, int(h))
     key = (h, flip, round(angle, 1))
     got = _AXES.get(key)
@@ -179,10 +190,16 @@ def axe_image(h: int, flip: bool, angle: float = 0.0) -> Image.Image:
     im = im.resize((max(3, int(round(im.width * k))), h), Image.NEAREST)
     if not flip:
         im = im.transpose(Image.FLIP_LEFT_RIGHT)
+    px, py = AXE_GRIP[0] * im.width, AXE_GRIP[1] * im.height
+    cx, cy = im.width / 2.0, im.height / 2.0
     if abs(angle) > 0.5:
         im = im.rotate(angle, resample=Image.NEAREST, expand=True)
-    _AXES[key] = im
-    return im
+    a = math.radians(angle)
+    dx, dy = px - cx, py - cy
+    grip = (dx * math.cos(a) + dy * math.sin(a) + im.width / 2.0,
+            -dx * math.sin(a) + dy * math.cos(a) + im.height / 2.0)
+    _AXES[key] = (im, grip)
+    return _AXES[key]
 
 
 _TREES: dict[int, Image.Image] = {}
@@ -215,10 +232,19 @@ def render(
     hold: bool = False,
     bow: bool = False,
     axe: bool = False,
+    pad_x: int = 0,
+    pad_top: int = 0,
     **legacy,
 ) -> Image.Image:
-    """把某一帧画成 size x size 的透明立绘（脚底对齐）。"""
+    """把某一帧画成 size x size 的透明立绘（脚底对齐）。
+
+    pad_x / pad_top 是给挥斧多留的画布（像素）：立绘那 64x64 的一格里塞不下
+    28 像素长的原版斧子，绕握把一抡就出格。砍树时窗口临时加宽这么些像素，
+    身体位置不变，斧子才有地方甩。
+    """
     size = int(max(24, size))
+    pad_x = max(0, int(pad_x))
+    pad_top = max(0, int(pad_top))
     src = frame(frame_index, form)
 
     body_h = size * 0.875          # 人物高度占比（窗口上方留气泡空间）
@@ -264,21 +290,30 @@ def render(
         by = max(0, min(by, size - bim.height))
         canvas.alpha_composite(bim, (bx, by))
 
+    if pad_x or pad_top:
+        # 只在挥斧时铺：身体留在原处（左右各加 pad_x、顶上多 pad_top）
+        big = Image.new("RGBA", (size + 2 * pad_x, size + pad_top), (0, 0, 0, 0))
+        big.alpha_composite(canvas, (pad_x, pad_top))
+        canvas = big
+
     if axe:
         # 铜斧同样是「道具和角色同一把像素尺子」：源图 32x28，56 高的立绘 ⇒ 28 高
         ah = max(8, int(round(AXE_SRC_H * (img.height / float(FH)))))
-        ang, fx, fy = CHOP_AXE.get(frame_index, (0.0, 0.30, 0.62))
-        aim = axe_image(ah, flip, ang)
+        ang = CHOP_AXE.get(frame_index, 0.0)
         hxn, hyn = hand_tip(frame_index)
         if flip:
             hxn = 1.0 - hxn
             ang = -ang
-            aim = axe_image(ah, flip, ang)
-        ax = int(round(hxn * size - aim.width * fx))
-        ay = int(round(hyn * size - aim.height * fy))
-        ax = max(0, min(ax, size - aim.width))
-        ay = max(0, min(ay, size - aim.height))
-        canvas.alpha_composite(aim, (ax, ay))
+        aim, (gx, gy) = axe_image(ah, flip, ang)
+        ax = int(round(hxn * size - gx)) + pad_x
+        ay = int(round(hyn * size - gy)) + pad_top
+        # 斧子可能伸出画布（留边之后不该再伸出去；万一伸了也不许夹坐标 ——
+        # 一夹就从拳头上滑走，那才是「斧子飘在胸口」的根源），照原坐标贴，裁掉就裁掉。
+        m = max(aim.width, aim.height)
+        layer = Image.new("RGBA", (canvas.width + 2 * m, canvas.height + 2 * m), (0, 0, 0, 0))
+        layer.alpha_composite(canvas, (m, m))
+        layer.alpha_composite(aim, (m + ax, m + ay))
+        canvas = layer.crop((m, m, m + canvas.width, m + canvas.height))
 
     return canvas
 
