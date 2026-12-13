@@ -26,14 +26,59 @@ def main():
     check("树站在人右边", p.chop.base_screen[0] > p.x + p._win_size()[0] * 0.5)
     check("树根踩在脚那条线上", abs(p.chop.base_screen[1] - p.stand_feet()) <= 2)
     tree_w, tree_h = p.chop.w, p.chop.h
-    check("树是原版 76x142 的比例", abs(tree_w / tree_h - 76 / 142.0) < 0.05,
+    check("树是原版 76x256（16 格高）的比例", abs(tree_w / tree_h - 76 / 256.0) < 0.02,
           "%dx%d" % (tree_w, tree_h))
+    check("树高按游戏像素是 16 格", abs(tree_h / p.k - chop.TREE_GAME_H) <= 2,
+          "%.1f 游戏像素 / %.2f 格" % (tree_h / p.k, tree_h / p.k / 16.0))
+    check("树窗的置顶状态跟着人（人没开就沉底）",
+          int(p.chop.win.attributes("-topmost")) == 0,
+          str(p.chop.win.attributes("-topmost")))
+    p.root.attributes("-topmost", True)
+    p.chop.restack()
+    check("人开了「总在最前」树也跟着置顶", int(p.chop.win.attributes("-topmost")) == 1)
+    p.root.attributes("-topmost", False)
+    p.chop.restack()
+    check("人一关树就退回底层", int(p.chop.win.attributes("-topmost")) == 0)
+
+    # 素材侧：树干往上接得严丝合缝，不许出现断层（否则高树中间会豁一条）
+    import deskpet.art as art
+    full = art.tree_art(chop.TREE_GAME_H, 1.0, 0)
+    check("游戏像素 1:1：16 格高、76 宽", full.size == (76, chop.TREE_GAME_H),
+          str(full.size))
+    px = full.load()
+    holes = [y for y in range(8, chop.TREE_GAME_H - 60)
+             if not any(px[x, y][3] > 0 and px[x, y][:3] != (0, 0, 0)
+                        for x in range(*art.TREE_TRUNK_X))]
+    check("树干从树冠到树根没有断层", not holes, "断在 y=%s" % holes[:5])
+
+    def trunk_solid(im):
+        p2 = im.load()
+        y = chop.TREE_GAME_H - art.TREE_HIT_UP
+        return sum(1 for x in range(*art.TREE_TRUNK_X) if p2[x, y][3] > 0)
+
+    s = [trunk_solid(art.tree_art(chop.TREE_GAME_H, 1.0, d)) for d in (0, 1, 2, 3)]
+    check("每一斧都咬得更深（口子一斧比一斧宽）",
+          s[0] > s[1] > s[2] > s[3], "实心像素 %s" % s)
+    check("三斧后树干被咬掉一半以上", s[3] <= s[0] * 0.5, "%d -> %d" % (s[0], s[3]))
+    im3 = art.tree_art(chop.TREE_GAME_H, 1.0, 3)
+    cracked = sum(1 for y in range(im3.height - art.TREE_HIT_UP - 28, im3.height)
+                  for x in range(30, 48) if im3.getpixel((x, y)) == art.TREE_CRACK)
+    check("砍痕往上崩出裂缝", cracked >= 8, "%d 像素" % cracked)
+    crack1 = sum(1 for y in range(im3.height - art.TREE_HIT_UP - 28, im3.height)
+                 for x in range(30, 48)
+                 if art.tree_art(chop.TREE_GAME_H, 1.0, 1).getpixel((x, y)) == art.TREE_CRACK)
+    check("裂缝一斧比一斧长", cracked > crack1 * 1.5, "%d vs %d" % (crack1, cracked))
 
     # ---- 1.5 第一斧咬进树干：崩木屑 ----
     pump(p, chop.HIT_AT + 0.06)
     n_chips = len(p.chop.chips)
     check("砍中会崩木屑", n_chips > 0, "%d 片" % n_chips)
     check("木屑是画在树那扇窗上", p.chop.canvas is not None)
+    check("第一斧树干上真的开了口子", p.chop.dmg == 1,
+          "dmg=%d" % p.chop.dmg)
+    check("换的是同一尺寸的受伤树",
+          p.chop.img.size == (p.chop.w, p.chop.h),
+          str(p.chop.img.size))
 
     # 抖动改成了「画布里横移」：抖一下要看得见，抖完必须归零，不能一斧一斧累积。
     # 这里自己给一个确定的抖动窗口，不去赌「正好停在命中那几帧」。

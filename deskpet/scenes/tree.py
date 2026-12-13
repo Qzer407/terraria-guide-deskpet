@@ -7,13 +7,14 @@
 以后加「钓鱼 / 挖矿」还得往 RULES 里塞假事件。
 
 树画在自己的小窗口上（和掉落物一个路数：透明色键 + 鼠标穿透），
-因为它 76x142 游戏像素、比桌宠窗口（64 宽）高出一大截，塞不进主画布。
+因为它 16 格高（76x256 游戏像素）、比桌宠窗口（64 宽）高出一大截，塞不进主画布。
 主画布上只画砍树的动作（`sprite.CLIPS["chop"]`），树在窗口外面。
 
 三条规矩（改了会难看，别乱动）：
 1. **树干贴着手**：树心离人身 23 游戏像素，斧头正好落在树干上，不是隔空砍。
 2. **倒树绕树根转**：旋转中心永远是 (树宽/2, 树高)，倒下去时树根钉在原地。
 3. **苹果从树干落点掉**：三颗落在树根附近，走原有掉落物流程（自己走过去捡）。
+4. **树在最底层**：树窗钉在 Z 序最下面（`HWND_BOTTOM`），人和斧子都在它前面。
 """
 from __future__ import annotations
 
@@ -26,7 +27,8 @@ from PIL import Image, ImageTk
 
 import deskpet.art as pet_art
 from deskpet import sfx
-from deskpet.win32 import KEY, make_click_through, place_below, virtual_screen
+from deskpet.win32 import (KEY, make_click_through, place_at_bottom,
+                           place_below, virtual_screen)
 
 # 一棵树砍几下倒
 CHOPS = 3
@@ -46,8 +48,10 @@ TREE_GAP = 23.0
 CHIP_BARK = ("#97714b", "#785537", "#3b2a1e")
 CHIP_LEAF = ("#197b3c", "#0c6123", "#22a851", "#0a4a1b")
 CHIP_N = 9
-# 树高（游戏像素）：原版这棵小树贴图就是 142 高、76 宽（4.75x8.9 格），1:1 直接用
-TREE_W, TREE_H = 76, 142
+# 树高（游戏像素）：原版森林树长成后 9~20 格，这里取 16 格 = 树的上限档
+# （wiki：多数树 9-20 格、长成要 16 格净空）。原生贴图只有 8.9 格（76x142），
+# 所以树干按原版那 8 行「纯树干」一节一节往上接，树冠大小不动 —— 原版高树就是这么长的。
+TREE_GAME_H = 256
 # 砍完掉几颗苹果
 APPLES = 3
 
@@ -73,7 +77,10 @@ class ChopTree:
         self.cw = self.ch = 0
         self._sig = None
         self.chips = []             # 崩出来的木屑 / 叶子
+        self.dmg = 0                # 已经咬进去几斧（0~3），决定树上裂口多深
         self._last_step = 0.0
+        self._top = None            # 树窗上一次的置顶状态（跟人走，别每帧重设）
+        self._stack_at = 0.0        # 下一次重排 Z 序的时刻
         self._pos = None            # 树窗上一次的整数坐标（没变就不发 geometry）
         self._jx = 0                # 立绘当前被抖开的横移量
 
@@ -83,10 +90,9 @@ class ChopTree:
         if self.active or pet.mode in ("drag", "sleep", "fall", "jump", "pinch"):
             return False
         k = pet.k
-        self.w = max(24, int(round(TREE_W * k)))
-        self.h = max(40, int(round(TREE_H * k)))
-        self.img = pet_art.tree_image(self.h)
-        self.w = self.img.width
+        self.img = pet_art.tree_art(TREE_GAME_H, k, 0)
+        self.w, self.h = self.img.size
+        self.dmg = 0
 
         wpet = pet._win_size()[0]
         feet = pet.stand_feet()
@@ -95,6 +101,8 @@ class ChopTree:
 
         # 树站在人右边：先朝向它，再进砍树动作
         pet.dir = 1
+        self._top = None
+        self._stack_at = 0.0
         self._open_window()
         self.active = True
         self.phase = "chop"
@@ -134,7 +142,6 @@ class ChopTree:
         self.ch = self.h + 12
         self.win = tk.Toplevel(pet.root)
         self.win.overrideredirect(True)
-        self.win.attributes("-topmost", True)
         self.win.config(bg=KEY)
         try:
             self.win.wm_attributes("-transparentcolor", KEY)
@@ -149,19 +156,28 @@ class ChopTree:
         self.restack()
 
     def restack(self):
-        """把人抬到树上面：斧子得压在树干前，不能被树盖住。"""
-        pet = self.pet
+        """树永远在人下面：人和斧子压着树，树压在别的东西后面。
+
+        以前是把人硬抬成置顶（顺手改了用户「总在最前」的设置）再压在树上面，
+        窗口一改尺寸、系统重排 Z 序，树又翻上去把人盖住。现在两头分开管：
+        · 人开了「总在最前」→ 树也跟着置顶，但插在人**后面一层**（同一层里排 Z 序）；
+        · 人没开 → 树直接钉到 `HWND_BOTTOM`，最底下那一层，谁都压得住它。
+        换句话说，树的置顶状态永远跟着人走，既不偷偷改人的设置，也不会自己冒头。
+        """
         if self.win is None:
             return
-        try:
-            pet.root.attributes("-topmost", True)
-            pet.root.lift()
-        except Exception:
-            pass
-        try:
+        pet = self.pet
+        top = bool(int(pet.root.attributes("-topmost") or 0))
+        if top != self._top:
+            self._top = top
+            try:
+                self.win.attributes("-topmost", top)
+            except Exception:
+                pass
+        if top:
             place_below(self.win.winfo_id(), pet.root.winfo_id())
-        except Exception:
-            pass
+        else:
+            place_at_bottom(self.win.winfo_id())
 
     def _mask(self):
         try:
@@ -177,9 +193,9 @@ class ChopTree:
             return
         k = self.pet.k
         pad = (self.cw - self.w) // 2
-        # 落点在树干上、大概胸口那么高；最后一斧多崩一点，树要倒了
-        cx = pad + self.w // 2 + self.w * 0.06
-        cy = self.h * 0.58
+        # 落点就是斧头咬的那个口子：树干左缘、离树根 45 游戏像素高的地方
+        cx = pad + self.w // 2 - 4.0 * k
+        cy = self.h - pet_art.TREE_HIT_UP * k
         n = CHIP_N * (2 if big else 1)
         for i in range(n):
             leaf = random.random() < (0.35 if not big else 0.6)
@@ -250,13 +266,13 @@ class ChopTree:
     def _paint(self, im: Image.Image, angle: float):
         """把树贴到窗口上：树根钉在 base_screen，按 angle 绕树根转。
 
-        签名里**只有角度**：挨斧子抖那 1 格改成在画布里横移（`_set_jitter`），
-        以前抖动进签名，一斧子要多合成两张 475x190 的整图，白花 30 ms。
+        签名 = 角度 + 已经挨了几斧：挨斧子抖那 1 格改成在画布里横移（`_set_jitter`），
+        抖动不进签名，不然一斧子要多合成两张整图，白花 30 ms。
         """
         if self.canvas is None:
             return
         # 树没动就别重画：站着不动的时候每帧都合成一张大图太费
-        sig = round(angle, 1)
+        sig = (round(angle, 1), int(getattr(self, "dmg", 0)))
         if sig == self._sig:
             return
         self._sig = sig
@@ -327,6 +343,9 @@ class ChopTree:
             into = el - done * SWING
             if into >= HIT_AT and self.hits <= done:
                 self.hits = done + 1
+                self.dmg = self.hits
+                # 树上真的开一个口子：每砍一斧都换一张「受伤」的树
+                self.img = pet_art.tree_art(TREE_GAME_H, pet.k, self.dmg)
                 self.shake_until = t + 0.09
                 self.shake_dir = -self.shake_dir
                 self._chips(self.hits >= CHOPS)
@@ -339,3 +358,8 @@ class ChopTree:
         self._paint(self.img, FALL_ANGLE * falloff)
         self._set_jitter(self._jitter_px())
         self._step_chips(t)
+        # 系统随时可能重排 Z 序（改窗口尺寸、别的窗口冒出来），每 0.35 秒补一次，
+        # 不然砍到一半树又翻到人上面去了
+        if t >= self._stack_at:
+            self._stack_at = t + 0.35
+            self.restack()

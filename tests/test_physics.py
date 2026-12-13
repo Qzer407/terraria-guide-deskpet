@@ -61,7 +61,9 @@ def main():
     # ---------- 2. 史莱姆抛物线 ----------
     p.takeover = True              # 关掉自动射箭，免得箭把它推走
     b = p.battle
-    b.start()
+    # 一定要点明 "slime"：不传的话按系统时钟挑怪，晚上会刷成僵尸，
+    # 僵尸是走路不是弹跳，这段抛物线就一条都采不到（以前就是这么偶发的）
+    b.start("slime")
     s = b.slime
     ground = p.y + p._win_size()[1]
     expect_peak = og.dist(45.0, zoom)          # -6 起跳 / 重力 0.4 => 45 游戏像素

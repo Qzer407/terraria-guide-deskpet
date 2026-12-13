@@ -259,8 +259,8 @@ def top_window_at(x, y):
 def place_below(hwnd: int, hwnd_above: int):
     """把 hwnd 插到 hwnd_above 下面一层（两个都是置顶窗口时也管用）。
 
-    砍树那棵树是独立的小窗口，建得比桌宠晚，Windows 就把它压在人上面 ——
-    斧子就钻到树背后去了。这里直接排一次 Z 序，别指望 lift() 抢得过。
+    兔子 / 掉落物是独立的小窗口，建得比桌宠晚，Windows 就把它压在人上面 ——
+    这里直接排一次 Z 序，别指望 lift() 抢得过。
     """
     try:
         u = ctypes.windll.user32
@@ -270,6 +270,24 @@ def place_below(hwnd: int, hwnd_above: int):
         below = root_of(hwnd) or hwnd
         above = root_of(hwnd_above) or hwnd_above
         u.SetWindowPos(below, above, 0, 0, 0, 0,
+                       SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
+    except Exception:
+        pass
+
+
+def place_at_bottom(hwnd: int):
+    """把 hwnd 扔到整个 Z 序的最底下（桌面之上、所有普通窗口之下）。
+
+    砍树那棵树就该在最下面：向导、斧子、兔子、掉的苹果都得压在它前面。
+    用 `HWND_BOTTOM` 直接钉底，比「压在谁下面」稳 —— 后建的窗口不会再翻上来。
+    """
+    try:
+        u = ctypes.windll.user32
+        SWP_NOSIZE = 0x0001
+        SWP_NOMOVE = 0x0002
+        SWP_NOACTIVATE = 0x0010
+        HWND_BOTTOM = 1
+        u.SetWindowPos(root_of(hwnd) or hwnd, HWND_BOTTOM, 0, 0, 0, 0,
                        SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
     except Exception:
         pass

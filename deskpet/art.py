@@ -285,19 +285,135 @@ def rod_tip(size: int, flip: bool, pad_x: int = 0, pad_top: int = 0,
     return (left + tx * im.width, top + ROD_TIP[1] * im.height)
 
 
-_TREES: dict[int, Image.Image] = {}
+_TREES: dict[tuple, Image.Image] = {}
+
+# 树干能安全往上接的那一段（原生图 76x142 里 y=64..71 只有树干、没有枝和根）
+TREE_REPEAT_Y = (64, 72)
+# 树干在原生图里是 1 格宽：x=30..45
+TREE_TRUNK_X = (30, 46)
+# 原生图的高度（游戏像素）
+TREE_NATIVE_H = 142
+# 斧头咬在树干上的高度（离树根多少游戏像素）
+TREE_HIT_UP = 45
+# 每一斧咬进去多深（占树干宽度的比例），越砍越深
+TREE_BITE = (0.0, 0.34, 0.58, 0.82)
+TREE_CRACK = (74, 52, 34, 255)      # 裂口/裂缝的暗褐色
+
+
+def _tall_tree(game_h: int) -> Image.Image:
+    """把原版小树（76x142，约 8.9 格）接成任意高度的原版树。
+
+    原版图里 y=64..71 这 8 行只有树干（x=30..45）、既没枝也没根，所以往上
+    重复这一段就够了 —— 游戏里高树本来就是这么长的：树冠不变、树干一节一节
+    往上摞。宽度不变（76），树冠大小不动，只是树干变长，这才像原版的高树。
+    """
+    src = Image.open(TREE_PATH).convert("RGBA")
+    if src.height != TREE_NATIVE_H:
+        src = src.resize((76, TREE_NATIVE_H), Image.NEAREST)
+    extra = max(0, int(game_h) - TREE_NATIVE_H)
+    if extra <= 0:
+        return src.crop((0, 0, 76, int(game_h)))
+
+    # 顺序：树冠 → 短树干 → 那两根小枝 → 接长的树干 → 树干下半截+根。
+    # 接长的这一段插在**小枝下面**：原版高树就是枝在上半截、下面一长条干净树干，
+    # 斧头正好砍在干净树干上，不会砍到枝。
+    head = src.crop((0, 0, 76, 112))        # 树冠 + 短树干 + 小枝
+    tail = src.crop((0, 112, 76, TREE_NATIVE_H))
+    rep = src.crop((0, TREE_REPEAT_Y[0], 76, TREE_REPEAT_Y[1]))
+    band = Image.new("RGBA", (76, extra), (0, 0, 0, 0))
+    y = 0
+    while y < extra:
+        band.alpha_composite(rep, (0, y))
+        y += rep.height
+    out = Image.new("RGBA", (76, TREE_NATIVE_H + extra), (0, 0, 0, 0))
+    out.alpha_composite(head, (0, 0))
+    out.alpha_composite(band, (0, head.height))
+    out.alpha_composite(tail, (0, head.height + extra))
+    return out
+
+
+def _bite(im: Image.Image, damage: int) -> Image.Image:
+    """在树干上开口子：第 1/2/3 斧越咬越深，再往上崩几道裂缝。
+
+    口子是从**左边**咬进去的三角形（斧头从人的方向抡过来），挖掉像素；
+    裂缝是从口子尖端往树干里钻的 1 像素锯齿线，越砍越长。
+    """
+    depth_ratio = TREE_BITE[min(damage, len(TREE_BITE) - 1)]
+    if depth_ratio <= 0.0:
+        return im
+    out = im.copy()
+    px = out.load()
+    w, h = out.size
+    y_hit = max(6, h - TREE_HIT_UP)
+    x0, x1 = TREE_TRUNK_X
+    x0, x1 = max(0, x0), min(w, x1)
+    tw = max(4, x1 - x0)
+    depth = int(round(tw * depth_ratio))
+    half = 5 + damage                       # 口子高度：10 / 12 / 14 像素的一半
+    for dy in range(-half, half + 1):
+        y = y_hit + dy
+        if not (0 <= y < h):
+            continue
+        # 每一行都从**这一行树干的真左缘**下口：树皮有描边、还带一点弧度，
+        # 写死 x0 会在树皮外圈留下一根毛刺（看起来像树被挖穿了但边还在）
+        xl = None
+        for x in range(max(0, x0 - 6), x1):
+            if px[x, y][3] > 0:
+                xl = x
+                break
+        if xl is None:
+            continue
+        frac = 1.0 - abs(dy) / float(half + 1)
+        cut = int(round(depth * frac))
+        for x in range(xl, min(w, xl + cut)):
+            px[x, y] = (0, 0, 0, 0)
+    # 裂缝：从口子最深处往上劈，1 像素锯齿线，越砍越长（只走树干，不划到枝上）
+    crack_len = 4 + damage * 5
+    x = min(x1 - 1, x0 + depth)
+    y = y_hit
+    for i in range(crack_len):
+        y -= 1
+        if i % 3 == 1:
+            x += 1
+        elif i % 5 == 3:
+            x -= 1
+        x = max(x0, min(x1 - 1, x))
+        if not (0 <= y < h and px[x, y][3] > 0):
+            break
+        px[x, y] = TREE_CRACK
+        if i % 4 == 1 and y - 1 >= 0 and px[x, y - 1][3] > 0:
+            px[x, y - 1] = TREE_CRACK
+    return out
+
+
+def tree_art(game_h: int, k: float = 1.0, damage: int = 0) -> Image.Image:
+    """原版树，按游戏像素 1:1 画：`game_h` 是想要的游戏像素高度（16 格 = 256）。
+
+    先按游戏像素接好、开口子，最后一次性按 k 最近邻放大到桌面像素 ——
+    顺序换过来（先放大再开口子）裂口边缘就会糊。
+    """
+    game_h = max(TREE_NATIVE_H // 2, int(game_h))
+    key = (game_h, int(damage))
+    got = _TREES.get(key)
+    if got is not None:
+        im = got
+    else:
+        im = _bite(_tall_tree(game_h), int(damage))
+        _TREES[key] = im
+    if abs(k - 1.0) < 1e-6:
+        return im
+    size = (max(6, int(round(im.width * k))), max(8, int(round(im.height * k))))
+    return im.resize(size, Image.NEAREST)
 
 
 def tree_image(h: int) -> Image.Image:
-    """原版森林树（88x430 整棵），按高度最近邻放大 —— 树干是 2 格宽、约 27 格高。"""
+    """老接口：按桌面像素高度直接给图（不带开口子），留着给测试和预览用。"""
     h = max(24, int(h))
-    got = _TREES.get(h)
+    got = _TREES.get(("h", h))
     if got is not None:
         return got
-    im = Image.open(TREE_PATH).convert("RGBA")
-    k = h / float(im.height)
-    im = im.resize((max(6, int(round(im.width * k))), h), Image.NEAREST)
-    _TREES[h] = im
+    im = _tall_tree(h)
+    _TREES[("h", h)] = im
     return im
 
 
