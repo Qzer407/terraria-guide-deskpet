@@ -47,6 +47,7 @@ def save(pet):
         "ores": int(getattr(pet, "ores", 0)),
         "sound_on": bool(getattr(pet, "sound_on", True)),
         "lie_sink": round(float(getattr(pet_art, "LIE_SINK", 3.2)), 2),
+        "zzz_dx": round(float(pet.state.get("zzz_dx", 0.0)), 2),
     }
     try:
         os.makedirs(CONFIG_DIR, exist_ok=True)

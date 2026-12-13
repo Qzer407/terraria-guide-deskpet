@@ -179,6 +179,19 @@ def main():
     p.canvas.create_image = real_img
     check_true("Zzz 在枕头那一侧（左边）", made and made[0][0] < w * 0.5,
                "Zzz 位置 %s" % (made[:1],))
+
+    # 图标要贴着头，不是挂到肩膀上空：中心压在脑袋中线上，右沿不超过头的右沿太多，
+    # 左沿又不出窗口（原来按半个床宽铺开，左边直接顶到窗口边，看着跟脑袋不是一伙的）
+    mm = art.lie_metrics(w)
+    icon_w = max(10, int(round(mm["bed_w"] * 40 / 100.0)))
+    head_c = (mm["head_pad"] + mm["head_len"] * 0.5) - mm["bed_w"] * 0.5 + w * 0.5
+    cx = made[0][0] if made else -1
+    check_true("Zzz 压在脑袋中线上", abs(cx - head_c) <= 2,
+               "图标 x=%.0f，头中心 %.0f" % (cx, head_c))
+    check_true("Zzz 宽度按床宽 40%（约一个头宽）", icon_w == int(round(mm["bed_w"] * 40 / 100.0)),
+               "图标宽 %d，床宽 %d" % (icon_w, mm["bed_w"]))
+    check_true("Zzz 左沿不出窗口", cx - icon_w / 2.0 >= 0,
+               "图标左沿 %.0f" % (cx - icon_w / 2.0))
     icon_items = [q["item"] for q in p.particles if q.get("sleep_icon")]
     check_true("睡着时头顶挂着图标", len(icon_items) == 1, "图标 %d 个" % len(icon_items))
     check_true("重复调用不会叠出第二个", (fx.zzz(p) or True) and

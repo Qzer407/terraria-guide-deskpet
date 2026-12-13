@@ -178,14 +178,16 @@ def zzz(pet):
             return
     w, h = pet._win_size()
     m = pet_art.lie_metrics(w)
-    # 原版 Sleeping Icon 就是 32x18、正好半个床宽（床 64），这里照抄 50%，
-    # 不再按「读得清」另调 —— 尺寸一律以原版贴图为准。
-    width = max(10, int(round(m["bed_w"] * 50 / 100.0)))
+    # 原版 Sleeping Icon 是 32x18（斜排三个 Z）。原来按「半个床宽」放大到 40 像素，
+    # 结果整个压在枕头那一头、左边贴着窗口边，看着跟脑袋不是一伙的；缩到床宽 40%
+    # （约 32 像素）正好跟头的宽度相当，贴着头顶挂。
+    width = max(10, int(round(m["bed_w"] * 40 / 100.0)))
     img = _sleep_image(width)
     photo = ImageTk.PhotoImage(pet._to_photo(img))
-    # 头顶位置按躺姿几何算（床头朝左）：脑袋中心 = 床头 + 帧顶透明边 + 半个头
-    head_cx = (w * 0.5 - m["bed_w"] * 0.5 + m["head_pad"]
-               + m["head_len"] * 0.5 + m["unit"] * 2)
+    # 水平位置对「头」而不对「整张床」：床头 + 帧顶透明边 + 半个头，图标的中心就压在
+    # 脑袋正上方（以前额外又往右推了 2 个游戏像素，等于挂到了肩膀上空）。
+    head_cx = (w * 0.5 - m["bed_w"] * 0.5 + m["head_pad"] + m["head_len"] * 0.5
+               + float(getattr(pet, "state", {}).get("zzz_dx", 0.0)) * m["unit"])
     y = h - m["surface"] - m["body_t"] - img.height / 2.0 - m["unit"]
     item = pet.canvas.create_image(head_cx, y, image=photo, anchor="center")
     pet.particles.append({

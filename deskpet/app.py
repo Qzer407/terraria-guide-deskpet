@@ -893,6 +893,30 @@ class DeskPet:
         if hasattr(self, "sprite"):
             self.sprite.clips.clear()
 
+    def nudge_zzz(self, delta: float):
+        """Zzz 图标左右挪 `delta` 个游戏像素（正数往床尾那边，即往右）。"""
+        want = max(-8.0, min(8.0, round(float(self.state.get("zzz_dx", 0.0)) + delta, 2)))
+        self.state["zzz_dx"] = want
+        self._drop_sleep_icon()
+        if self.mode == "sleep":
+            self.spawn_zzz()
+
+    def reset_zzz(self):
+        self.state["zzz_dx"] = 0.0
+        self._drop_sleep_icon()
+        if self.mode == "sleep":
+            self.spawn_zzz()
+
+    def _drop_sleep_icon(self):
+        """摘掉头顶那个 Zzz（不用等它自己到寿命）。"""
+        for q in list(self.particles):
+            if q.get("sleep_icon"):
+                try:
+                    self.canvas.delete(q["item"])
+                except Exception:
+                    pass
+                self.particles.remove(q)
+
     def show_status(self):
         actions.show_status(self)
 

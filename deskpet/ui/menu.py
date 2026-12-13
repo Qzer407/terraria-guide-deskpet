@@ -108,6 +108,9 @@ def build_menu(pet):
     cfg.add_command(label="睡姿下移", command=lambda: pet.nudge_lie(0.8))
     cfg.add_command(label="睡姿上移", command=lambda: pet.nudge_lie(-0.8))
     cfg.add_command(label="睡姿复位", command=pet.reset_lie)
+    cfg.add_command(label="Zzz 右移", command=lambda: pet.nudge_zzz(1.0))
+    cfg.add_command(label="Zzz 左移", command=lambda: pet.nudge_zzz(-1.0))
+    cfg.add_command(label="Zzz 复位", command=pet.reset_zzz)
 
     pet.menu.add_separator()
     pet.menu.add_command(label="看看状态", command=pet.show_status)
