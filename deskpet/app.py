@@ -146,6 +146,9 @@ class DeskPet:
 
         self.scale_name = state.get("scale_name", "芝麻")
         self.zoom = SIZES.get(self.scale_name, 1.0) * self.ui
+        # 躺下时整个人往被子里压多少（游戏像素）。右键「设置 → 睡姿上下」现场调，
+        # 调一次记一次，下次启动照上次的来（每个人的床、缩放看着不一样）。
+        pet_art.LIE_SINK = float(state.get("lie_sink", pet_art.LIE_SINK))
         self.pad = 0            # 挥斧时窗口左右各撑开的像素（平时 0）
         self.pad_top = 0        # 同上，往头顶多留的高度
 
@@ -874,6 +877,21 @@ class DeskPet:
 
     def wake(self, reason=""):
         return actions.wake(self, reason)
+
+    def nudge_lie(self, delta: float):
+        """躺姿整体上/下挪 `delta` 个游戏像素，立刻生效并记住。"""
+        want = max(-6.0, min(12.0, round(pet_art.LIE_SINK + delta, 2)))
+        pet_art.LIE_SINK = want
+        self.state["lie_sink"] = want
+        if hasattr(self, "sprite"):
+            self.sprite.clips.clear()      # 缓存里是旧位置的图，清掉重烘
+
+    def reset_lie(self):
+        """躺姿回到默认那条线。"""
+        pet_art.LIE_SINK = pet_art.LIE_SINK_DEFAULT
+        self.state["lie_sink"] = pet_art.LIE_SINK
+        if hasattr(self, "sprite"):
+            self.sprite.clips.clear()
 
     def show_status(self):
         actions.show_status(self)

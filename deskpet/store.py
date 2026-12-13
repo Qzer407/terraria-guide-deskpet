@@ -13,6 +13,7 @@ import json
 import os
 import time
 
+import deskpet.art as pet_art
 from deskpet.paths import CONFIG_DIR, CONFIG_PATH
 
 
@@ -45,6 +46,7 @@ def save(pet):
         "stones": int(getattr(pet, "stones", 0)),
         "ores": int(getattr(pet, "ores", 0)),
         "sound_on": bool(getattr(pet, "sound_on", True)),
+        "lie_sink": round(float(getattr(pet_art, "LIE_SINK", 3.2)), 2),
     }
     try:
         os.makedirs(CONFIG_DIR, exist_ok=True)

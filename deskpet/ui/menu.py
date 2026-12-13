@@ -103,6 +103,11 @@ def build_menu(pet):
     pet.autostart_var = tk.BooleanVar(value=os.path.exists(AUTOSTART_VBS))
     cfg.add_checkbutton(label="开机自启", variable=pet.autostart_var,
                         command=pet._toggle_autostart)
+    # 躺下时人贴着被子那条线的高低看屏幕缩放，各人眼里不一样，留个现场微调
+    cfg.add_separator()
+    cfg.add_command(label="睡姿下移", command=lambda: pet.nudge_lie(0.8))
+    cfg.add_command(label="睡姿上移", command=lambda: pet.nudge_lie(-0.8))
+    cfg.add_command(label="睡姿复位", command=pet.reset_lie)
 
     pet.menu.add_separator()
     pet.menu.add_command(label="看看状态", command=pet.show_status)

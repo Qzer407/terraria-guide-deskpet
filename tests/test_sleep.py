@@ -140,6 +140,27 @@ def main():
     check_true("躺着是闭着眼（眼白没了）", awake_white >= 4 and asleep_white == 0,
                "睁眼白 %d 像素 / 闭眼白 %d 像素" % (awake_white, asleep_white))
 
+    # 但闭眼不能是「一沾床就断电」：刚躺下先睁着眼，过一会儿才合上眼皮
+    open_lie = art.render_lie(size=78, with_bed=False, closed=False)
+    shut_lie = art.render_lie(size=78, with_bed=False, closed=True)
+    check_true("刚躺下还睁着眼", whites(open_lie) > 0,
+               "睁眼白 %d 像素" % whites(open_lie))
+    check_true("合上眼皮后眼白消失", whites(shut_lie) == 0,
+               "闭眼白 %d 像素" % whites(shut_lie))
+
+    # 精灵层：clip("sleep") 头一秒烘睁眼那套，过了 SLEEP_EYES 秒才换成闭眼那套
+    from deskpet import sprite as spmod
+    p.sleep()
+    p.sprite.clip("sleep")
+    early = [k[-1] for k in p.sprite.clips if k[1] == "sleep"]
+    check_true("刚躺下烘的是睁眼帧", bool(early) and all(s == "睁眼" for s in early),
+               "缓存键尾 %s" % (early,))
+    p.mode_t0 -= spmod.SLEEP_EYES + 0.5
+    p.sprite.clip("sleep")
+    late = [k[-1] for k in p.sprite.clips if k[1] == "sleep"]
+    check_true("过一会儿换成闭眼帧", "闭眼" in late, "缓存键尾 %s" % (late,))
+    p.wake("test")
+
     # 三种配色都能躺，不能只有 ash 有床
     forms_ok = all(art.render_lie(form=f, size=78).getbbox() is not None
                    for f in art.FORM_ORDER)

@@ -36,6 +36,11 @@ def pose_sleep(i, n):
     return dict(lie=True, breath=-0.8 * math.sin(ph))
 
 
+# 躺下多久之后才闭眼（秒）。刚躺下先睁着眼，隔一会儿眼皮才合上 —— 直接闭眼
+# 看着像「一沾床就断电」，没有入睡的过程。
+SLEEP_EYES = 1.6
+
+
 def pose_curl(i, n):
     ph = 2 * math.pi * i / n
     return dict(curl=1.0, squash=0.88 + 0.035 * math.sin(2 * ph))
@@ -187,7 +192,8 @@ class SpriteView:
         if pose.get("lie"):
             # 睡觉是「床 + 人」合成一张图，不走 render() 的站立构图
             img = pet_art.render_lie(form=pet.form, size=size,
-                                     breath=pose.get("breath", 0.0))
+                                     breath=pose.get("breath", 0.0),
+                                     closed=pose.get("closed", True))
         else:
             img = pet_art.render(form=pet.form, frame_index=frame_index,
                                  size=size, pad_x=pet.pad, pad_top=pet.pad_top, **pose)
@@ -198,6 +204,12 @@ class SpriteView:
         pet = self.pet
         right = pet.dir > 0          # 原版精灵朝左，向右走时镜像
         key = ("clip", mode, pet.form, round(pet.zoom, 3), right, pet.pad, pet.pad_top)
+        closed = True
+        if mode == "sleep":
+            # 躺下之后先睁着眼缓一会儿，过一两秒才真的闭眼（人睡着总要有个过程）。
+            # 睁眼 / 闭眼两套图分开缓存，切换那一刻多烘一次（十来毫秒），之后不再重烘。
+            closed = (time.perf_counter() - pet.mode_t0) >= SLEEP_EYES
+            key = key + ("闭眼" if closed else "睁眼",)
         got = self.clips.get(key)
         if got is None:
             seq, fps, loop, poser = CLIPS[mode]
@@ -205,6 +217,8 @@ class SpriteView:
             for i, idx in enumerate(seq):
                 pose = dict(flip=right)
                 pose.update(poser(i, len(seq)))
+                if mode == "sleep":
+                    pose["closed"] = closed
                 if "lean_away" in pose:
                     # 「往后仰」是相对朝向说的：朝右时整帧已经镜像过，
                     # 屏幕上的角度得反过来，不然会往攻击者怀里倒
