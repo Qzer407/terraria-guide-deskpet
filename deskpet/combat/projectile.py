@@ -83,6 +83,9 @@ class Arrows:
         self.stage = stage
         self.pet = pet
         self.arrows: list[dict] = []
+        #: 场景把自己的粒子系统挂进来（血点、烟、gore 都跑在它上面）。
+        #: 兔子被射死时要用它冒烟，所以跟着箭走——箭一定在场景里，粒子一定在。
+        self.particles = None
 
     # ---------------- 发射 ---------------- #
     def _length(self) -> int:
@@ -137,6 +140,15 @@ class Arrows:
         canvas = self.stage.canvas
         if canvas is None:
             return
+        # 兔子也会挨箭。箭在屏幕坐标上飞，兔子是独立窗口、也在屏幕坐标上 ——
+        # 天然对得上，不用换算。场景各自组 targets 表（史莱姆 / 宁芙各一份），
+        # 统一在这里补上，省得每加一场戏都要记得手动加兔子。
+        bunny = getattr(self.pet, "bunny", None)
+        if (bunny is not None and getattr(bunny, "active", False)
+                and not getattr(bunny, "dying", False)):
+            # 顺手把粒子系统塞给它：兔子死在哪儿就往哪儿冒烟，走同一层画布
+            bunny.fx = self.particles
+            targets = tuple(targets) + (bunny,)
         grav = og.acc(og.ARROW_G, self.pet.zoom)
         vl, vt, vw, vh = self.stage.vl, self.stage.vt, self.stage.vw, self.stage.vh
         keep = []
@@ -151,11 +163,15 @@ class Arrows:
             for _ in range(steps):
                 a["x"] += dx / steps
                 a["y"] += dy / steps
-                for t in targets:
-                    if getattr(t, "team", "mob") == a.get("team", "guide"):
+                for tg in targets:
+                    if getattr(tg, "team", "mob") == a.get("team", "guide"):
                         continue
-                    if t.hit_test(a["x"], a["y"]):
-                        hit = t
+                    # 有的目标只挨特定阵营的箭（兔子只挨向导的箭）
+                    acc = getattr(tg, "accepts", None)
+                    if acc is not None and not acc(a.get("team", "guide")):
+                        continue
+                    if tg.hit_test(a["x"], a["y"]):
+                        hit = tg
                         break
                 if hit is not None:
                     break

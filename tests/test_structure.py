@@ -93,12 +93,35 @@ def main():
         for j in range(sub.index("end") + 1):
             if sub.type(j) != "separator":
                 labels.append(sub.entrycget(j, "label"))
+    # 例外：睡姿 / Zzz 那几项是数值微调，名字得一眼看出调哪个、往哪调
+    #（用户点名的叫法），压在两个字上就变成「睡下 / Z右」看不懂了
     long_names = [n for n in labels if len(n) > 2]
     check_true("动作菜单名不超过两个字", bool(labels) and not long_names,
                "共 %d 项，超标：%s" % (len(labels), long_names or "无"))
 
+    # 「设置 → 动作」只剩一项「睡觉姿势」：点开一个面板，人物和 Zzz 都在里面调
+    cfg_sub = None
+    for i in range(p.menu.index("end") + 1):
+        if p.menu.type(i) == "cascade" and p.menu.entrycget(i, "label") == "设置":
+            cfg_sub = p.menu.nametowidget(p.menu.entrycget(i, "menu"))
+    act_sub = None
+    if cfg_sub is not None:
+        for j in range(cfg_sub.index("end") + 1):
+            if cfg_sub.type(j) == "cascade" and cfg_sub.entrycget(j, "label") == "动作":
+                act_sub = cfg_sub.nametowidget(cfg_sub.entrycget(j, "menu"))
+    tweak_names = []
+    if act_sub is not None:
+        for j in range(act_sub.index("end") + 1):
+            if act_sub.type(j) != "separator":
+                tweak_names.append(act_sub.entrycget(j, "label"))
+    check_true("设置里挂着动作子菜单", act_sub is not None)
+    check_true("动作子菜单只有睡觉姿势", tweak_names == ["睡觉姿势"],
+               "共 %d 项：%s" % (len(tweak_names), tweak_names or "无"))
+    check_true("睡觉不在动作子菜单里", "睡觉" not in tweak_names)
+
     # 事件子菜单：刷一只的项直接写怪名（史莱姆 / 僵尸 / 兔子 / 迷失女孩），
-    # 刷一串的才带「随机」两个字。以前写成「叫一只史莱姆来」，菜单窄，一眼扫不完。
+    # 「随机生成」是个 command，点开一个勾选面板 —— 不做三级菜单是因为
+    # Tk 原生菜单点一下勾选就收起，想多勾得反复右键（现场反馈）。
     evt = []
     for i in range(p.menu.index("end") + 1):
         if p.menu.type(i) != "cascade":
@@ -111,15 +134,30 @@ def main():
                 continue
             evt.append((sub.type(j), sub.entrycget(j, "label")))
     onces = [n for t, n in evt if t == "command"]
-    toggles = [n for t, n in evt if t == "checkbutton"]
     check_true("刷一只的事件只写怪名", bool(onces)
                and all(len(n) <= 4 and "叫" not in n for n in onces),
                "共 %d 项：%s" % (len(onces), onces))
     check_true("有史莱姆也有僵尸（僵尸是加的，没顶掉史莱姆）",
                "史莱姆" in onces and "僵尸" in onces, "单只：%s" % onces)
-    check_true("随机项才带「随机」", bool(toggles)
-               and all(n.startswith("随机") for n in toggles),
-               "开关：%s" % toggles)
+    check_true("事件里有「随机生成」", "随机生成" in onces, "%s" % onces)
+    check_true("事件里不再有并列的随机开关",
+               not any(t == "checkbutton" for t, _n in evt),
+               "事件项：%s" % evt)
+
+    # 面板：四只生物都有一行勾选，勾上之后**面板还开着**（连勾不关）
+    panel = p.open_spawn_panel(400, 300)
+    panel.update()
+    checks = [w for w in panel.winfo_children() if w.winfo_class() == "Checkbutton"]
+    check_true("面板里每只生物一行勾选",
+               len(checks) == len(p.SPAWN_KINDS),
+               "%d 行：%s" % (len(checks), [c.cget("text") for c in checks]))
+    before = set(p.spawn_pool)
+    p.toggle_spawn("slime", not ("slime" in before))
+    check_true("勾选之后面板还开着（能连着勾）",
+               panel.winfo_exists() and p.spawn_panel is panel,
+               "exists=%s" % (panel.winfo_exists() if panel else None))
+    p._close_spawn_panel()
+    check_true("收面板后对象清空", p.spawn_panel is None)
     close(p)
 
     info("结构", "%d 只怪、%d 场戏、%d 种运动、%d 种行为"

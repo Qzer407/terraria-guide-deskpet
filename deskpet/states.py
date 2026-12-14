@@ -18,6 +18,7 @@ import random
 import time
 
 import deskpet.config as og
+import deskpet.fx as fx
 import deskpet.input_hook as input_hook
 from deskpet.body import fall_step, is_airborne, jump_step
 from deskpet.win32 import virtual_screen
@@ -194,7 +195,9 @@ def state_timed(pet, t, dt, ground_y):
     m = pet.mode
     if pet.mode_until and t > pet.mode_until:
         pet.set_mode("idle")
-    elif m == "sleep" and random.random() < 0.06:
+    elif m == "sleep" and t - pet.mode_t0 > fx.ZZZ_DELAY:
+        # 不再是每帧掷骰子：闭眼躺稳 ZZZ_DELAY 秒之后才飘 Zzz，
+        # 然后一直挂着（fx.zzz 自己会去重，重复调只是空转）
         pet.spawn_zzz()
     elif m == "eat":
         pet._sync_food(t)

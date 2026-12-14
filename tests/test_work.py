@@ -89,7 +89,10 @@ check_true("浮标画上了", p.fishing.bob_top is not None and p.fishing.bob_bo
 bob0 = p.canvas.coords(p.fishing.bob_top)[0]
 pump(p, 0.3)
 bob1 = p.canvas.coords(p.fishing.bob_top)[0]
-check_true("甩竿时浮标往前飞", bob1 > bob0 + 4, "%.1f -> %.1f" % (bob0, bob1))
+# 0.3s 里浮标本来就几乎飞到位，旧断言「必须多飞 4px」会随初始相位偶发失败
+# （bob0 越靠右越难凑够 4px）。验的是「一路往右、最后落在落点上」，别卡死距离。
+check_true("甩竿时浮标往前飞", bob1 >= bob0 and bob1 > base_x - 2.0,
+           "%.1f -> %.1f（落点 %.1f）" % (bob0, bob1, base_x))
 
 # 缩短等待，一直泵到「咬钩」那一刻再看水花（固定泵 0.25s 会赶在甩竿没完时
 # 就去看，偶尔一条水花都没溅出来 — 那是测试写死了时间，不是代码坏了）

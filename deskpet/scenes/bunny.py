@@ -1,9 +1,14 @@
 # -*- coding: utf-8 -*-
 """兔子：桌面上溜达的原版小动物（Bunny）。
 
-它不打架、不掉东西，就是「活的背景」：在地上跳着走，人一靠近就跑开，
+它不主动打架，就是「活的背景」：在地上跳着走，人一靠近就跑开，
 待够了就跳出屏幕。原版素材 30x28 一帧、横排 7 帧的跑跳循环，
 按 1:1 像素尺子贴（和角色、史莱姆同一把尺子）。
+
+**它现在也会挨箭**：向导在打架时射偏 / 兔子挡在弹道上，兔子会被打中。
+原版 Bunny 只有 5 HP、木箭 5 伤 —— 一箭就死（[wiki] Bunny / [wiki] Wooden Arrow）。
+死的时候闪白一下、**噗地散成一团白烟加几块肉色碎屑**（原版小动物被击杀就是这个手感），
+然后原地消失，**不掉东西**。
 
 窗口只有兔子那么大，每一跳直接搬窗口 —— 和掉落物、树是同一套做法，
 比开一块大画布省事，也不用管透明区域的命中。
@@ -18,6 +23,7 @@ import tkinter as tk
 from PIL import Image, ImageTk
 
 import deskpet.paths as paths
+from deskpet import sfx
 from deskpet.win32 import KEY, make_click_through, place_below, virtual_screen
 
 SRC_W, SRC_H = 30, 28      # 原版 Bunny 一帧
@@ -29,6 +35,15 @@ REST = (0.35, 1.1)         # 落地后歇多久
 FLEE_REACH = 96.0          # 人离这么近就逃（游戏像素）
 LIFE = (22.0, 40.0)        # 待多久自己走掉（秒）
 FLEE_LIFE = (6.0, 10.0)    # 被赶来赶去时缩到这么长，别赖着不走
+
+# 挨箭：[wiki] Bunny 5 HP、木箭 5 伤 → 一箭死。
+# 桌面的「血量」口径按箭数算（史莱姆 4 箭、宁芙 10 箭），这里就是 1。
+BUNNY_HITS = 1
+HIT_FLASH = 0.16           # 挨打闪白多久
+DIE_TIME = 0.15            # 挨打就冒烟，本体再白闪一下就走（别拖成 0.2s，像卡了一下）
+# 原版兔兔**不掉钱**（Wiki 统计表的 Coins 是 No coins，只有金兔等变体才值钱），
+# 所以这里默认不掉落。想让它掉就写 "coin"，走既有掉落回路不用改别处。
+DROP_KIND = None
 
 _FRAMES: dict[int, list] = {}
 
@@ -49,7 +64,11 @@ def frames(w: int, h: int) -> list[Image.Image]:
 
 
 class Bunny:
-    """对外只暴露 active / start / stop / tick。"""
+    """对外暴露 active / start / stop / tick，外加挨箭要用的 hit_test / on_hit。"""
+
+    #: 箭按 team 过滤：向导的箭（team="guide"）才打兔子，怪的箭不打小动物。
+    #: 名字别用 "mob"，否则会被向导的箭当成敌人 —— 那就不是误伤了。
+    team = "bunny"
 
     def __init__(self, pet):
         self.pet = pet
@@ -71,6 +90,14 @@ class Bunny:
         self.hop_to = 0.0
         self.deadline = 0.0
         self.leaving = False
+        # 挨箭
+        self.hp = BUNNY_HITS
+        self.flash_until = 0.0       # 闪白到什么时候（perf_counter 钟）
+        self.dying = False
+        self.die_t0 = 0.0
+        self.fx = None               # 死亡特效用的粒子系统，由 Arrows.step 注入
+        self.photos_flash = []
+        self.photos_flash_flip = []
 
     # ---------------- 上场 / 收场 ---------------- #
     def start(self) -> bool:
@@ -86,6 +113,11 @@ class Bunny:
                        for f in frames(self.w, self.h)]
         self.photos_flip = [ImageTk.PhotoImage(pet._to_photo(f))
                             for f in flipped_frames(self.w, self.h)]
+        self.photos_flash = [ImageTk.PhotoImage(pet._to_photo(f))
+                             for f in flash_frames(self.w, self.h)]
+        self.photos_flash_flip = [
+            ImageTk.PhotoImage(pet._to_photo(f))
+            for f in flipped_frames(self.w, self.h, flash=True)]
         vl, _vt, vr, _vb = virtual_screen()
         cx = pet.x + pet._win_size()[0] * 0.5
         side = random.choice((-1, 1))
@@ -99,6 +131,11 @@ class Bunny:
         self.t_next = now + random.uniform(0.2, 0.6)
         self.deadline = now + random.uniform(*LIFE)
         self.leaving = False
+        self.hp = BUNNY_HITS
+        self.flash_until = 0.0
+        self.dying = False
+        self.die_t0 = 0.0
+        self._cur = None
         self._open()
         self.active = True
         self._pos = None
@@ -159,18 +196,109 @@ class Bunny:
         self._pos = pos
         self.win.geometry("%dx%d+%d+%d" % (pos[2], pos[3], pos[0], pos[1]))
 
-    def _set_frame(self, idx: int, flip: bool):
+    def _set_frame(self, idx: int, flip: bool, flash: bool = False):
         if self.canvas is None:
             return
         idx = max(0, min(N_FRAMES - 1, idx))
-        key = (idx, flip)
+        key = (idx, flip, flash)
         if getattr(self, "_cur", None) == key:
             return
         self._cur = key
-        im = (self.photos_flip if flip else self.photos)[idx]
+        if flash:
+            im = (self.photos_flash_flip if flip else self.photos_flash)[idx]
+        else:
+            im = (self.photos_flip if flip else self.photos)[idx]
         self._photo = im            # 留个引用，别让 PhotoImage 被 GC 掉
         self.canvas.itemconfig(self.item, image=im)
 
+    # ---------------- 挨箭 ---------------- #
+    def accepts(self, team: str) -> bool:
+        """只有向导的箭能打兔子。怪物的箭（team="mob"）照原版不误伤小动物。"""
+        return team == "guide" and not self.dying
+
+    def hit_test(self, x: float, y: float) -> bool:
+        """屏幕坐标命中判定。
+
+        窗口按原版帧开，但四角是透明色键；收紧到中心 76% 的盒子里，
+        箭擦着耳朵过去不算打中。
+        """
+        if not self.active or self.dying or self.win is None:
+            return False
+        cx = self.x + self.w * 0.5
+        cy = self.y + self.h * 0.5
+        return abs(x - cx) <= self.w * 0.38 and abs(y - cy) <= self.h * 0.38
+
+    def on_hit(self, x: float, y: float):
+        if not self.active or self.dying:
+            return
+        self.hp -= 1
+        self.flash_until = time.perf_counter() + HIT_FLASH
+        sfx.play("hit")
+        if self.hp <= 0:
+            self._die()
+            return
+        # 还有血：受惊，朝箭来的反方向蹦，并提前离场
+        self.dir = 1 if (self.x + self.w * 0.5) >= x else -1
+        self.phase = "rest"
+        self.t_next = time.perf_counter()
+        self.deadline = min(self.deadline,
+                            time.perf_counter() + random.uniform(*FLEE_LIFE))
+
+    def _die(self):
+        self.dying = True
+        self.die_t0 = time.perf_counter()
+        self.phase = "rest"          # 死相用站立帧，别再往前扑
+        self.flash_until = 0.0
+        sfx.play("hurt")             # 原版小动物死是一声短促叫，不是中箭那声「叮」
+        # 烟在「打死的这一瞬」就冒，不等白闪结束 —— 之前放在消失那一步，
+        # 命中到冒烟隔着 0.2 秒，看着像卡了一下才出特效
+        self._puff()
+
+    def _puff(self):
+        """死亡特效：白烟 + 肉色碎屑（原版小动物被击杀是「噗」一下散开）。
+
+        粒子跑在战斗层那块画布上（和史莱姆的血点同一套），所以要把屏幕坐标
+        换算成画布坐标。拿不到粒子系统（比如没有战斗场景）就跳过，不报错。
+        """
+        fx = getattr(self, "fx", None)
+        stage = getattr(fx, "stage", None)
+        if fx is None or stage is None or getattr(stage, "canvas", None) is None:
+            return
+        k = max(1.0, self.pet.k)
+        cx = self.x + self.w * 0.5 - stage.vl
+        cy = self.y + self.h * 0.55 - stage.vt
+        # 白烟：慢、轻、往上飘一点，三四百毫秒散掉
+        for _ in range(int(9 + 3 * min(k, 3.0))):
+            ang = random.uniform(0.0, math.tau)
+            spd = random.uniform(35.0, 120.0)
+            r = random.uniform(0.9, 1.9) * max(2.25, k) * 0.9
+            fx.block(cx, cy, r, random.choice(("#ffffff", "#f3f3f3", "#e9e9e9")),
+                     math.cos(ang) * spd, math.sin(ang) * spd - 26.0,
+                     random.uniform(0.34, 0.60), grav=40.0)
+        # 肉色碎屑：溅得远、掉得快
+        for _ in range(int(5 + 2 * min(k, 3.0))):
+            ang = random.uniform(0.0, math.tau)
+            spd = random.uniform(130.0, 320.0)
+            size = random.uniform(0.8, 1.7) * max(2.25, k)
+            fx.block(cx, cy, size * 0.5,
+                     random.choice(("#f7b6bf", "#ea93a0", "#d9737f")),
+                     math.cos(ang) * spd, math.sin(ang) * spd - 96.0,
+                     random.uniform(0.45, 0.80), grav=320.0)
+        fx.flash(cx, cy, max(5.0, self.w * 0.32), life=0.09)
+
+    def _drop_and_vanish(self):
+        pet = self.pet
+        # 烟已经在 _die 里冒过了，这里只关窗、掉东西
+        if DROP_KIND:
+            cx = self.x + self.w * 0.5
+            feet = self.y + self.h
+            try:
+                pet.drop_loot(cx, feet, DROP_KIND)
+            except Exception:
+                pass
+        self.stop()
+
+    # ---------------- 溜达 ---------------- #
     def tick(self, t: float):
         if not self.active:
             return
@@ -180,6 +308,16 @@ class Bunny:
         if self.win is None:
             self.stop()
             return
+
+        # 被打死了：闪白一下、原地消失，然后把铜币掉在它脚下
+        if self.dying:
+            elapsed = t - self.die_t0
+            self._set_frame(0, self.dir > 0, flash=elapsed < DIE_TIME * 0.75)
+            if elapsed >= DIE_TIME:
+                self._drop_and_vanish()
+            return
+
+        flash = t < self.flash_until
 
         # 人一靠近就逃：方向拨开，状态从「歇着」立刻转「跳」
         cx_pet = pet.x + pet._win_size()[0] * 0.5
@@ -198,7 +336,7 @@ class Bunny:
             self.dir = 1 if cx_bun >= cx_pet else -1
 
         if self.phase == "rest":
-            self._set_frame(0, self.dir > 0)
+            self._set_frame(0, self.dir > 0, flash=flash)
             if t >= self.t_next:
                 self.phase = "hop"
                 self.hop_t0 = t
@@ -217,7 +355,7 @@ class Bunny:
                 # 抛物线：4h·u(1-u)，一跳一个拱
                 self.y = (pet.stand_feet() - self.h
                           - 4.0 * HOP_PEAK * k * u * (1.0 - u))
-                self._set_frame(int(u * N_FRAMES), self.dir > 0)
+                self._set_frame(int(u * N_FRAMES), self.dir > 0, flash=flash)
 
         self.y = pet.stand_feet() - self.h if self.phase == "rest" else self.y
         self._place()
@@ -231,7 +369,26 @@ class Bunny:
         self.tick(t)
 
 
-def flipped_frames(w: int, h: int) -> list[Image.Image]:
+def flash_frames(w: int, h: int) -> list[Image.Image]:
+    """挨打闪白：原版受击就是整只变白一瞬，不是叠个红框。
+
+    用每帧自己的 alpha 当遮罩刷成一整块白，形状不变、边缘还是像素边，
+    「嘭」地一闪比发光滤镜更像 Terraria。
+    """
+    key = (w, h, "flash")
+    got = _FRAMES.get(key)
+    if got is not None:
+        return got
+    out = []
+    for f in frames(w, h):
+        white = Image.new("RGBA", f.size, (255, 255, 255, 255))
+        white.putalpha(f.getchannel("A"))
+        out.append(white)
+    _FRAMES[key] = out
+    return out
+
+
+def flipped_frames(w: int, h: int, flash: bool = False) -> list[Image.Image]:
     """朝右的一套。
 
     原版 `Bunny.png` 是**朝左**画的：眼睛在距左侧 6~7 像素那一列，耳朵和脸都在左边，
@@ -239,10 +396,11 @@ def flipped_frames(w: int, h: int) -> list[Image.Image]:
     所以**往右走**才要整帧镜像 —— 以前写成 `dir < 0` 时镜像，结果往左走显示朝右、
     往右走显示朝左，怎么看都是「反着跳」。
     """
-    key = (w, h, "flip")
+    key = (w, h, "flip", bool(flash))
     got = _FRAMES.get(key)
     if got is not None:
         return got
-    out = [f.transpose(Image.FLIP_LEFT_RIGHT) for f in frames(w, h)]
+    src = flash_frames(w, h) if flash else frames(w, h)
+    out = [f.transpose(Image.FLIP_LEFT_RIGHT) for f in src]
     _FRAMES[key] = out
     return out

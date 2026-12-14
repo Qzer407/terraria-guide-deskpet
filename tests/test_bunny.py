@@ -146,6 +146,52 @@ def main():
     pump(p, 0.1)
     p.bunny.stop()
 
+    # ---- 9 挨箭：一箭打死，掉一枚铜币 ----
+    # 原版 Bunny 5 HP、木箭 5 伤 —— 桌面按「箭数」记血量，木箭口径就是 1 箭。
+    p.bunny.start()
+    pump(p, 0.1)
+    b = p.bunny
+    bcx = b.x + b.w * 0.5
+    bcy = b.y + b.h * 0.5
+    check("箭能打中兔子", b.hit_test(bcx, bcy))
+    check("擦着角落不算打中", not b.hit_test(b.x + 1.0, b.y + 1.0))
+    check("怪的箭不打兔子", not b.accepts("mob"))
+    check("一箭就死", b.hp == 1, "hp=%d" % b.hp)
+
+    # 走真实弹道：目标表故意给空的 —— 兔子是 Arrows.step() 自己补进去的，
+    # 这样测的就是「注入」这条路，而不是测试替它把兔子塞进表里
+    p.battle_on = True
+    p.battle.start()
+    pump(p, 0.1)
+    arr = p.battle.arrows_sys
+    coins_before = len(p.loot_sys.dots)
+    arr.launch(bcx - 90.0, bcy, 900.0, 0.0, team="guide")
+    for _ in range(60):
+        arr.step(0.02, (), None)
+        if b.dying or not b.active:
+            break
+    check("箭打中了兔子（step 自动补的目标）", b.dying, "dying=%s" % b.dying)
+    check("命中后箭消失", not arr.arrows, "%d 支" % len(arr.arrows))
+
+    # 闪白 → 消失（原版兔兔不掉钱，所以地上不该多出东西）
+    for _ in range(40):
+        b.tick(time.perf_counter())
+        p.root.update()
+        time.sleep(0.01)
+        if not b.active:
+            break
+    check("死后收场、窗口关掉", not b.active and b.win is None)
+    # 原版小动物被击杀是「噗」一下散开：白烟 + 肉色碎屑，不是静静消失
+    check("死时冒了烟和碎屑", len(p.battle.particles.items) >= 8,
+          "%d 颗" % len(p.battle.particles.items))
+    check("粒子挂在战斗层画布上", p.battle.particles.items[0]["item"] is not None,
+          str(p.battle.particles.items[0]["kind"]))
+    check("不掉落物（原版兔兔不掉钱）", len(p.loot_sys.dots) == coins_before,
+          "%d -> %d" % (coins_before, len(p.loot_sys.dots)))
+    check("DROP_KIND 是空", bunny_mod.DROP_KIND is None, str(bunny_mod.DROP_KIND))
+    p.battle.stop()
+    p.next_scene["battle"] = time.time() + 1e9
+
     finish()
 
 

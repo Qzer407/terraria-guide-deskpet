@@ -29,8 +29,13 @@ CASES = [
     ("怪物与向导脱离", "test_independence.py"),
     ("加新怪", "test_mobs.py"),
     ("砍树", "test_chop.py"),
+    ("原版粒子（雨/木屑）", "test_effects.py"),
+    ("天气菜单（手动雨天）", "test_rain_menu.py"),
     ("自定义皮肤", "test_skins.py"),
     ("兔子", "test_bunny.py"),
+    ("兔子死亡特效", "test_bunny_death.py"),
+    ("随机生成清单", "test_spawn_pool.py"),
+    ("数值调整面板", "test_tweak_panel.py"),
     ("钓鱼/挖矿/昼夜", "test_work.py"),
     ("音效", "test_sfx.py"),
 ]

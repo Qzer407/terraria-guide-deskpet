@@ -43,7 +43,7 @@ SPECS: dict[str, MobSpec] = {
     # （比宁芙的 1.5 慢，一眼能看出「僵尸就是拖拖拉拉」）
     "zombie": MobSpec(
         key="zombie",
-        sprite=Sprite(paths.ZOMBIE_SHEET, 34, 46, n=3, foot_pad=1),
+        sprite=Sprite(paths.ZOMBIE_SHEET, 34, 46, n=3, foot_pad=0),
         hp=5,
         w_ratio=34 / 56,
         motion="chase",

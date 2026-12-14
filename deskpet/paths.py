@@ -108,11 +108,31 @@ STONE_BLOCK = os.path.join(MATERIALS, "stone_block", "stone_block.png")
 COPPER_ORE = os.path.join(MATERIALS, "copper_ore", "copper_ore.png")
 
 # ---------------- 场景 ---------------- #
-# 森林树：原版整棵树贴图 88x430（树干 2 格宽、约 27 格高），透明底
+# 森林树：原版 1.4 的树是**三段拼**的，不是一整张图 ——
+#   tree_top.png    Tree_Tops_0.png 的一个树冠变体 82x82（底部自带一小节树干）
+#   tree_branch.png Tree_Branches_0.png 的一段树枝 84x42（中间是树干、两边伸枝带叶）
+#   tree_trunk.png  Tiles_5.png 森林组的一格竖直树干 14x16，往上重复就是长树干
+# 全部取自原版 Images 解包（sullerandras/terraria-hd-textures 的 source-pngs）。
 SCENERY = os.path.join(ASSETS, "scenery")
 # 自定义皮肤：一个皮肤一个文件夹，里面放 skin.png（+ 可选 skin.json）
 SKINS = os.path.join(ASSETS, "skins")
-TREE = os.path.join(SCENERY, "tree", "tree.png")
+TREE_TOP = os.path.join(SCENERY, "tree", "tree_top.png")
+TREE_BRANCH = os.path.join(SCENERY, "tree", "tree_branch.png")
+TREE_TRUNK = os.path.join(SCENERY, "tree", "tree_trunk.png")
+# 根部左右斜根帧（Tiles_5 森林组的边角根帧，16x20）
+TREE_ROOT_L = os.path.join(SCENERY, "tree", "tree_root_l.png")
+TREE_ROOT_R = os.path.join(SCENERY, "tree", "tree_root_r.png")
+
+# ---------------- 原版粒子贴图 ---------------- #
+# 都从 Terraria 原版 Images/ 里取（sullerandras/terraria-hd-textures 的 source-pngs，
+# 未经过 HD 处理），尺寸即原版：Dust 1000x120、Rain 168x42
+EFFECTS = os.path.join(ASSETS, "effects")
+DUST_SHEET = os.path.join(EFFECTS, "dust", "dust.png")   # 每格 10x8、每动画 4 帧、25 列 15 行
+RAIN_SHEET = os.path.join(EFFECTS, "rain", "rain.png")   # 14 种颜色 x 3 帧，每帧 2x42
+# 被砍裂纹：TileCracks.png 108x72，4 行 x 6 列、每帧 18x18，行号越大裂纹越密
+CRACK_SHEET = os.path.join(EFFECTS, "cracks", "cracks.png")
+# 木材物品图 24x22（Item_9 = Wood）
+WOOD_ITEM = os.path.join(MATERIALS, "wood", "wood.png")
 
 # ---------------- 战利品表 ---------------- #
 # 键是存档里记的 kind（别改，改了老存档的钱就对不上图标），值是图标路径

@@ -56,6 +56,8 @@ class NymphEvent:
         self.stage = arena.Stage(pet)
         self.particles = arena.Particles(self.stage)
         self.arrows_sys = projectile.Arrows(self.stage, pet)
+        # 被误伤的兔子要用这层画布的粒子冒烟（见 projectile.step）
+        self.arrows_sys.particles = self.particles
         self.ai = guide_ai.GuideFighter(pet, self.arrows_sys, shoot_gap=SHOOT_GAP)
         self.guide_target = target.GuideTarget(pet)
         self.job = None
@@ -74,6 +76,7 @@ class NymphEvent:
 
         self.squash = 1.0
         self.lean = 0.0
+        self.idx = 0
         self.anim = 0.0
         self._lost_since = 0.0
 
@@ -208,9 +211,15 @@ class NymphEvent:
                      or abs(pet.stand_feet() - self.ground) < 60 * pet.ui)
         on_ground = (pet.mode in ("idle", "walk", "run", "land", "attack", "pet")
                      and same_line)
-        # 一个人在那儿发抖：小幅呼吸 + 左右轻晃，别像贴纸一样钉着
+        # 只留极轻的呼吸压扁，别像贴纸一样钉着。
+        # 不再加左右 lean 晃动：倾斜会给图上下补透明边，图高在 46/50 之间来回切，
+        # 底边锚点贴地时身体会跟着上下漂 1~2px，看着像在抖。
         self.squash = 1.0 + 0.012 * math.sin(age * 3.4)
-        self.lean = 1.5 * math.sin(age * 1.7)
+        self.lean = 0.0
+        # 待机帧循环 f0..f3（原版那点轻微姿势摆动）。这几帧帧高 / 脚底对齐一致，
+        # 循环起来不会上下跳；f4..f6 是变身帧，只在 transform 阶段用。
+        STEP = 0.35
+        self.idx = [0, 1, 2, 3, 2, 1][int(age / STEP) % 6]
         # 谁过来就看着谁。以前 dir 是出生时定死的，向导绕到另一边她还朝老方向站着
         self.dir = 1 if cx > self.x else -1
         if near and on_ground:
@@ -307,14 +316,17 @@ class NymphEvent:
             idx = min(LG_N - 1, int((t - self.stage_t0) / TRANS_DT))
             flash = max(0.0, 0.55 - (t - self.stage_t0) * 2.2)
         else:
-            idx, flash = 0, 0.0
+            idx, flash = self.idx, 0.0
         img = GIRL.frame(idx, self.k, flip=GIRL.facing(self.dir),
                          squash=self.squash, flash=flash, lean=self.lean)
         tag = ("girl", idx, img.size, GIRL.facing(self.dir), round(self.squash, 2),
                round(flash, 1), round(self.lean, 1))
         photo = self.stage.photo(img, tag)
         canvas.itemconfig(self.girl_item, image=photo)
-        canvas.coords(self.girl_item, self.x - self.stage.vl, self.ground - self.stage.vt)
+        # 帧底 2 行透明空行：和向导 / 怪物同一套补偿，整体下移 foot_pad*k 让脚底落线
+        drop = GIRL.foot_pad * self.k
+        canvas.coords(self.girl_item, self.x - self.stage.vl,
+                      self.ground + drop - self.stage.vt)
 
     # ---------------- 扬灰 ---------------- #
     def _dust(self, n=6):

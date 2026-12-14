@@ -204,7 +204,12 @@ class Mob:
         photo = self.stage.photo(img, tag)
         try:
             canvas.itemconfig(self.item, image=photo)
-            canvas.coords(self.item, self.x - self.stage.vl, self.feet_y - self.stage.vt)
+            # 帧底自带的透明空行（foot_pad 源像素）：anchor="s" 把帧底贴到脚线，
+            # 空行会把脚顶在半空。和向导 render 同一套补偿 —— 整体下移 foot_pad*k，
+            # 让真正的脚底落在脚线上，空行掉到脚线以下。
+            drop = self.spec.sprite.foot_pad * self.k
+            canvas.coords(self.item, self.x - self.stage.vl,
+                          self.feet_y + drop - self.stage.vt)
             canvas.itemconfig(self.item, state=("hidden" if self.gored else "normal"))
         except Exception:
             pass

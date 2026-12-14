@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""砍树：树出现在向导手边 → 三斧子 → 倒下 → 掉三个苹果。
+"""砍树：树出现在向导手边 → 三斧子 → 树当场消失、崩一蓬木屑 → 掉三个苹果。
 
 为什么单独一个文件、而不是塞进 scenes/：`scenes/` 那边是「随机刷怪」的剧本，
 怪由 mobs/registry 定义、行为在 abilities 里，一套是「敌人」的逻辑；
@@ -7,18 +7,22 @@
 以后加「钓鱼 / 挖矿」还得往 RULES 里塞假事件。
 
 树画在自己的小窗口上（和掉落物一个路数：透明色键 + 鼠标穿透），
-因为它 16 格高（76x256 游戏像素）、比桌宠窗口（64 宽）高出一大截，塞不进主画布。
+因为它 16 格高（84x256 游戏像素）、比桌宠窗口（64 宽）高出一大截，塞不进主画布。
 主画布上只画砍树的动作（`sprite.CLIPS["chop"]`），树在窗口外面。
 
-三条规矩（改了会难看，别乱动）：
+几条规矩（改了会不像原版，别乱动）：
 1. **树干贴着手**：树心离人身 23 游戏像素，斧头正好落在树干上，不是隔空砍。
-2. **倒树绕树根转**：旋转中心永远是 (树宽/2, 树高)，倒下去时树根钉在原地。
-3. **苹果从树干落点掉**：三颗落在树根附近，走原有掉落物流程（自己走过去捡）。
-4. **树在最底层**：树窗钉在 Z 序最下面（`HWND_BOTTOM`），人和斧子都在它前面。
+2. **树不晃**：原版的树是图格，被砍时整棵树纹丝不动，只有斧口崩 dust；
+   所谓「摇晃（ShakeTree）」是另一套机制（掉橡实/小动物），不是砍树的动画。
+3. **砍在树根那一格**：斧口咬在最底下那层树干上（`TREE_HIT_UP` = 12 游戏像素），
+   原版砍这一格会摧毁整棵树。
+4. **砍断是崩开、不是倒下**：原版树被摧毁没有「整棵躺在地上」这一态，是当场消失、
+   每一格各崩一蓬木屑（Dust.png 的木材那颗，8x8、会缩小散掉）。
+5. **苹果从树干落点掉**：三颗落在树根附近，走原有掉落物流程（自己走过去捡）。
+6. **树在最底层**：树窗钉在 Z 序最下面（`HWND_BOTTOM`），人和斧子都在它前面。
 """
 from __future__ import annotations
 
-import math
 import random
 import time
 import tkinter as tk
@@ -37,17 +41,16 @@ SWING = 0.5
 SWING_FPS = 8.0
 # 一斧子里「斧头咬进树干」的时刻（第二帧 24 的中段）
 HIT_AT = 0.28
-# 倒树：转多少度、多久
-FALL_ANGLE = 78.0
-FALL_TIME = 0.52
-FALL_FPS = 18.0
+# 砍断：原版树被摧毁是「当场消失」，没有整棵倒下、也没有碎块动画 ——
+# 屏幕上只剩一蓬 Dust.png 里的原版木屑尘，飘完就没。
+BURST_TIME = 0.62          # 树消失后木屑飘多久收场
 # 树心离人身多远（游戏像素）
 TREE_GAP = 23.0
 
-# 砍中那一下崩出来的木屑 / 掉下来的叶子：颜色直接从 tree.png 里采
-CHIP_BARK = ("#97714b", "#785537", "#3b2a1e")
-CHIP_LEAF = ("#197b3c", "#0c6123", "#22a851", "#0a4a1b")
+# 砍中那一下、以及崩开时喷的原版 dust：Dust.png 行 0 的棕色颗粒。
+# 原版每颗 dust 就是一张 8×8 的 sprite，不播帧动画，靠漂移 + 渐隐收场。
 CHIP_N = 9
+BURST_N = 80               # 崩开时整棵树（每一格各一蓬）喷多少粒
 # 树高（游戏像素）：原版森林树长成后 9~20 格，这里取 16 格 = 树的上限档
 # （wiki：多数树 9-20 格、长成要 16 格净空）。原生贴图只有 8.9 格（76x142），
 # 所以树干按原版那 8 行「纯树干」一节一节往上接，树冠大小不动 —— 原版高树就是这么长的。
@@ -66,23 +69,21 @@ class ChopTree:
         self.canvas = None
         self.photo = None
         self.item = None
-        self.img = None             # 立着的树（PIL，用来做倒树每一帧）
+        self.img = None             # 立着的树（PIL，挨斧子时换受伤版）
+        self._dust_cache = {}       # dust 动画帧（PhotoImage），按 anim+k 缓存
         self.w = self.h = 0
         self.base_screen = (0, 0)   # 树根在屏幕上的位置
         self.t0 = 0.0
-        self.phase = "idle"         # chop / fall
+        self.phase = "idle"         # chop / burst
         self.hits = 0
-        self.shake_until = 0.0
-        self.shake_dir = 1.0
         self.cw = self.ch = 0
         self._sig = None
         self.chips = []             # 崩出来的木屑 / 叶子
-        self.dmg = 0                # 已经咬进去几斧（0~3），决定树上裂口多深
+        self.dmg = 0                # 已经砍中几斧（0~3），决定树上裂纹多重
         self._last_step = 0.0
         self._top = None            # 树窗上一次的置顶状态（跟人走，别每帧重设）
         self._stack_at = 0.0        # 下一次重排 Z 序的时刻
         self._pos = None            # 树窗上一次的整数坐标（没变就不发 geometry）
-        self._jx = 0                # 立绘当前被抖开的横移量
 
     # ---------------- 开场 / 收场 ---------------- #
     def start(self):
@@ -107,7 +108,6 @@ class ChopTree:
         self.active = True
         self.phase = "chop"
         self._pos = None
-        self._jx = 0
         self._sig = None
         self.hits = 0
         self.t0 = time.perf_counter()
@@ -137,7 +137,7 @@ class ChopTree:
     # ---------------- 窗口 ---------------- #
     def _open_window(self):
         pet = self.pet
-        pad = self.h + 12          # 倒树时树冠要转出去，画布留够
+        pad = self.h + 12          # 碎块要往两边飞出去，画布留够（树根钉在正中）
         self.cw = self.w + 2 * pad
         self.ch = self.h + 12
         self.win = tk.Toplevel(pet.root)
@@ -185,35 +185,101 @@ class ChopTree:
         except Exception:
             pass
 
-    # ---------------- 木屑 ---------------- #
+    # ---------------- 木屑（原版 Dust.png） ---------------- #
+    def _dust_photo(self, type_id, scale=1.0):
+        """Dust.png 里的一颗（转成 Tk 图，按 k*scale 缓存）。"""
+        key = (int(type_id), round(self.pet.k * scale, 3))
+        got = self._dust_cache.get(key)
+        if got is not None:
+            return got
+        img = pet_art.dust_sprite(type_id, self.pet.k * scale)
+        photo = ImageTk.PhotoImage(self.pet._to_photo(img))
+        self._dust_cache[key] = photo
+        return photo
+
+    def _spawn_dust(self, x, y, vx, vy, life=None, grav=None):
+        """放一粒原版 dust：一张 8×8 sprite，带初速和重力，飘完就从画布上删掉。
+
+        原版 dust 在寿命后半程会**缩小**（不是淡出，Tk 画布做不了逐帧混合），
+        所以同时备一张 0.55 倍的小图，到点换上去 —— 看起来就是木屑碎没了。
+        """
+        if self.canvas is None:
+            return
+        k = self.pet.k
+        type_id = random.choice(pet_art.DUST_WOOD)
+        scale = random.uniform(0.75, 1.0)
+        photo = self._dust_photo(type_id, scale)
+        item = self.canvas.create_image(x, y, image=photo, anchor="nw")
+        life = random.uniform(0.26, 0.40) if life is None else life
+        self.chips.append({
+            "item": item, "photo": photo,
+            "small": self._dust_photo(type_id, scale * 0.55),
+            "shrink_at": life * 0.55,
+            "born": time.perf_counter(),
+            "x": x, "y": y, "vx": vx, "vy": vy,
+            "g": (900.0 if grav is None else grav) * k,
+            "life": life,
+        })
+
     def _chips(self, big=False):
-        """挨斧子那一下：树干崩木屑，树冠掉几片叶子（原版砍树的尘土感）。"""
+        """挨斧子那一下：斧口崩出原版木屑尘（Dust.png 里木材那几颗）。
+
+        落点就是斧头砍中的位置 —— 按原版，斧子砍的是**树干最底下那一格**，
+        所以 dust 从树根上方一点点（TREE_HIT_UP = 12 游戏像素）迸出来，
+        朝两侧和斜上方飞，跟原版打在图格上的那蓬木屑一个位置。
+        """
         sfx.play("chop")
         if self.canvas is None:
             return
         k = self.pet.k
         pad = (self.cw - self.w) // 2
-        # 落点就是斧头咬的那个口子：树干左缘、离树根 45 游戏像素高的地方
         cx = pad + self.w // 2 - 4.0 * k
         cy = self.h - pet_art.TREE_HIT_UP * k
         n = CHIP_N * (2 if big else 1)
-        for i in range(n):
-            leaf = random.random() < (0.35 if not big else 0.6)
-            r = max(1, int(round(random.uniform(0.8, 1.6) * k if leaf else
-                                 random.uniform(0.7, 1.3) * k)))
+        for _ in range(n):
             side = 1 if random.random() < 0.55 else -1       # 多数往外面崩
             x = cx + random.uniform(-1.5, 2.5) * k
-            y = cy + random.uniform(-6, 6) * k
-            col = random.choice(CHIP_LEAF if leaf else CHIP_BARK)
-            item = self.canvas.create_rectangle(x - r, y - r, x + r, y + r,
-                                                fill=col, width=0)
-            self.chips.append({
-                "item": item, "x": x, "y": y,
-                "vx": side * random.uniform(30.0, 95.0) * k,
-                "vy": -random.uniform(40.0, 120.0) * k,
-                "life": random.uniform(0.35, 0.75) if not leaf else random.uniform(0.7, 1.4),
-                "leaf": leaf,
-            })
+            y = cy + random.uniform(-5, 3) * k
+            self._spawn_dust(x, y,
+                             side * random.uniform(55.0, 165.0) * k,
+                             -random.uniform(60.0, 190.0) * k)
+
+    def _burst_dust(self):
+        """砍断那一下：树当场消失，整棵树的每一格各崩一蓬原版木屑。
+
+        原版树是图格拼的，摧毁时是**每一格各碎一次**，所以 dust 不是从树心
+        往外炸一圈，而是沿整条树干（含树冠）上下均匀地一颗一颗蹦出来、
+        两三帧就散掉。这里按树干 7 : 树冠 3 的比例撒。
+        """
+        self._hide_tree()
+        if self.canvas is None:
+            return
+        k = self.pet.k
+        pad = (self.cw - self.w) // 2
+        w, h = float(self.w), float(self.h)
+        trunk_x = pad + w * 0.5
+        for i in range(BURST_N):
+            if i % 10 < 7:                       # 树干：细长一条，整根都碎
+                x = trunk_x + random.uniform(-7.0, 7.0) * k
+                y = random.uniform(0.10, 0.98) * h
+            else:                                # 树冠：宽一些，位置偏上
+                x = pad + random.uniform(0.16, 0.84) * w
+                y = random.uniform(0.04, 0.46) * h
+            # 每格各自往两边崩，带一点随机，不朝同一个中心收
+            self._spawn_dust(x, y,
+                             random.uniform(-1.0, 1.0) * random.uniform(90.0, 300.0) * k,
+                             -random.uniform(30.0, 210.0) * k,
+                             life=random.uniform(0.20, 0.34))
+
+    def _hide_tree(self):
+        """把立着的树从画布上摘掉（原版砍倒是瞬间消失，不是慢慢淡出）。"""
+        if self.canvas is not None and self.item is not None:
+            try:
+                self.canvas.delete(self.item)
+            except Exception:
+                pass
+        self.item = None
+        self.photo = None
 
     def _step_chips(self, t):
         if not self.chips:
@@ -221,7 +287,6 @@ class ChopTree:
         if self.canvas is None:
             self.chips = []
             return
-        g = 900.0 * self.pet.k
         # 真实帧间隔：主循环偶尔挤帧，写死 0.033 会让碎屑一秒就没了
         dt = t - getattr(self, "_chip_t", t)
         self._chip_t = t
@@ -235,17 +300,18 @@ class ChopTree:
                 except Exception:
                     pass
                 continue
-            # 叶子下落慢、左右摆；木屑直往下掉
-            c["vy"] += (g * (0.22 if c["leaf"] else 1.0)) * dt
-            if c["leaf"]:
-                c["vx"] *= 0.97
-            dx = c["vx"] * dt
-            dy = c["vy"] * dt
-            c["x"] += dx
-            c["y"] += dy
+            c["vy"] += c["g"] * dt
+            c["x"] += c["vx"] * dt
+            c["y"] += c["vy"] * dt
+            # 寿命过半就换成小一号的 sprite：原版 dust 是缩着散掉的
+            if c.get("small") is not None and c["life"] <= c["shrink_at"]:
+                try:
+                    self.canvas.itemconfig(c["item"], image=c["small"])
+                except Exception:
+                    pass
+                c["small"] = None
             try:
-                # 矩形四个角，用 move 挪，别用 coords（坐标数不对会抛 TclError）
-                self.canvas.move(c["item"], dx, dy)
+                self.canvas.coords(c["item"], c["x"], c["y"])
             except Exception:
                 continue
             alive.append(c)
@@ -266,8 +332,8 @@ class ChopTree:
     def _paint(self, im: Image.Image, angle: float):
         """把树贴到窗口上：树根钉在 base_screen，按 angle 绕树根转。
 
-        签名 = 角度 + 已经挨了几斧：挨斧子抖那 1 格改成在画布里横移（`_set_jitter`），
-        抖动不进签名，不然一斧子要多合成两张整图，白花 30 ms。
+        原版砍树树是图格（tile），被砍时整棵树**不晃动**，只有斧口崩 dust；
+        所以这里只按「角度 + 已经挨了几斧」签名，不再做任何横移。
         """
         if self.canvas is None:
             return
@@ -297,26 +363,7 @@ class ChopTree:
             self.item = self.canvas.create_image(0, 0, image=self.photo, anchor="nw")
         else:
             self.canvas.itemconfig(self.item, image=self.photo)
-        # 换图后把 item 摆回 (0,0)：换图本身不会复位横移，
-        # 不归零的话抖动会一次一次累积，树会一路往右漂
         self.canvas.coords(self.item, 0, 0)
-        self._jx = 0
-        self._set_jitter(self._jitter_px())
-
-    def _jitter_px(self) -> int:
-        """挨斧子那一下要横着抖多少桌面像素（不抖就是 0）。"""
-        if time.perf_counter() < self.shake_until:
-            return int(round(self.shake_dir * max(1.0, self.pet.k)))
-        return 0
-
-    def _set_jitter(self, px: int):
-        """抖动只在画布里横移，不搬窗口：搬窗口每帧都要重发一遍 WM 消息。"""
-        if self.canvas is None or self.item is None:
-            return
-        dx = int(px) - self._jx
-        if dx:
-            self.canvas.move(self.item, dx, 0)
-            self._jx = int(px)
 
     # ---------------- 每帧 ---------------- #
     def tick(self, t):
@@ -334,9 +381,11 @@ class ChopTree:
         if self.phase == "chop":
             total = CHOPS * SWING
             if el >= total:
-                self.phase = "fall"
+                # 砍断：原版是树当场消失 + 一蓬木屑尘，没有倒下、也没有碎块
+                self.phase = "burst"
                 self.t0 = t
-                pet.set_mode("chop")          # 收势继续定格，人别在倒树时走开
+                self._burst_dust()
+                pet.set_mode("chop")          # 收势继续定格，人别在木屑飘时走开
                 return
             # 每一斧子的命中时刻
             done = int(el // SWING)
@@ -344,19 +393,15 @@ class ChopTree:
             if into >= HIT_AT and self.hits <= done:
                 self.hits = done + 1
                 self.dmg = self.hits
-                # 树上真的开一个口子：每砍一斧都换一张「受伤」的树
+                # 树上叠一层裂纹：每砍一斧都换一张「受伤」的树
                 self.img = pet_art.tree_art(TREE_GAME_H, pet.k, self.dmg)
-                self.shake_until = t + 0.09
-                self.shake_dir = -self.shake_dir
+                self._paint(self.img, 0.0)
                 self._chips(self.hits >= CHOPS)
-            falloff = 0.0
         else:
-            falloff = min(1.0, (t - self.t0) / FALL_TIME)
-            if falloff >= 1.0:
+            age = t - self.t0
+            if age >= BURST_TIME:
                 self.stop(drop_apples=True)
                 return
-        self._paint(self.img, FALL_ANGLE * falloff)
-        self._set_jitter(self._jitter_px())
         self._step_chips(t)
         # 系统随时可能重排 Z 序（改窗口尺寸、别的窗口冒出来），每 0.35 秒补一次，
         # 不然砍到一半树又翻到人上面去了

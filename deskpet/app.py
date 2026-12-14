@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import ctypes
 import os
 import random
 import sys
@@ -23,6 +24,7 @@ from tkinter import messagebox
 from PIL import ImageFont
 
 import deskpet.config as og
+import deskpet.hotkey as hotkey
 import deskpet.input_hook as input_hook
 import deskpet.art as pet_art
 import deskpet.win32 as win32
@@ -66,12 +68,28 @@ SIZES = {"芝麻": 1.0, "袖珍": 1.575, "迷你": 2.1, "小": 2.7, "中": 3.75,
 # 随机场景的间隔不在这里了：看 `deskpet/scenes/__init__.py` 的 RULES
 # （每场戏带自己的 first / gap，加场景只改那张表）
 
+# ---- 「随机生成」能勾选的生物 ----
+# 菜单「事件 → 随机生成」下面挂的就是这张表，勾上的才进随机池。
+# key 用 mobs.SPECS 里的键（史莱姆 / 僵尸），或者场景自己的名字（迷失女孩 / 兔子）。
+SPAWN_KINDS = (("slime", "史莱姆"), ("zombie", "僵尸"),
+               ("lost_girl", "迷失女孩"), ("bunny", "兔子"))
+SPAWN_LABELS = dict(SPAWN_KINDS)
+# 「随机生成」勾选面板的配色：照 Windows 菜单的浅灰底 + 悬停蓝
+MENU_BG = "#f2f2f2"
+MENU_HOVER = "#e5f1fb"
+
 # 跟随鼠标时的步态门限（屏幕像素）：太远就跑，够近了走回去，中间留迟滞
 FOLLOW_RUN_GAP = 300.0
 FOLLOW_WALK_GAP = 200.0
 
 # 拖到窗口顶边松手时，脚底离顶边多近算「落在上面了」（屏幕像素，会乘 ui）
 ATTACH_TOL = 64.0
+
+# 按住之后要走多远才算「拖」，不到就只当是点击（屏幕像素，会乘 ui）。
+# 光标分离是触屏/触控板时代的通用做法：按下本身不该有任何位移。
+# 取 10 而不是 5：人手「点一下」的时候光标也会飘 3~6 像素（实测触摸板更大），
+# 5 像素的门槛会被当成拖动，窗口跟着走一下 —— 现场反馈就是这个。
+DRAG_START_PX = 10.0
 
 # 受击：动作时长 / 无敌时间 / 被击退多远、退多久。
 # 无敌时间照着原版「挨打后有半秒打不着」的手感来（30 tick ≈ 0.5 秒），
@@ -149,6 +167,8 @@ class DeskPet:
         # 躺下时整个人往被子里压多少（游戏像素）。右键「设置 → 睡姿上下」现场调，
         # 调一次记一次，下次启动照上次的来（每个人的床、缩放看着不一样）。
         pet_art.LIE_SINK = float(state.get("lie_sink", pet_art.LIE_SINK))
+        # 头顶 Zzz 的垂直位置同理（存档 zzz_sink；水平是 zzz_dx）
+        fx.ZZZ_SINK = float(state.get("zzz_sink", fx.ZZZ_SINK_DEFAULT))
         self.pad = 0            # 挥斧时窗口左右各撑开的像素（平时 0）
         self.pad_top = 0        # 同上，往头顶多留的高度
 
@@ -160,7 +180,7 @@ class DeskPet:
         # 位置
         vl, vt, vr, vb = virtual_screen()
         wl, wt, wr, wb = work_area()
-        self.ground = wb - int(6 * self.ui)   # 留一点地面余量，避免脚被屏幕边缘裁掉
+        self.ground = wb - int(2 * self.ui)   # 留一点地面余量，避免脚被屏幕边缘裁掉
         x = state.get("x")
         y = state.get("y")
         if x is None or y is None:
@@ -180,6 +200,7 @@ class DeskPet:
         self.target_x = self.x
         self.blink_until = 0.0
         self.next_blink = time.time() + random.uniform(2, 5)
+        self.next_guard = 0.0          # 下一次「显示自愈」检查的时刻
         self.next_wander = time.time() + random.uniform(9, 18)
         self.hover = False
         self.hover_since = 0.0
@@ -236,6 +257,12 @@ class DeskPet:
         self.knock_dir = 1.0
         self.knock_speed = 0.0
         self.hook = input_hook.InputHook(self._on_key, self._on_click)
+        # 老板键：快捷键可在「设置 → 老板键」里改，配置落存档。钩子常驻旁听，
+        # 不吞按键；接管的移动 / 射箭也走这同一个回调（见 _on_key）。
+        self.hotkey = hotkey.normalize(state.get("hotkey", hotkey.DEFAULT_HOTKEY))
+        self.boss_hidden = False
+        self._boss_pressed = False
+        self.hook.install()
 
         # ---- 随机场景（剧本）----
         # 用哪个场景、多久来一次，全在 scenes.RULES 那张表里。这里只负责建实例，
@@ -250,9 +277,32 @@ class DeskPet:
         self.fishing = fishing_scene.Fishing(self)
         self.mining = mining_scene.Mining(self)
         self.next_scene = {}
+        # 「事件 → 随机生成」勾了哪些生物，决定哪场戏会自己开。
+        # 存档里有 spawn_pool 就用它；老存档只有三个老开关，按老开关反推池子，
+        # 这样升级之后行为不变（以前默认三个都开 → 四只都进池）。
+        raw_pool = state.get("spawn_pool")
+        if isinstance(raw_pool, (list, tuple)):
+            self.spawn_pool = {k for k in raw_pool if k in SPAWN_LABELS}
+        else:
+            self.spawn_pool = set()
+            if bool(state.get("battle_on", True)):
+                self.spawn_pool |= {"slime", "zombie"}
+            if bool(state.get("event_on", True)):
+                self.spawn_pool.add("lost_girl")
+            if bool(state.get("bunny_on", True)):
+                self.spawn_pool.add("bunny")
+        self._sync_spawn_flags()
+        # 「随机生成」的勾选面板（不是三级菜单：见 open_spawn_panel 的注释）
+        self.pool_vars = {}
+        self._ensure_pool_vars()
+        self.spawn_panel = None
+        self._panel_t0 = 0.0
+        # 「动作 → 睡姿/Zzz」的数值调整面板（同一套贴菜单小窗的做法）
+        self.tweak_panel = None
+        self._tweak_t0 = 0.0
+        self._tweak_job = None
+        self._tweak_refresh = []
         for _rule in scenes.RULES:
-            if not hasattr(self, _rule.enabled):
-                setattr(self, _rule.enabled, bool(state.get(_rule.enabled, True)))
             self.next_scene[_rule.key] = time.time() + random.uniform(*_rule.first)
 
         # 数值
@@ -261,6 +311,8 @@ class DeskPet:
         self.intimacy = float(state.get("intimacy", 0))
         self.last_save = time.time()
         self.last_decay = time.time()
+        # 菜单「天气 → 雨天」点出来的手动雨：到点自己停，不改世界的真天气
+        self._rain_until = 0.0
 
         self._build_menu()
         self._bind_events()
@@ -411,6 +463,7 @@ class DeskPet:
         # 菜单一弹出来，前台窗口可能就变成自己了；先把它记下来，菜单里的
         # 「跳上窗口」才有目标可站
         self.perch_sys.fg_before_menu = foreground_window()
+        self._close_spawn_panel()      # 右键重新开菜单时，旧的勾选面板先收掉
         # 菜单往下、往右挪一点，张开时光标不会正好压在第一个菜单项上，
         # 免得“点一下想关掉菜单”反而选中了「配色」「大小」。
         try:
@@ -439,13 +492,21 @@ class DeskPet:
     def on_drag(self, event):
         if self.takeover or not self.dragging:
             return
+        if not self.drag_moved:
+            # 阈值之前一个像素都不搬：这是「点一下」和「拖一下」的分界线。
+            limit = DRAG_START_PX * self.ui
+            if (abs(event.x_root - self.press_pos[0]) <= limit
+                    and abs(event.y_root - self.press_pos[1]) <= limit):
+                return
+            self.drag_moved = True
+            # 越过阈值这一刻把基准重新锚在当前鼠标与窗口的位置上，
+            # 窗口就不会因为「攒了几像素」而瞬移一下
+            self.drag_grab = (event.x_root - self.x, event.y_root - self.y)
         nx = event.x_root - self.drag_grab[0]
         ny = event.y_root - self.drag_grab[1]
-        if abs(event.x_root - self.press_pos[0]) > 4 or abs(event.y_root - self.press_pos[1]) > 4:
-            self.drag_moved = True
         self.x, self.y = float(nx), float(ny)
         self._place()
-        if self.mode != "drag" and self.drag_moved:
+        if self.mode != "drag":
             self.set_mode("drag")
             if self.food_item:
                 self.canvas.delete(self.food_item)
@@ -536,7 +597,7 @@ class DeskPet:
         if self.dir > 0:                 # 原版精灵朝左，朝右时整帧镜像，手也跟着翻
             ax = 1.0 - ax
         top = h - w                      # 立绘顶边在窗口里的 y（立绘宽高相等）
-        return self.x + ax * w, self.y + top + ay * w
+        return self.x + ax * w, self.y + top + ay * w + int(round(2 * self.k))
 
     def hit_by_mob(self, dx=0.0):
         """被怪打到（近战扑中 / 箭射中）：后仰、被击退、半秒无敌。
@@ -663,7 +724,9 @@ class DeskPet:
             hx = 1.0 - hx
             sign = 1.0
         w, _h = self._win_size()
-        return hx * w + sign * iw * 0.18, hy * w - ih * 0.42 + HEADROOM * self.k
+        # 立绘整体下移了 2 游戏像素（脚贴地），拳头坐标也得跟着往下挪同样多
+        foot = int(round(2 * self.k))
+        return hx * w + sign * iw * 0.18, hy * w - ih * 0.42 + HEADROOM * self.k + foot
 
     def _dir_pressed(self):
         """方向键正被按着吗（接管时用来打断吃东西 / 捡东西这些一次性动作）。"""
@@ -684,6 +747,27 @@ class DeskPet:
             return
         if not self.perch_sys.perch_on_window():
             messagebox.showinfo("上窗", self.perch_sys.reason or "没找到能站的窗口。")
+
+    # ---------------- 天气 ---------------- #
+    def rain_now(self, seconds=50.0):
+        """菜单「天气 → 雨天」：手上这一场雨下 `seconds` 秒，到点自己停。
+
+        只叠在真天气之上，**不改** world 的晴雨判定 —— 世界的雨是按钟点拨的，
+        手动雨一过就该回到「今天这个点到底下不下」。
+        """
+        self._rain_until = time.time() + float(seconds)
+        # 立刻给几滴，不然点完要等半秒才看见，像没生效
+        if self.mode in ("idle", "walk", "run"):
+            fx.rain(self, 3)
+        return True
+
+    def raining(self):
+        """这一刻该不该飘雨丝：世界在下，或者手动那 50 秒还没过。"""
+        return world.raining() or time.time() < self._rain_until
+
+    def rain_left(self):
+        """手动雨还剩几秒（0 = 没在手动下雨）。"""
+        return max(0.0, self._rain_until - time.time())
 
     # 下面这些名字测试、场景、诊断脚本一直在用，是对 PerchSystem 的门面
     def _own_hwnds(self):
@@ -737,7 +821,481 @@ class DeskPet:
         self.summon_mob("zombie")
 
     def _toggle_battle(self):
+        # 老接口：以前的「随机刷怪」单开关。现在统一由 spawn_pool 说了算，
+        # 这里保留成「两只怪一起开关」的快捷方式，外部脚本和老测试还能调。
         self.battle_on = bool(self.battle_var.get())
+        for kind in ("slime", "zombie"):
+            self.spawn_pool.add(kind) if self.battle_on else self.spawn_pool.discard(kind)
+
+    # ---------------- 「随机生成」的池子 ---------------- #
+    def _sync_spawn_flags(self):
+        """把池子翻成 RULES 认的那三个开关名。
+
+        主循环只认 `battle_on / event_on / bunny_on`（见 scenes.RULES 的 enabled），
+        而菜单勾的是**具体生物**，两边在这里对上：
+        史莱姆或僵尸任一在池 → 战斗场；迷失女孩 → 事件场；兔子 → 兔子场。
+        """
+        self.battle_on = bool(self.spawn_pool & {"slime", "zombie"})
+        self.event_on = "lost_girl" in self.spawn_pool
+        self.bunny_on = "bunny" in self.spawn_pool
+        # 菜单勾选框跟着池子走：老接口（_toggle_battle / _toggle_event / _toggle_bunny）
+        # 改的是池子，菜单上的勾也得跟着变，别两处各存一份
+        for kind, var in getattr(self, "pool_vars", {}).items():
+            var.set(kind in self.spawn_pool)
+
+    def toggle_spawn(self, kind, on=None):
+        """勾上 / 取消一只生物。勾上的才会进随机生成。"""
+        if kind not in SPAWN_LABELS:
+            return
+        if on is None:
+            var = getattr(self, "pool_vars", {}).get(kind)
+            on = bool(var.get()) if var else kind not in self.spawn_pool
+        if on:
+            self.spawn_pool.add(kind)
+        else:
+            self.spawn_pool.discard(kind)
+        self._sync_spawn_flags()
+        self._refresh_pool_vars()
+        self.save()
+
+    def _refresh_pool_vars(self):
+        """把面板/菜单上那几格勾选框拉回和 spawn_pool 一致。
+
+        勾选框懒建：面板没开过时 pool_vars 可以是空的，代码里别直接下标取。
+        """
+        for kind, var in getattr(self, "pool_vars", {}).items():
+            try:
+                var.set(kind in self.spawn_pool)
+            except Exception:
+                pass
+
+    def _ensure_pool_vars(self):
+        self.pool_vars = getattr(self, "pool_vars", {})
+        for kind, _label in self.SPAWN_KINDS:
+            if kind not in self.pool_vars:
+                self.pool_vars[kind] = tk.BooleanVar(value=(kind in self.spawn_pool))
+        self._refresh_pool_vars()
+        return self.pool_vars
+
+    # ---------------- 「随机生成」的勾选面板 ---------------- #
+    def open_spawn_panel(self, x=None, y=None):
+        """点菜单里的「随机生成」开出勾选面板。
+
+        为什么不做成三级菜单：Tk/Windows 的原生菜单**点一下 checkbutton 就
+        unpost**，想多勾只能反复右键 —— 这是菜单控件的行为，没有开关能拦。
+        所以这一项改成贴着菜单旁边的小面板：勾选时不动，点面板外面才收，
+        外观照着菜单做（浅灰底、左对齐、紧凑行高）。
+        """
+        self._close_spawn_panel()
+        self._close_tweak_panel()
+        if x is None or y is None:
+            cx, cy = win32.cursor_pos()
+            x, y = cx + 14, cy + 14
+        x, y = int(x), int(y)
+
+        win = tk.Toplevel(self.root)
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.configure(bg=MENU_BG, bd=1, relief="solid")
+
+        vars_map = self._ensure_pool_vars()
+        for i, (kind, label) in enumerate(self.SPAWN_KINDS):
+            var = vars_map[kind]
+            tk.Checkbutton(win, text=label, variable=var, anchor="w", bg=MENU_BG,
+                           activebackground=MENU_HOVER, selectcolor="#ffffff",
+                           relief="flat", bd=0, highlightthickness=0,
+                           font=("Microsoft YaHei UI", 10), padx=8,
+                           command=lambda k=kind: self.toggle_spawn(k)).pack(
+                fill="x", padx=2, pady=(6, 0) if i == 0 else 0)
+
+        tk.Frame(win, height=1, bg="#d6d6d6").pack(fill="x", padx=6, pady=(4, 2))
+        bar = tk.Frame(win, bg=MENU_BG)
+        bar.pack(fill="x", padx=6, pady=(0, 5))
+        for text, on in (("全选", True), ("全不选", False)):
+            tk.Button(bar, text=text, relief="flat", bd=0, bg=MENU_BG,
+                      activebackground=MENU_HOVER, font=("Microsoft YaHei UI", 9),
+                      padx=6, command=lambda v=on: self._all_spawn(v)).pack(side="left")
+        # 点面板外面会自动收（见 _watch_spawn_panel），这里再给一个明确的关闭方式
+        tk.Button(bar, text="关闭", relief="flat", bd=0, bg=MENU_BG,
+                  activebackground=MENU_HOVER, font=("Microsoft YaHei UI", 9),
+                  padx=6, command=self._close_spawn_panel).pack(side="right")
+        win.bind("<Escape>", lambda _e: self._close_spawn_panel())
+
+        win.update_idletasks()
+        # 贴着菜单右侧开；屏幕右边界放不下就往左翻
+        w, h = win.winfo_reqwidth(), win.winfo_reqheight()
+        sw, _sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        if x + w + 6 > sw:
+            x = max(0, x - w - 12)
+        if y + h + 6 > _sh:
+            y = max(0, _sh - h - 6)
+        win.geometry("+%d+%d" % (x, y))
+        win.update_idletasks()    # 别用 update()：菜单还挂着 grab，泵消息会重入
+        self.spawn_panel = win
+        self._panel_t0 = time.time()
+        self._panel_job = self.root.after(80, self._watch_spawn_panel)
+        return win
+
+    def popup_spawn_panel(self):
+        """菜单里点「随机生成」走这里：等菜单收干净了再开面板。
+
+        直接在菜单 command 里建 Toplevel，会踩进 tk_popup 的模态循环 ——
+        那时候一泵 Windows 消息就等于在 grab 中间重入 Tk，真机上直接闪退。
+        所以只记下光标位置，等菜单 unpost 之后再开。
+        """
+        try:
+            x, y = win32.cursor_pos()
+        except Exception:
+            x = y = None
+        self.root.after(60, lambda: self.open_spawn_panel(x, y))
+
+    def _all_spawn(self, on):
+        for kind, _label in self.SPAWN_KINDS:
+            self.toggle_spawn(kind, bool(on))
+
+    def _panel_rect(self):
+        win = self.spawn_panel
+        if win is None:
+            return None
+        try:
+            x, y = win.winfo_rootx(), win.winfo_rooty()
+            return x - 2, y - 2, x + win.winfo_width() + 2, y + win.winfo_height() + 2
+        except Exception:
+            return None
+
+    def _watch_spawn_panel(self):
+        """面板开着的时候盯着鼠标：点了面板外面的地方就收起来。
+
+        刻意**不用**低层鼠标钩子（WH_MOUSE_LL）：钩子回调是在 Windows 消息
+        处理的中间被系统调回来的，那一刻在回调里碰 Tk（`winfo_rootx`、
+        `root.after`）等于重入 Tcl 解释器，真机上就是一勾选闪退。
+        这里全部放在 Tk 自己的 after 定时器里，不存在重入。
+
+        GetAsyncKeyState 拿的是键状态位：高位=此刻按着，低位=上次问过之后
+        按过。单击只按几十毫秒，光看高位会漏，低位能稳稳抓到那一下。
+        刚开的那 0.3 秒不查 —— 那一下点击是「点菜单」本身。
+        """
+        win = self.spawn_panel
+        if win is None:
+            return
+        try:
+            if not win.winfo_exists():
+                self.spawn_panel = None
+                return
+        except Exception:
+            self.spawn_panel = None
+            return
+        if time.time() - self._panel_t0 > 0.3:
+            state = ctypes.windll.user32.GetAsyncKeyState(0x01)
+            rect = self._panel_rect()
+            if rect and (state & 0x8000 or state & 0x0001):
+                cx, cy = win32.cursor_pos()
+                if not (rect[0] <= cx <= rect[2] and rect[1] <= cy <= rect[3]):
+                    self._close_spawn_panel()
+                    return
+        self._panel_job = self.root.after(50, self._watch_spawn_panel)
+
+    def _close_spawn_panel(self):
+        win = getattr(self, "spawn_panel", None)
+        self.spawn_panel = None
+        job = getattr(self, "_panel_job", None)
+        self._panel_job = None
+        if job is not None:
+            try:
+                self.root.after_cancel(job)     # 别让残留的 after 在销毁后还来查
+            except Exception:
+                pass
+        if win is not None:
+            try:
+                win.destroy()
+            except Exception:
+                pass
+
+    # ---------------- 「睡姿 / Zzz」的数值调整面板 ---------------- #
+    def popup_tweak_panel(self, kind=None):
+        """菜单里点「睡姿…」「Zzz…」都走这里：等菜单收干净了再开面板。
+
+        和「随机生成」同一个坑：菜单 command 里直接建 Toplevel 会踩进
+        tk_popup 的模态循环，那时候泵消息等于在 grab 中间重入 Tcl，真机闪退。
+        `kind` 只是老接口兼容，面板统一一个（人物 + Zzz 都在里面）。
+        """
+        try:
+            x, y = win32.cursor_pos()
+        except Exception:
+            x = y = None
+        self.root.after(60, lambda: self.open_tweak_panel(x, y))
+
+    def _tweak_row(self, win, label, getter, minus, plus, left, right):
+        """一行「上移/下移」式按钮：中间是当前值，按一次就地改、标签跟着刷。"""
+        fr = tk.Frame(win, bg=MENU_BG)
+        fr.pack(fill="x", padx=8)
+
+        def refresh():
+            try:
+                val.config(text="%.1f" % float(getter()))
+            except Exception:
+                pass
+
+        def hit(fn):
+            def go():
+                try:
+                    fn()
+                finally:
+                    refresh()
+            return go
+
+        tk.Label(fr, text=label, bg=MENU_BG, anchor="w", width=4,
+                 font=("Microsoft YaHei UI", 9)).pack(side="left")
+        tk.Button(fr, text=left, relief="flat", bd=0, bg=MENU_BG, width=4,
+                  activebackground=MENU_HOVER, font=("Microsoft YaHei UI", 9),
+                  command=hit(minus)).pack(side="left", padx=2)
+        val = tk.Label(fr, text="", bg=MENU_BG, anchor="center", width=6,
+                       font=("Microsoft YaHei UI", 10))
+        val.pack(side="left")
+        tk.Button(fr, text=right, relief="flat", bd=0, bg=MENU_BG, width=4,
+                  activebackground=MENU_HOVER, font=("Microsoft YaHei UI", 9),
+                  command=hit(plus)).pack(side="left", padx=2)
+        refresh()
+        self._tweak_refresh.append(refresh)
+        return refresh
+
+    def open_tweak_panel(self, x=None, y=None):
+        """睡姿 + Zzz 的数值面板（一个窗口全都在）：连点不关，点面板外面才收。
+
+        为什么不做在菜单里：Tk 原生菜单点一下就 unpost，想连按两次「下移」
+        得重新右键两次。面板里每按一次就地改值、标签跟着刷，正躺着时
+        画面上立刻能看到变化。
+        """
+        self._close_spawn_panel()
+        self._close_tweak_panel()
+        if x is None or y is None:
+            cx, cy = win32.cursor_pos()
+            x, y = cx + 14, cy + 14
+        x, y = int(x), int(y)
+
+        win = tk.Toplevel(self.root)
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.configure(bg=MENU_BG, bd=1, relief="solid")
+
+        self._tweak_refresh = []
+        # 人物
+        tk.Label(win, text="人物", bg=MENU_BG, anchor="w",
+                 font=("Microsoft YaHei UI", 9)).pack(fill="x", padx=10, pady=(6, 1))
+        self._tweak_row(win, "睡姿", lambda: pet_art.LIE_SINK,
+                        lambda: self.nudge_lie(-0.4),
+                        lambda: self.nudge_lie(0.4), "上移", "下移")
+        # Zzz
+        tk.Frame(win, height=1, bg="#d6d6d6").pack(fill="x", padx=6, pady=(4, 2))
+        tk.Label(win, text="Zzz", bg=MENU_BG, anchor="w",
+                 font=("Microsoft YaHei UI", 9)).pack(fill="x", padx=10, pady=(0, 1))
+        self._tweak_row(win, "左右",
+                        lambda: self.state.get("zzz_dx", fx.ZZZ_DX_DEFAULT),
+                        lambda: self.nudge_zzz(-0.5),
+                        lambda: self.nudge_zzz(0.5), "←", "→")
+        self._tweak_row(win, "上下",
+                        lambda: self.state.get("zzz_sink", fx.ZZZ_SINK_DEFAULT),
+                        lambda: self.nudge_zzz_sink(-0.5),
+                        lambda: self.nudge_zzz_sink(0.5), "↑", "↓")
+
+        tk.Frame(win, height=1, bg="#d6d6d6").pack(fill="x", padx=6, pady=(4, 2))
+        bar = tk.Frame(win, bg=MENU_BG)
+        bar.pack(fill="x", padx=6, pady=(0, 5))
+        tk.Button(bar, text="复位睡姿", relief="flat", bd=0, bg=MENU_BG,
+                  activebackground=MENU_HOVER, font=("Microsoft YaHei UI", 9),
+                  padx=4, command=lambda: self._tweak_reset("lie")).pack(side="left")
+        tk.Button(bar, text="复位 Zzz", relief="flat", bd=0, bg=MENU_BG,
+                  activebackground=MENU_HOVER, font=("Microsoft YaHei UI", 9),
+                  padx=4, command=lambda: self._tweak_reset("zzz")).pack(side="left")
+        tk.Button(bar, text="关闭", relief="flat", bd=0, bg=MENU_BG,
+                  activebackground=MENU_HOVER, font=("Microsoft YaHei UI", 9),
+                  padx=6, command=self._close_tweak_panel).pack(side="right")
+        win.bind("<Escape>", lambda _e: self._close_tweak_panel())
+
+        win.update_idletasks()
+        w, h = win.winfo_reqwidth(), win.winfo_reqheight()
+        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        if x + w + 6 > sw:
+            x = max(0, x - w - 12)
+        if y + h + 6 > sh:
+            y = max(0, sh - h - 6)
+        win.geometry("+%d+%d" % (x, y))
+        win.update_idletasks()    # 别用 update()：菜单可能还挂着 grab
+        self.tweak_panel = win
+        self._tweak_t0 = time.time()
+        self._tweak_job = self.root.after(80, self._watch_tweak_panel)
+        return win
+
+    def _tweak_rect(self):
+        win = self.tweak_panel
+        if win is None:
+            return None
+        try:
+            x, y = win.winfo_rootx(), win.winfo_rooty()
+            return x - 2, y - 2, x + win.winfo_width() + 2, y + win.winfo_height() + 2
+        except Exception:
+            return None
+
+    def _watch_tweak_panel(self):
+        """面板开着时盯着鼠标：点了面板外的地方面板才收（点按钮不收）。
+
+        和「随机生成」同一条：不用 WH_MOUSE_LL 钩子（回调里碰 Tk 会重入闪退），
+        全部走 after 轮询；刚开那 0.3 秒不查，那是「点菜单」本身那一下。
+        """
+        win = self.tweak_panel
+        if win is None:
+            return
+        try:
+            if not win.winfo_exists():
+                self.tweak_panel = None
+                return
+        except Exception:
+            self.tweak_panel = None
+            return
+        if time.time() - self._tweak_t0 > 0.3:
+            state = ctypes.windll.user32.GetAsyncKeyState(0x01)
+            rect = self._tweak_rect()
+            if rect and (state & 0x8000 or state & 0x0001):
+                cx, cy = win32.cursor_pos()
+                if not (rect[0] <= cx <= rect[2] and rect[1] <= cy <= rect[3]):
+                    self._close_tweak_panel()
+                    return
+        self._tweak_job = self.root.after(50, self._watch_tweak_panel)
+
+    def _close_tweak_panel(self):
+        win = getattr(self, "tweak_panel", None)
+        self.tweak_panel = None
+        job = getattr(self, "_tweak_job", None)
+        self._tweak_job = None
+        if job is not None:
+            try:
+                self.root.after_cancel(job)
+            except Exception:
+                pass
+        if win is not None:
+            try:
+                win.destroy()
+            except Exception:
+                pass
+        self._tweak_refresh = []
+
+    # ---------------- 老板键面板 ---------------- #
+    def popup_hotkey_panel(self):
+        """设置 → 老板键：看当前快捷键，点「修改」按一组新组合，保存落存档。"""
+        self._close_hotkey_panel()
+        self._close_tweak_panel()
+        self._close_spawn_panel()
+        cx, cy = cursor_pos()
+        x, y = int(cx + 14), int(cy + 14)
+
+        win = tk.Toplevel(self.root)
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.configure(bg=MENU_BG, bd=1, relief="solid")
+
+        self._hk_tmp = dict(self.hotkey)
+        self._hk_recording = False
+
+        tk.Label(win, text="老板键（一键隐藏 / 显示）", bg=MENU_BG, anchor="w",
+                 font=("Microsoft YaHei UI", 9)).pack(fill="x", padx=10, pady=(8, 2))
+        key_lab = tk.Label(win, text=hotkey.pretty(self.hotkey), bg=MENU_BG,
+                           anchor="center", font=("Microsoft YaHei UI", 12, "bold"),
+                           width=16)
+        key_lab.pack(fill="x", padx=10, pady=2)
+        hint = tk.Label(win, text="", bg=MENU_BG, anchor="center",
+                        font=("Microsoft YaHei UI", 8), fg="#666")
+        hint.pack(fill="x", padx=10)
+
+        def start_record():
+            self._hk_recording = True
+            self._hk_tmp = dict(hotkey.DEFAULT_HOTKEY)
+            key_lab.config(text="…")
+            hint.config(text="请按下新的组合键…")
+            win.focus_set()
+
+        def on_key(e):
+            if not self._hk_recording:
+                return
+            vk = int(e.keycode)
+            if vk == hotkey.VK_ESCAPE:
+                return  # Esc 用来关面板，不当热键主键
+            mods = hotkey.mods_pressed()
+            if hotkey.is_modifier(vk):
+                # 只按到修饰键：先记下修饰，等主键
+                self._hk_tmp.update(mods)
+                key_lab.config(text=hotkey.pretty(self._hk_tmp) + " + ?")
+                return
+            self._hk_tmp = {"vk": vk, **mods}
+            self._hk_recording = False
+            key_lab.config(text=hotkey.pretty(self._hk_tmp))
+            hint.config(text="再点「保存」生效")
+
+        win.bind("<Key>", on_key)
+
+        bar = tk.Frame(win, bg=MENU_BG)
+        bar.pack(fill="x", padx=6, pady=(6, 6))
+        tk.Button(bar, text="修改", relief="flat", bd=0, bg=MENU_BG,
+                  activebackground=MENU_HOVER, font=("Microsoft YaHei UI", 9),
+                  padx=4, command=start_record).pack(side="left")
+
+        def save():
+            self.hotkey = hotkey.normalize(self._hk_tmp)
+            store.save(self)
+            self._close_hotkey_panel()
+
+        tk.Button(bar, text="保存", relief="flat", bd=0, bg=MENU_BG,
+                  activebackground=MENU_HOVER, font=("Microsoft YaHei UI", 9),
+                  padx=4, command=save).pack(side="right")
+        tk.Button(bar, text="取消", relief="flat", bd=0, bg=MENU_BG,
+                  activebackground=MENU_HOVER, font=("Microsoft YaHei UI", 9),
+                  padx=4, command=self._close_hotkey_panel).pack(side="right", padx=4)
+        win.bind("<Escape>", lambda _e: self._close_hotkey_panel())
+
+        win.update_idletasks()
+        w, h = win.winfo_reqwidth(), win.winfo_reqheight()
+        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        if x + w + 6 > sw:
+            x = max(0, x - w - 12)
+        if y + h + 6 > sh:
+            y = max(0, sh - h - 6)
+        win.geometry("+%d+%d" % (x, y))
+        win.update_idletasks()
+        self.hotkey_panel = win
+
+    def _close_hotkey_panel(self):
+        win = getattr(self, "hotkey_panel", None)
+        self.hotkey_panel = None
+        if win is not None:
+            try:
+                win.destroy()
+            except Exception:
+                pass
+
+    def _tweak_reset(self, kind):
+        if kind == "lie":
+            self.reset_lie()
+        else:
+            self.reset_zzz()
+        for fn in list(self._tweak_refresh):
+            try:
+                fn()
+            except Exception:
+                pass
+
+    def random_mob_key(self):
+        """随机生成时挑哪只怪：池里只有一种就给那一种，两种都在才按钟点偏向。
+
+        原来是写死的「白天史莱姆、夜里僵尸」，现在勾选才是硬条件 ——
+        只勾僵尸的话白天也来僵尸（手点的菜单本来就不按钟点，这里同理）。
+        """
+        pool = getattr(self, "spawn_pool", set())
+        prefer = "zombie" if world.is_night() else "slime"
+        other = "slime" if prefer == "zombie" else "zombie"
+        if prefer in pool:
+            return prefer
+        if other in pool:
+            return other
+        return prefer
 
     # ---------------- 迷失女孩 ----------------
     def summon_lost_girl(self):
@@ -750,9 +1308,17 @@ class DeskPet:
 
     def _toggle_event(self):
         self.event_on = bool(self.event_var.get())
+        if self.event_on:
+            self.spawn_pool.add("lost_girl")
+        else:
+            self.spawn_pool.discard("lost_girl")
 
     def _toggle_bunny(self):
         self.bunny_on = bool(self.bunny_var.get())
+        if self.bunny_on:
+            self.spawn_pool.add("bunny")
+        else:
+            self.spawn_pool.discard("bunny")
 
     def summon_bunny(self):
         return self.bunny.start()
@@ -790,15 +1356,8 @@ class DeskPet:
         self.loot_sys.abort()            # 手上那件直接进兜
         self.attack_until = 0.0
         if want:
-            if not self.hook.install():
-                self.takeover = False
-                self.takeover_var.set(False)
-                messagebox.showwarning(
-                    "接管失败", "没能装上键盘 / 鼠标钩子，接管操控没打开。")
-                return
             self.next_wander = time.time() + 86400
         else:
-            self.hook.uninstall()
             self.next_wander = time.time() + random.uniform(6, 14)
         self.jz = 0.0
         self.jv = 0.0
@@ -807,8 +1366,54 @@ class DeskPet:
         self._place()
         self.set_mode("idle")
 
+    def toggle_boss(self):
+        """老板键：一键把桌宠整个藏起来 / 再叫出来。"""
+        self.boss_hidden = not self.boss_hidden
+        if self.boss_hidden:
+            # 手上那件先收进兜
+            self.loot_sys.abort()
+            if self.food_item:
+                self.canvas.delete(self.food_item)
+                self.food_item = None
+            # 游离菜单面板直接收掉，别留下浮在桌面的小窗
+            self._close_spawn_panel()
+            self._close_tweak_panel()
+            self._close_hotkey_panel()
+            # 快照其余顶层窗口的显隐，再统一收起：场景层（怪 / 箭 / 粒子）、
+            # 兔子 / 砍树小窗、掉落物小窗都是 root 名下的 Toplevel，光藏主窗口
+            # 它们会留在桌面上。
+            self._boss_win_state = {}
+            for w in self._all_toplevels():
+                try:
+                    self._boss_win_state[w] = w.state()
+                    w.withdraw()
+                except Exception:
+                    pass
+            self.root.withdraw()
+        else:
+            self.root.deiconify()
+            # 按快照还原：隐藏前本来就收起的层，恢复时不再亮出来
+            for w, st in getattr(self, "_boss_win_state", {}).items():
+                try:
+                    if st != "withdrawn":
+                        w.deiconify()
+                except Exception:
+                    pass
+            self._boss_win_state = {}
+            self.root.update_idletasks()
+
+    def _all_toplevels(self):
+        """root 名下所有独立顶层窗口（场景层 / 小窗都建在这下面）。"""
+        return [ch for ch in self.root.winfo_children()
+                if isinstance(ch, tk.Toplevel)]
+
     def _on_key(self, msg, vk):
-        """钩子回调：只管记状态，判断和位移一律交给主循环。"""
+        """钩子回调：只管记标志位，判断和位移一律交给主循环。"""
+        # 老板键优先：不管接管开没开，命中就交给主循环切显隐。
+        if msg in (input_hook.WM_KEYDOWN, input_hook.WM_SYSKEYDOWN):
+            if hotkey.matches(self.hotkey, vk):
+                self._boss_pressed = True
+                return
         if not self.takeover:
             return
         if vk not in (input_hook.VK_A, input_hook.VK_D, input_hook.VK_LEFT,
@@ -908,14 +1513,27 @@ class DeskPet:
 
     def nudge_zzz(self, delta: float):
         """Zzz 图标左右挪 `delta` 个游戏像素（正数往床尾那边，即往右）。"""
-        want = max(-8.0, min(8.0, round(float(self.state.get("zzz_dx", 0.0)) + delta, 2)))
+        cur = float(self.state.get("zzz_dx", fx.ZZZ_DX_DEFAULT))
+        want = max(-8.0, min(8.0, round(cur + delta, 2)))
         self.state["zzz_dx"] = want
         self._drop_sleep_icon()
         if self.mode == "sleep":
             self.spawn_zzz()
 
+    def nudge_zzz_sink(self, delta: float):
+        """Zzz 图标上下挪 `delta` 个游戏像素（正数往下压，贴住头顶）。"""
+        cur = float(self.state.get("zzz_sink", fx.ZZZ_SINK_DEFAULT))
+        want = max(-8.0, min(12.0, round(cur + delta, 2)))
+        self.state["zzz_sink"] = want
+        fx.ZZZ_SINK = want
+        self._drop_sleep_icon()
+        if self.mode == "sleep":
+            self.spawn_zzz()
+
     def reset_zzz(self):
-        self.state["zzz_dx"] = 0.0
+        self.state["zzz_dx"] = fx.ZZZ_DX_DEFAULT
+        self.state["zzz_sink"] = fx.ZZZ_SINK_DEFAULT
+        fx.ZZZ_SINK = fx.ZZZ_SINK_DEFAULT
         self._drop_sleep_icon()
         if self.mode == "sleep":
             self.spawn_zzz()
@@ -1001,6 +1619,9 @@ class DeskPet:
     PET_BASE = PET_BASE
     HEADROOM = HEADROOM
     SIZES = SIZES
+    # 「事件 → 随机生成」的清单也挂一份：菜单模块只拿到 pet，不 import 本模块
+    SPAWN_KINDS = SPAWN_KINDS
+    SPAWN_LABELS = SPAWN_LABELS
 
     def _to_photo(self, img):
         return sprite.to_photo(img)
@@ -1095,6 +1716,26 @@ class DeskPet:
         w, h = self._win_size()
         ground_y = self._stand_y()
 
+        # 老板键切显隐（回调里只置标志，这里才动窗口）
+        if self._boss_pressed:
+            self._boss_pressed = False
+            self.toggle_boss()
+
+        # ---- 显示自愈 ----
+        # 现场反馈：全屏窗口之后再切回来就看不到它了，按 Win+D 回到桌面也看不到。
+        # Windows 那边会把这几个 topmost 的透明小窗口一起藏掉（shell 的「显示桌面」
+        # 连置顶窗口都藏），或者被别的程序抢走 topmost 位。这里每 1.5 秒问一次
+        # 「我还看得见吗」，被藏了就 ShowWindow 回来、topmost 掉了就补上，不抢焦点。
+        # 老板键手动藏起来的不算丢窗口，别自愈把它又弹回来。
+        if not self.boss_hidden and time.time() > self.next_guard:
+            self.next_guard = time.time() + 1.5
+            try:
+                root_id = self.root.winfo_id()
+                win32.ensure_shown(
+                    root_id, bool(int(self.root.attributes("-topmost") or 0)))
+            except Exception:
+                pass
+
         # ---- 眨眼 ----
         if time.time() > self.next_blink:
             self.blink_until = t + 0.13
@@ -1132,6 +1773,7 @@ class DeskPet:
         # 睡着也能刷 —— 怪一出来会把人叫醒（各场景 start 里调 pet.wake()）。
         # 挨着这几条：同一时刻只演一场，谁 active 就全家让路。
         if (not self.dragging and not self.takeover and not self._hop
+                and not self.boss_hidden
                 and self.mode in ("idle", "walk", "sleep")
                 # 只让「占桌面」的那几场互相让路；兔子这种活的背景不算
                 and not any(getattr(self, r.attr).active
@@ -1241,9 +1883,9 @@ class DeskPet:
         # ---- 天气：下雨时在窗口顶上飘几条雨丝 ----
         # 只有雨、没有全屏叠加窗：为了天气给桌面铺一层透明全屏窗，每秒要重绘
         # 几十次，把刚压下去的稳态开销又抬回去不值当
-        if (world.raining() and not self.dragging and not self.battle.active
-                and self.mode in ("idle", "walk", "run") and random.random() < 0.05):
-            fx.rain(self, 2)
+        if (self.raining() and not self.dragging and not self.battle.active
+                and self.mode in ("idle", "walk", "run") and random.random() < 0.12):
+            fx.rain(self, 1)
 
         if self.particles:
             self._step_particles(dt)

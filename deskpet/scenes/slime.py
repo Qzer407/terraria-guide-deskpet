@@ -37,6 +37,8 @@ class BattleScene:
         self.stage = arena.Stage(pet)
         self.particles = arena.Particles(self.stage)
         self.arrows_sys = projectile.Arrows(self.stage, pet)
+        # 箭要能借着这层画布给被误伤的兔子冒烟（见 projectile.step）
+        self.arrows_sys.particles = self.particles
         self.ai = guide_ai.GuideFighter(pet, self.arrows_sys, shoot_gap=0.9)
         # 向导自己也算一个「可被射中」的目标：以后挂了 ranged 的怪能打到他，
         # 向导的箭因为 team 不同不会误伤自己
@@ -75,10 +77,11 @@ class BattleScene:
 
     # ---------------- 开始 / 收场 ---------------- #
     def start(self, spec_key: str | None = None) -> bool:
-        """放一只怪出来。spec_key 为空时按系统时钟挑：白天史莱姆，夜里僵尸。
+        """放一只怪出来。spec_key 为空时问主人：「随机生成」池里勾了谁就刷谁。
 
-        菜单手点「叫一只史莱姆来」永远给 "slime"（想看点什么是玩家的自由），
-        随机刷怪才按时间走。
+        菜单手点「史莱姆」永远给 spec_key="slime"（想看点什么是玩家的自由）；
+        自己登场的那种走 `pet.random_mob_key()` —— 池里只有一种就是它，
+        史莱姆和僵尸都勾了才按系统时钟偏向（白天史莱姆、夜里僵尸）。
         """
         if self.active:
             return False
@@ -90,7 +93,7 @@ class BattleScene:
         if not self.stage.ensure():
             return False
 
-        key = spec_key or ("zombie" if world.is_night() else "slime")
+        key = spec_key or pet.random_mob_key()
         self.spec_key = key
         spec = mobs.SPECS[key]
         body_h = pet.k * 56.0

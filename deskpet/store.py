@@ -14,6 +14,8 @@ import os
 import time
 
 import deskpet.art as pet_art
+import deskpet.fx as fx
+import deskpet.hotkey as hotkey
 from deskpet.paths import CONFIG_DIR, CONFIG_PATH
 
 
@@ -39,6 +41,8 @@ def save(pet):
         "battle_on": bool(pet.battle_on),
         "event_on": bool(pet.event_on),
         "bunny_on": bool(pet.bunny_on),
+        # 「事件 → 随机生成」勾上的生物清单（老存档没有这个字段，读的时候按上面三个开关反推）
+        "spawn_pool": sorted(getattr(pet, "spawn_pool", ())),
         "coins": int(pet.coins),
         "apples": int(getattr(pet, "apples", 0)),
         "fish": int(getattr(pet, "fish", 0)),
@@ -46,8 +50,10 @@ def save(pet):
         "stones": int(getattr(pet, "stones", 0)),
         "ores": int(getattr(pet, "ores", 0)),
         "sound_on": bool(getattr(pet, "sound_on", True)),
-        "lie_sink": round(float(getattr(pet_art, "LIE_SINK", 3.2)), 2),
-        "zzz_dx": round(float(pet.state.get("zzz_dx", 0.0)), 2),
+        "hotkey": hotkey.normalize(getattr(pet, "hotkey", hotkey.DEFAULT_HOTKEY)),
+        "lie_sink": round(float(getattr(pet_art, "LIE_SINK", pet_art.LIE_SINK_DEFAULT)), 2),
+        "zzz_dx": round(float(pet.state.get("zzz_dx", fx.ZZZ_DX_DEFAULT)), 2),
+        "zzz_sink": round(float(pet.state.get("zzz_sink", fx.ZZZ_SINK_DEFAULT)), 2),
     }
     try:
         os.makedirs(CONFIG_DIR, exist_ok=True)

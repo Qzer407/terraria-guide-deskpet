@@ -94,6 +94,9 @@ class Stage:
     def show(self) -> bool:
         if not self.ensure():
             return False
+        # 老板键藏起来期间，场景 tick 别把这层又亮回桌面
+        if getattr(self.pet, "boss_hidden", False):
+            return False
         try:
             if self.win.state() == "withdrawn":
                 self.win.deiconify()

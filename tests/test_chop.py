@@ -26,7 +26,7 @@ def main():
     check("树站在人右边", p.chop.base_screen[0] > p.x + p._win_size()[0] * 0.5)
     check("树根踩在脚那条线上", abs(p.chop.base_screen[1] - p.stand_feet()) <= 2)
     tree_w, tree_h = p.chop.w, p.chop.h
-    check("树是原版 76x256（16 格高）的比例", abs(tree_w / tree_h - 76 / 256.0) < 0.02,
+    check("树是原版树冠宽度（84 = 树枝宽）", abs(tree_w / tree_h - 84 / 256.0) < 0.02,
           "%dx%d" % (tree_w, tree_h))
     check("树高按游戏像素是 16 格", abs(tree_h / p.k - chop.TREE_GAME_H) <= 2,
           "%.1f 游戏像素 / %.2f 格" % (tree_h / p.k, tree_h / p.k / 16.0))
@@ -43,7 +43,8 @@ def main():
     # 素材侧：树干往上接得严丝合缝，不许出现断层（否则高树中间会豁一条）
     import deskpet.art as art
     full = art.tree_art(chop.TREE_GAME_H, 1.0, 0)
-    check("游戏像素 1:1：16 格高、76 宽", full.size == (76, chop.TREE_GAME_H),
+    check("树是原版树冠宽度（84，树冠 82 + 左右各 1）",
+          full.width == art.TREE_W,
           str(full.size))
     px = full.load()
     holes = [y for y in range(8, chop.TREE_GAME_H - 60)
@@ -51,23 +52,26 @@ def main():
                         for x in range(*art.TREE_TRUNK_X))]
     check("树干从树冠到树根没有断层", not holes, "断在 y=%s" % holes[:5])
 
-    def trunk_solid(im):
-        p2 = im.load()
-        y = chop.TREE_GAME_H - art.TREE_HIT_UP
-        return sum(1 for x in range(*art.TREE_TRUNK_X) if p2[x, y][3] > 0)
+    # 树干底格左右各贴一片官方斜根帧，底部比树干宽出一截
+    y_bottom = chop.TREE_GAME_H - 3
+    xs = [x for x in range(full.width) if px[x, y_bottom][3] > 0]
+    check("树底有根（底宽明显大于树干）",
+          bool(xs) and (max(xs) - min(xs)) >= 30,
+          "底行宽 %s" % ((max(xs) - min(xs)) if xs else 0))
 
-    s = [trunk_solid(art.tree_art(chop.TREE_GAME_H, 1.0, d)) for d in (0, 1, 2, 3)]
-    check("每一斧都咬得更深（口子一斧比一斧宽）",
-          s[0] > s[1] > s[2] > s[3], "实心像素 %s" % s)
-    check("三斧后树干被咬掉一半以上", s[3] <= s[0] * 0.5, "%d -> %d" % (s[0], s[3]))
-    im3 = art.tree_art(chop.TREE_GAME_H, 1.0, 3)
-    cracked = sum(1 for y in range(im3.height - art.TREE_HIT_UP - 28, im3.height)
-                  for x in range(30, 48) if im3.getpixel((x, y)) == art.TREE_CRACK)
-    check("砍痕往上崩出裂缝", cracked >= 8, "%d 像素" % cracked)
-    crack1 = sum(1 for y in range(im3.height - art.TREE_HIT_UP - 28, im3.height)
-                 for x in range(30, 48)
-                 if art.tree_art(chop.TREE_GAME_H, 1.0, 1).getpixel((x, y)) == art.TREE_CRACK)
-    check("裂缝一斧比一斧长", cracked > crack1 * 1.5, "%d vs %d" % (crack1, cracked))
+    # 被砍裂纹走原版现成 TileCracks 帧叠加：三斧分别叠第 0/1/2 行，
+    # 帧随斧数变密；树干本身保持完整，不挖像素、不画裂痕线。
+    check("三档裂纹帧取自裂纹表不同行",
+          art._crack_frame(1).tobytes() != art._crack_frame(3).tobytes(),
+          "1 斧和 3 斧裂纹帧相同")
+    base = art.tree_art(chop.TREE_GAME_H, 1.0, 0)
+    for d in (1, 2, 3):
+        im = art.tree_art(chop.TREE_GAME_H, 1.0, d)
+        diff = sum(1 for y in range(im.height - art.TREE_HIT_UP - art.CRACK_FRAME,
+                                    im.height - art.TREE_HIT_UP + art.CRACK_FRAME // 2)
+                   for x in range(*art.TREE_TRUNK_X)
+                   if im.getpixel((x, y)) != base.getpixel((x, y)))
+        check("第 %d 斧在树干上叠了裂纹" % d, diff > 0, "差异 %d 像素" % diff)
 
     # ---- 1.5 第一斧咬进树干：崩木屑 ----
     pump(p, chop.HIT_AT + 0.06)
@@ -79,28 +83,51 @@ def main():
     check("换的是同一尺寸的受伤树",
           p.chop.img.size == (p.chop.w, p.chop.h),
           str(p.chop.img.size))
+    check("斧头砍在树干最底那一格（离树根不到 2 格）",
+          0 < art.TREE_HIT_UP <= 32, "TREE_HIT_UP=%d" % art.TREE_HIT_UP)
+    ys = [c["y"] for c in p.chop.chips]
+    check("木屑从树根迸出来，不是半腰",
+          bool(ys) and min(ys) > p.chop.h * 0.80,
+          "最低 %s / 树高 %s" % ([round(v) for v in ys[:3]], p.chop.h))
 
-    # 抖动改成了「画布里横移」：抖一下要看得见，抖完必须归零，不能一斧一斧累积。
-    # 这里自己给一个确定的抖动窗口，不去赌「正好停在命中那几帧」。
-    p.chop.shake_dir = 1.0
-    p.chop.shake_until = time.perf_counter() + 0.3
+    # 原版砍树树是图格，被砍时整棵树不晃（只有斧口崩 dust）——
+    # 这里守住「进命中也纹丝不动」，防止又被人加回抖动。
+    co0 = p.chop.canvas.coords(p.chop.item)
     pump(p, 0.06)
-    check("挨斧子抖了一格", p.chop._jx >= 1, "jx=%d" % p.chop._jx)
-    co = p.chop.canvas.coords(p.chop.item)
-    check("抖动落在 item 坐标上", abs(co[0] - p.chop._jx) < 0.01 and abs(co[1]) < 0.01,
-          str([round(v, 1) for v in co]))
-    p.chop.shake_until = 0.0        # 抖完
-    pump(p, 0.08)
-    check("抖完回到原位", p.chop._jx == 0, "jx=%d" % p.chop._jx)
-    co = p.chop.canvas.coords(p.chop.item)
-    check("item 也回到 0,0", abs(co[0]) < 0.01 and abs(co[1]) < 0.01,
-          str([round(v, 1) for v in co]))
+    co1 = p.chop.canvas.coords(p.chop.item)
+    check("挨斧子树不晃（原版没有抖动）",
+          not hasattr(p.chop, "shake_until") and not hasattr(p.chop, "_jx"),
+          "还有 shake 字段")
+    check("立绘坐标一直是 0,0",
+          list(co0) == [0.0, 0.0] and list(co1) == [0.0, 0.0],
+          "%s / %s" % (co0, co1))
 
-    # ---- 2 三斧子后倒下 ----
-    pump(p, chop.CHOPS * chop.SWING + 0.15)
-    check("砍够三下就进倒树", p.chop.hits >= chop.CHOPS, "hits=%d" % p.chop.hits)
-    pump(p, chop.FALL_TIME + 0.12)
+    # ---- 2 三斧子后崩开（原版：树当场消失 + 木屑尘，不是整棵倒下）----
+    # pump 是按真实时间推进的，一把全跑到「崩开之后」就抓不到那一瞬了，
+    # 所以先跑到第三斧附近，再用 20ms 的小步逼近 burst 那一帧。
+    pump(p, chop.CHOPS * chop.SWING - 0.6)
+    t_end = time.perf_counter() + 2.0
+    best = list(p.chop.chips)
+    while time.perf_counter() < t_end and not (p.chop.phase == "burst" and p.chop.chips):
+        pump(p, 0.02)
+        if len(p.chop.chips) > len(best):
+            best = list(p.chop.chips)
+    check("砍够三下就进崩开", p.chop.hits >= chop.CHOPS, "hits=%d" % p.chop.hits)
+    check("阶段是 burst 不是 fall", p.chop.phase == "burst",
+          "phase=%s" % p.chop.phase)
+    check("树当场消失了", p.chop.item is None)
+    check("崩开时喷的是原版木屑", len(best) >= chop.BURST_N - 10,
+          "木屑 %d 粒（喷 %d）" % (len(best), chop.BURST_N))
+    full = int(round(8 * p.k))
+    check("木屑用的是 Dust.png 的一颗 8x8", bool(best) and all(
+        0 < c["photo"].width() <= full and 0 < c["photo"].height() <= full
+        for c in best), "最大 %d" % full)
+    vx = {round(c["vx"], 1) for c in best}
+    check("木屑朝不同方向飞", len(vx) >= 3, "不同 vx：%d 种" % len(vx))
+    check("崩开时整棵没有旋转", not hasattr(chop, "FALL_ANGLE"))
+    pump(p, chop.BURST_TIME + 0.12)
     check("树收场了", not p.chop.active and p.chop.win is None)
+    check("木屑也收干净了", not p.chop.chips)
     dropped = len(p.loot_sys.dots) + (p.apples - a_before)   # 当场被捡走的那颗也算
     check("掉了三个苹果", dropped == chop.APPLES,
           "地上 %d 件，已经捡 %d 个" % (len(p.loot_sys.dots), p.apples - a_before))

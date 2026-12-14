@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -21,9 +22,15 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 import main  # noqa: E402
-from deskpet import sfx  # noqa: E402
+from deskpet import sfx, store  # noqa: E402
 
 sfx.set_enabled(False)      # 测试机不响：原版音效真放起来是一串「咚咚咚」
+
+# 存档也指到临时目录：有的用例会调 pet.save()（比如勾选随机生成），
+# 不拦就会把测试状态写进用户真实存档（踩过一次，把 topmost 关了）
+_TMP_SAVE = tempfile.mkdtemp(prefix="deskpet_test_state_")
+store.CONFIG_DIR = _TMP_SAVE
+store.CONFIG_PATH = os.path.join(_TMP_SAVE, "state.json")
 
 main.enable_dpi_awareness()
 

@@ -52,7 +52,6 @@ HAND_OVERRIDE = {ATTACK_FRAME: (0.262, 0.560)}
 # 砍树：铜斧 + 森林树
 # --------------------------------------------------------------------------- #
 AXE_PATH = paths.COPPER_AXE
-TREE_PATH = paths.TREE
 
 AXE_SRC_H = 28          # 铜斧源图 32x28，和 56 高的立绘同一把尺子（1:1）
 # 斧子握在柄尾：图里斧柄从左下 (2,26) 斜到右上 (17,9)，刃在右上。
@@ -280,125 +279,115 @@ def rod_tip(size: int, flip: bool, pad_x: int = 0, pad_top: int = 0,
     if flip:
         hxn = 1.0 - hxn
     left = hxn * size - gx + int(pad_x)
-    top = hyn * size - gy + int(pad_top)
+    # 和 render 一样要补脚底那 2 像素（身体整体下移，握把位置跟着下移）
+    top = hyn * size - gy + int(pad_top) + int(round(2.0 * size / BASE))
     tx = ROD_TIP[0] if flip else 1.0 - ROD_TIP[0]
     return (left + tx * im.width, top + ROD_TIP[1] * im.height)
 
 
 _TREES: dict[tuple, Image.Image] = {}
 
-# 树干能安全往上接的那一段（原生图 76x142 里 y=64..71 只有树干、没有枝和根）
-TREE_REPEAT_Y = (64, 72)
-# 树干在原生图里是 1 格宽：x=30..45
-TREE_TRUNK_X = (30, 46)
-# 原生图的高度（游戏像素）
-TREE_NATIVE_H = 142
-# 斧头咬在树干上的高度（离树根多少游戏像素）
-TREE_HIT_UP = 45
-# 每一斧咬进去多深（占树干宽度的比例），越砍越深
-TREE_BITE = (0.0, 0.34, 0.58, 0.82)
-TREE_CRACK = (74, 52, 34, 255)      # 裂口/裂缝的暗褐色
+# 原版森林树是三段拼出来的（跟游戏里渲染树的办法一模一样）：
+#   树冠 tree_top.png  82x82，底部自带一小节树干（x=32..47）
+#   树干 tree_trunk.png 14x16，一节一节往上摞
+#   树枝 tree_branch.png 84x42，中间穿过树干、两边各伸一根带叶的枝
+TREE_W = 84                     # 树枝最宽，画布就按它定
+TREE_TOP_H = 82                 # 树冠高
+TREE_TRUNK_TOP = 76             # 树冠里树干从 y=76 往下伸
+TREE_TRUNK_X = (34, 48)         # 树干在图里的横向范围（14 宽，居中对齐树冠那节）
+# 树枝挂在哪几层（y，从树冠底往下）：原版高树就是零星两三根，不是一层一层对称
+TREE_BRANCH_YS = (104, 166)
+# 斧头咬在树干上的高度（离树根多少游戏像素）。
+# 原版砍树是把准星放在**树干最底下那一格**：wiki 明说「砍在最底下那层中央的
+# 图格上会摧毁整棵树」，攻略也让人「left-click on the BASE of a tree」。
+TREE_HIT_UP = 32
+# 裂纹表 TileCracks.png：4 行 x 6 列、每帧 18x18，行号越大裂纹越密；
+# 砍 1/2/3 斧分别叠加到第 0/1/2 行的现成裂纹帧上（不挖树干像素、不画裂痕线）。
+CRACK_FRAME = 18
+CRACK_ROW = (0, 1, 2)
 
 
 def _tall_tree(game_h: int) -> Image.Image:
-    """把原版小树（76x142，约 8.9 格）接成任意高度的原版树。
+    """按原版规则拼一棵森林树，`game_h` 是想要的游戏像素高度（16 格 = 256）。
 
-    原版图里 y=64..71 这 8 行只有树干（x=30..45）、既没枝也没根，所以往上
-    重复这一段就够了 —— 游戏里高树本来就是这么长的：树冠不变、树干一节一节
-    往上摞。宽度不变（76），树冠大小不动，只是树干变长，这才像原版的高树。
+    跟游戏渲染树的顺序一样：先把树干一节一节摞到底，再挂树枝，最后把树冠
+    盖在顶端（树冠底部自带一截树干，正好接上）。树干底格左右各贴一片官方
+    斜根帧，就是原版树落地处向两侧伸出去的短根。树宽 84、树冠 82，比例原版。
     """
-    src = Image.open(TREE_PATH).convert("RGBA")
-    if src.height != TREE_NATIVE_H:
-        src = src.resize((76, TREE_NATIVE_H), Image.NEAREST)
-    extra = max(0, int(game_h) - TREE_NATIVE_H)
-    if extra <= 0:
-        return src.crop((0, 0, 76, int(game_h)))
+    h = max(TREE_TOP_H, int(game_h))
+    trunk = Image.open(paths.TREE_TRUNK).convert("RGBA")
+    branch = Image.open(paths.TREE_BRANCH).convert("RGBA")
+    root_l = Image.open(paths.TREE_ROOT_L).convert("RGBA")
+    root_r = Image.open(paths.TREE_ROOT_R).convert("RGBA")
+    top = Image.open(paths.TREE_TOP).convert("RGBA")
+    if top.width != 82:
+        top = top.resize((82, 82), Image.NEAREST)
 
-    # 顺序：树冠 → 短树干 → 那两根小枝 → 接长的树干 → 树干下半截+根。
-    # 接长的这一段插在**小枝下面**：原版高树就是枝在上半截、下面一长条干净树干，
-    # 斧头正好砍在干净树干上，不会砍到枝。
-    head = src.crop((0, 0, 76, 112))        # 树冠 + 短树干 + 小枝
-    tail = src.crop((0, 112, 76, TREE_NATIVE_H))
-    rep = src.crop((0, TREE_REPEAT_Y[0], 76, TREE_REPEAT_Y[1]))
-    band = Image.new("RGBA", (76, extra), (0, 0, 0, 0))
-    y = 0
-    while y < extra:
-        band.alpha_composite(rep, (0, y))
-        y += rep.height
-    out = Image.new("RGBA", (76, TREE_NATIVE_H + extra), (0, 0, 0, 0))
-    out.alpha_composite(head, (0, 0))
-    out.alpha_composite(band, (0, head.height))
-    out.alpha_composite(tail, (0, head.height + extra))
+    out = Image.new("RGBA", (TREE_W, h), (0, 0, 0, 0))
+    # 1. 树干：从树冠里那一节一直铺到最底
+    y = TREE_TRUNK_TOP
+    while y < h:
+        out.alpha_composite(trunk, (TREE_TRUNK_X[0], y))
+        y += trunk.height
+    # 2. 根部：底格左右各贴一片官方斜根帧（现成 tile，不镜像、不画形）
+    out.alpha_composite(root_l, (TREE_TRUNK_X[0] - 16, h - root_l.height))
+    out.alpha_composite(root_r, (TREE_TRUNK_X[1], h - root_r.height))
+    # 3. 树枝：原版是左右不对称的零星几根 —— 相邻两根一正一反
+    for i, by in enumerate(TREE_BRANCH_YS):
+        if by + branch.height > h:
+            continue
+        part = branch if i % 2 == 0 else branch.transpose(Image.FLIP_LEFT_RIGHT)
+        out.alpha_composite(part, (0, by))
+    # 4. 树冠压在最上面（居中 1px）
+    out.alpha_composite(top, ((TREE_W - top.width) // 2, 0))
     return out
 
 
-def _bite(im: Image.Image, damage: int) -> Image.Image:
-    """在树干上开口子：第 1/2/3 斧越咬越深，再往上崩几道裂缝。
+_CRACK_FRAMES: dict[int, Image.Image] = {}
 
-    口子是从**左边**咬进去的三角形（斧头从人的方向抡过来），挖掉像素；
-    裂缝是从口子尖端往树干里钻的 1 像素锯齿线，越砍越长。
+
+def _crack_frame(damage: int) -> Image.Image:
+    """裂纹表里对应强度那一档的现成帧（18x18），按 damage 缓存。"""
+    row = CRACK_ROW[min(max(damage, 1), len(CRACK_ROW)) - 1]
+    got = _CRACK_FRAMES.get(row)
+    if got is not None:
+        return got
+    sheet = Image.open(paths.CRACK_SHEET).convert("RGBA")
+    got = sheet.crop((0, row * CRACK_FRAME, CRACK_FRAME, row * CRACK_FRAME + CRACK_FRAME))
+    _CRACK_FRAMES[row] = got
+    return got
+
+
+def _apply_cracks(im: Image.Image, damage: int) -> Image.Image:
+    """在被砍树干格上叠加原版现成裂纹帧。
+
+    原版被砍时方块和树表面是叠一层裂纹贴图（1.3 更新日志：「There are now
+    visible cracks shown on solid blocks and trees when they have been hit」），
+    树干本身保持完整 —— 这里只做叠加，不挖树干像素、也不用代码画裂痕线。
     """
-    depth_ratio = TREE_BITE[min(damage, len(TREE_BITE) - 1)]
-    if depth_ratio <= 0.0:
+    if damage <= 0:
         return im
     out = im.copy()
-    px = out.load()
-    w, h = out.size
-    y_hit = max(6, h - TREE_HIT_UP)
-    x0, x1 = TREE_TRUNK_X
-    x0, x1 = max(0, x0), min(w, x1)
-    tw = max(4, x1 - x0)
-    depth = int(round(tw * depth_ratio))
-    half = 5 + damage                       # 口子高度：10 / 12 / 14 像素的一半
-    for dy in range(-half, half + 1):
-        y = y_hit + dy
-        if not (0 <= y < h):
-            continue
-        # 每一行都从**这一行树干的真左缘**下口：树皮有描边、还带一点弧度，
-        # 写死 x0 会在树皮外圈留下一根毛刺（看起来像树被挖穿了但边还在）
-        xl = None
-        for x in range(max(0, x0 - 6), x1):
-            if px[x, y][3] > 0:
-                xl = x
-                break
-        if xl is None:
-            continue
-        frac = 1.0 - abs(dy) / float(half + 1)
-        cut = int(round(depth * frac))
-        for x in range(xl, min(w, xl + cut)):
-            px[x, y] = (0, 0, 0, 0)
-    # 裂缝：从口子最深处往上劈，1 像素锯齿线，越砍越长（只走树干，不划到枝上）
-    crack_len = 4 + damage * 5
-    x = min(x1 - 1, x0 + depth)
-    y = y_hit
-    for i in range(crack_len):
-        y -= 1
-        if i % 3 == 1:
-            x += 1
-        elif i % 5 == 3:
-            x -= 1
-        x = max(x0, min(x1 - 1, x))
-        if not (0 <= y < h and px[x, y][3] > 0):
-            break
-        px[x, y] = TREE_CRACK
-        if i % 4 == 1 and y - 1 >= 0 and px[x, y - 1][3] > 0:
-            px[x, y - 1] = TREE_CRACK
+    frame = _crack_frame(damage)
+    x = (TREE_TRUNK_X[0] + TREE_TRUNK_X[1]) // 2 - CRACK_FRAME // 2
+    y = im.height - TREE_HIT_UP - CRACK_FRAME // 2
+    out.alpha_composite(frame, (x, y))
     return out
 
 
 def tree_art(game_h: int, k: float = 1.0, damage: int = 0) -> Image.Image:
     """原版树，按游戏像素 1:1 画：`game_h` 是想要的游戏像素高度（16 格 = 256）。
 
-    先按游戏像素接好、开口子，最后一次性按 k 最近邻放大到桌面像素 ——
-    顺序换过来（先放大再开口子）裂口边缘就会糊。
+    先按游戏像素接好、叠裂纹，最后一次性按 k 最近邻放大到桌面像素 ——
+    顺序换过来（先放大再叠裂纹）裂纹边缘就会糊。
     """
-    game_h = max(TREE_NATIVE_H // 2, int(game_h))
+    game_h = max(TREE_TOP_H // 2, int(game_h))
     key = (game_h, int(damage))
     got = _TREES.get(key)
     if got is not None:
         im = got
     else:
-        im = _bite(_tall_tree(game_h), int(damage))
+        im = _apply_cracks(_tall_tree(game_h), int(damage))
         _TREES[key] = im
     if abs(k - 1.0) < 1e-6:
         return im
@@ -407,7 +396,7 @@ def tree_art(game_h: int, k: float = 1.0, damage: int = 0) -> Image.Image:
 
 
 def tree_image(h: int) -> Image.Image:
-    """老接口：按桌面像素高度直接给图（不带开口子），留着给测试和预览用。"""
+    """老接口：按桌面像素高度直接给图（不带裂纹），留着给测试和预览用。"""
     h = max(24, int(h))
     got = _TREES.get(("h", h))
     if got is not None:
@@ -474,7 +463,11 @@ def render(
 
     canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     x = (size - img.width) // 2
-    y = size - img.height - int(abs(legs) * 2.4 * size / BASE)
+    # 原版 56 高的帧里，脚只画到第 54 行、底部 2 行是空的。照这张图往画布上一贴，
+    # 脚下就会空出 2 游戏像素（缩放越大越明显，k=4.95 时正好 10 桌面像素，看着像浮空）。
+    # 把身体整体下移这 2 像素：空行掉到画布外被裁掉，脚底正落在 size 底边 = 落脚线。
+    foot = int(round(2.0 * size / BASE))
+    y = size - img.height - int(abs(legs) * 2.4 * size / BASE) + foot
     canvas.alpha_composite(img, (x, y))
 
     if bow:
@@ -486,9 +479,9 @@ def render(
         if flip:
             hxn = 1.0 - hxn
         bx = int(round(hxn * size - bim.width / 2))
-        by = int(round(hyn * size - bim.height / 2))
+        by = int(round(hyn * size - bim.height / 2)) + foot
         bx = max(0, min(bx, size - bim.width))
-        by = max(0, min(by, size - bim.height))
+        by = max(0, min(by, size - bim.height + foot))
         canvas.alpha_composite(bim, (bx, by))
 
     if pad_x or pad_top:
@@ -525,7 +518,7 @@ def render(
         if flip:
             hxn = 1.0 - hxn
         ax = int(round(hxn * size - grip[0])) + pad_x
-        ay = int(round(hyn * size - grip[1])) + pad_top
+        ay = int(round(hyn * size - grip[1])) + pad_top + foot
         # 道具可能伸出画布（留边之后不该再伸出去；万一伸了也不许夹坐标 ——
         # 一夹就从拳头上滑走，那才是「斧子飘在胸口」的根源），照原坐标贴，裁掉就裁掉。
         m = max(tim.width, tim.height)
@@ -593,18 +586,26 @@ HEAD_LEN = 12
 # 躺下时整体再往下压多少（游戏像素）。只把「头的最低点」贴到被面时，头是个圆弧，
 # 后脑那一片还悬着 2~3 个像素的空气，看着就是整个人浮在床上；压 2 像素正好让后脑
 # 压到枕头，代价是躯干往被子里陷 3 个多像素（原版睡着的人本来也是陷在被子里的）。
-LIE_SINK_DEFAULT = 3.2
+# 5.6 是现场手调后定下来的值（存档里的 lie_sink 就是它），这里直接拿它当默认。
+LIE_SINK_DEFAULT = 5.6
 LIE_SINK = LIE_SINK_DEFAULT
 
 _SLEEP_FRAMES: dict[tuple, Image.Image] = {}
+
+
+# 眼白竖条在帧里的固定位置（x0, y0, x1, y1）。三配色共用同一张帧表，眼位一致。
+EYE_BOX = (18, 20, 19, 23)
 
 
 def sleeping_frame(form: str = "ash", closed: bool = True) -> Image.Image:
     """睡觉躺着用的那一帧。`closed=False` 就是睁着眼（刚躺下、还没睡着）。
 
     原版睡觉时眼睛是闭着的（wiki《床》：入睡由眼睛闭上表明），但向导精灵表
-    26 帧里没有闭眼帧，所以就地改一只：帧 (18..19, 20..23) 那块 247 白就是眼白，
-    填成左邻的肤色，再在底行画一条眼框的深色，缩到桌宠尺寸就是一条闭上的眼缝。
+    26 帧里没有闭眼帧，所以就地改一只：把固定眼框盒填成脸部肤色，底行压一条
+    眼眶深色，缩到桌宠尺寸就是一条闭上的眼缝。
+
+    眼框位置写死、不按「亮白像素」动态扩框：霜色配色被提亮去饱和后，浅色皮肤
+    也会满足亮白阈值，动态框会从 8 像素扩成 80 多像素、把整片脸填成灰方块。
     """
     got = _SLEEP_FRAMES.get((form, bool(closed)))
     if got is not None:
@@ -613,28 +614,20 @@ def sleeping_frame(form: str = "ash", closed: bool = True) -> Image.Image:
     if closed:
         px = im.load()
         w, h = im.size
-        whites = [(x, y) for y in range(0, 28) for x in range(w)
-                  if px[x, y][3] > 200 and px[x, y][0] > 200
-                  and px[x, y][1] > 200 and px[x, y][2] > 185]
-        if whites:
-            x0 = min(p[0] for p in whites)
-            x1 = max(p[0] for p in whites)
-            y0 = min(p[1] for p in whites)
-            y1 = max(p[1] for p in whites)
-            # 眼白外面一圈是深色眼眶，再外面才是肤色，所以不能直接取隔壁那一格
-            # （第一次就踩了这个坑：取到 (16,20) 的深色，整只眼糊成一团黑痣）。
-            ring = [px[x, y] for x in range(max(0, x0 - 2), min(w, x1 + 3))
-                    for y in range(max(0, y0 - 2), min(h, y1 + 3))
-                    if px[x, y][3] > 200 and not (x0 <= x <= x1 and y0 <= y <= y1)]
-            lights = [c for c in ring if sum(c[:3]) > 330]
-            darks = [c for c in ring if sum(c[:3]) < 330]
-            skin = max(set(lights), key=lights.count) if lights else (239, 132, 90, 255)
-            lid = max(set(darks), key=darks.count) if darks else OUTLINE
-            for y in range(y0, y1 + 1):
-                for x in range(x0, x1 + 1):
-                    px[x, y] = skin
+        x0, y0, x1, y1 = EYE_BOX
+        # 肤色取头区亮色众数；眼眶深色取眼框周边暗部众数，都取不到再回退默认色
+        face = [px[x, y] for y in range(0, 28) for x in range(w)
+                if px[x, y][3] > 200 and sum(px[x, y][:3]) > 330]
+        skin = max(set(face), key=face.count) if face else (239, 132, 90, 255)
+        darks = [px[x, y] for x in range(max(0, x0 - 2), min(w, x1 + 3))
+                 for y in range(max(0, y0 - 2), min(h, y1 + 3))
+                 if px[x, y][3] > 200 and sum(px[x, y][:3]) < 330]
+        lid = max(set(darks), key=darks.count) if darks else OUTLINE
+        for y in range(y0, y1 + 1):
             for x in range(x0, x1 + 1):
-                px[x, y1] = lid
+                px[x, y] = skin
+        for x in range(x0, x1 + 1):
+            px[x, y1] = lid
     _SLEEP_FRAMES[(form, bool(closed))] = im
     return im
 
@@ -838,6 +831,78 @@ def render_spark(size: int = 22, color=(255, 226, 140, 255)) -> Image.Image:
         star.append((50 + rr * math.cos(ang), 50 + rr * math.sin(ang)))
     d.polygon([(x * k, y * k) for x, y in star], fill=color)
     return img.resize((size, size), Image.LANCZOS)
+
+
+# ---------------- 原版粒子贴图（Dust.png / Rain.png） ---------------- #
+# Dust.png：1000x120。图集按 10x10 的格子摆，格子里只有左上 8x8 是内容，
+# 右边和下边各留 2px 间隔 —— 也就是说 **每格就是一颗 dust，没有逐帧动画**。
+# 原版活动是「sprite 缩小 + 渐隐 + 漂移」，不是播帧；播不同格子会把颜色播花。
+DUST_CW, DUST_CH = 8, 8          # 单颗 dust 的内容尺寸
+DUST_CELL = 10                   # 图集里的格子步长
+DUST_COLS = 100                  # 每行 100 颗，12 行共 1200 颗
+# 行 0 里的两种棕色：Dirt（0）与木材那一路（7）—— 砍树碎屑用它们
+DUST_WOOD = (0, 7)
+
+_DUST_SRC = None
+_DUST_IMGS: dict = {}
+
+
+def dust_sprite(type_id: int, k: float = 1.0) -> Image.Image:
+    """Dust.png 的第 `type_id` 颗（0..1199），返回按 k 放大的 PIL 图。"""
+    global _DUST_SRC
+    key = (int(type_id), round(float(k), 3))
+    got = _DUST_IMGS.get(key)
+    if got is not None:
+        return got
+    if _DUST_SRC is None:
+        _DUST_SRC = Image.open(paths.DUST_SHEET).convert("RGBA")
+    row, col = divmod(int(type_id), DUST_COLS)
+    x0 = col * DUST_CELL + 1
+    y0 = row * DUST_CELL + 1
+    cell = _DUST_SRC.crop((x0, y0, x0 + DUST_CW, y0 + DUST_CH))
+    w = max(1, int(round(DUST_CW * k)))
+    h = max(1, int(round(DUST_CH * k)))
+    im = cell.resize((w, h), Image.NEAREST)
+    _DUST_IMGS[key] = im
+    return im
+
+
+# Rain.png：168x42，42 根雨丝并排，每根 2x42 的格子、间隔 2px。
+# 排法是「每 3 根一组、同一种颜色」—— 实测组内三根的实际长度是 20 / 30 / 40
+# 行，正好对应原版降雨的三档强弱（小雨 / 常规 / 暴雨，wiki：三档只是画面差别）。
+# 组与组之间换的是颜色：1.4 起「雨取所在群落水的颜色」，所以 14 组 = 14 种水色，
+# 第 0 组是森林水色（普通蓝雨）。**不裁不压**，长度直接用原版的 20/30/40。
+RAIN_CW, RAIN_CH, RAIN_PITCH = 2, 42, 4
+RAIN_SPRITES = 42
+RAIN_LENS = (20, 30, 40)         # 组内三档：小雨 / 常规 / 暴雨
+RAIN_BLUE = (0, 1)               # 第 0 组 = 森林水色，只取「小雨 20 / 常规 30」两根
+                                 # （40 那根是暴雨档，桌宠 64×90 的窗里顶到脸上了）
+_RAIN_SRC = None
+_RAIN_IMGS: dict = {}
+
+
+def rain_sprite(index: int, k: float = 1.0) -> Image.Image:
+    """Rain.png 的第 `index` 根雨丝（0..41）原样取出，按 k 放大。
+
+    长度不重压：原版就是 20/30/40 三种，桌宠窗口里 20 那根最轻。
+    """
+    global _RAIN_SRC
+    idx = int(index) % RAIN_SPRITES
+    key = (idx, round(float(k), 3))
+    got = _RAIN_IMGS.get(key)
+    if got is not None:
+        return got
+    if _RAIN_SRC is None:
+        _RAIN_SRC = Image.open(paths.RAIN_SHEET).convert("RGBA")
+    x0 = idx * RAIN_PITCH
+    # 组内第 0/1/2 根分别是 20/30/40 行，尾巴是透明的，按实际长度裁掉
+    body = RAIN_LENS[idx % 3]
+    cell = _RAIN_SRC.crop((x0, 0, x0 + RAIN_CW, body))
+    w = max(1, int(round(RAIN_CW * k)))
+    h = max(1, int(round(body * k)))
+    im = cell.resize((w, h), Image.NEAREST)
+    _RAIN_IMGS[key] = im
+    return im
 
 
 

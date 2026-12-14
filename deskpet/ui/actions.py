@@ -245,21 +245,32 @@ def toggle_topmost(pet):
 
 
 def toggle_autostart(pet):
-    # 自启脚本要拉起入口 app.py（它自带 __main__ 分支），别指向本文件
+    # 自启脚本要拉起桌宠自己。
+    # 源码运行时：拉 pythonw + app.py（app.py 自带 __main__ 分支），别指向本文件。
+    # 打成 exe 之后（sys.frozen）：直接拉 DeskPet.exe —— PyInstaller 的
+    # _MEIPASS 解包目录是临时目录，里面的 .py 不能当入口。
+    frozen = bool(getattr(os.sys, "frozen", False))
     script = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                           "app.py")
     try:
         if pet.autostart_var.get():
             exe = os.sys.executable
-            if exe.lower().endswith("python.exe"):
-                candid = exe[:-10] + "pythonw.exe"
-                if os.path.exists(candid):
-                    exe = candid
-            vbs = (
-                'Set s = CreateObject("WScript.Shell")\r\n'
-                f's.CurrentDirectory = "{os.path.dirname(script)}"\r\n'
-                f's.Run """{exe}"" ""{script}""", 0, False\r\n'
-            )
+            if frozen:
+                vbs = (
+                    'Set s = CreateObject("WScript.Shell")\r\n'
+                    f's.CurrentDirectory = "{os.path.dirname(exe)}"\r\n'
+                    f's.Run """{exe}""", 0, False\r\n'
+                )
+            else:
+                if exe.lower().endswith("python.exe"):
+                    candid = exe[:-10] + "pythonw.exe"
+                    if os.path.exists(candid):
+                        exe = candid
+                vbs = (
+                    'Set s = CreateObject("WScript.Shell")\r\n'
+                    f's.CurrentDirectory = "{os.path.dirname(script)}"\r\n'
+                    f's.Run """{exe}"" ""{script}""", 0, False\r\n'
+                )
             # 用 UTF-16 写，避免路径里带中文时 cscript 解析出错
             with open(AUTOSTART_VBS, "w", encoding="utf-16") as f:
                 f.write(vbs)
@@ -275,12 +286,17 @@ def toggle_autostart(pet):
 # 对话框
 # --------------------------------------------------------------------------- #
 def show_status(pet):
+    left = pet.rain_left() if hasattr(pet, "rain_left") else 0.0
+    if left > 0:
+        sky = "下雨（手动，还剩 %d 秒）" % int(round(left))
+    else:
+        sky = world.weather()
     messagebox.showinfo(
         "状态",
         f"饱食 {int(pet.hunger)} · 心情 {int(pet.mood)} · 亲密 {pet.intimacy}\n"
         f"金币 {pet.coins} 枚 · 苹果 {pet.apples} 个 · 鱼 {pet.fish} 条\n"
         f"石块 {pet.stones} 块 · 铜矿 {pet.ores} 块 · 木匣 {pet.crates} 个\n"
-        f"现在 {world.phase()} · 天气{world.weather()}")
+        f"现在 {world.phase()} · 天气{sky}")
 
 
 def about(pet):

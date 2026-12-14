@@ -20,6 +20,19 @@ from PIL import Image, ImageTk
 import deskpet.art as pet_art
 import deskpet.paths as pet_paths
 
+# ---- 睡觉时头顶那个 Zzz 的贴图参数（都能在菜单「设置」里微调） ----
+# 水平：负数往床头/左，正数往床尾/右。−3 是现场手调定的位置。
+ZZZ_DX_DEFAULT = -3.0
+# 垂直：正数往下压（游戏像素），让图标贴着/轻压头顶，而不是浮着一条缝。
+ZZZ_SINK_DEFAULT = 5.0
+ZZZ_SINK = ZZZ_SINK_DEFAULT
+# 闭眼之后安静这么久才冒出来（秒）。**必须大于 sprite.SLEEP_EYES(1.6)**：
+# 那是睁眼→闭眼的时刻，等于 1.6 的话就成了「一闭眼 Zzz 就跳出来」，
+# 这里再多等 1.2 秒，看着才是睡沉了才飘出来。
+ZZZ_DELAY = 2.8
+# 上下浮动的角频率（rad/s）：3.0 → 周期约 2.1 秒（原来 1.2 → 5.2 秒，几乎看不出在动）
+ZZZ_BOB_HZ = 3.0
+
 
 def sparks(pet, n=10):
     """换配色时从脚下升起的光点。"""
@@ -126,22 +139,28 @@ def stone(pet, n=8):
 
 
 def rain(pet, n=3):
-    """下雨：窗口顶部落下来的几条细雨丝。
+    """下雨：原版 Rain.png 的雨丝（2×42 一根，淡蓝色那组，向右下斜着落）。
 
     只在他这一小块窗里下 —— 全屏铺一层透明窗去画雨，代价是每秒几十次
     全屏重绘，为了天气把桌宠拖成卡顿不划算（性能那一轮刚把稳态压到 2.4%）。
     """
     w, h = pet._win_size()
     for _ in range(n):
-        x0 = random.uniform(0, w)
-        ln = max(2, int(round(random.uniform(4.0, 9.0) * pet.k)))
-        item = pet.canvas.create_line(x0, 0, x0 - 1.5, ln, fill="#9fc7e8", width=1)
+        sprite = random.choice(pet_art.RAIN_BLUE)
+        im = pet_art.rain_sprite(sprite, pet.k)
+        photo = ImageTk.PhotoImage(pet._to_photo(im))
+        x = random.uniform(-2.0, w)
+        y = -photo.height()
+        item = pet.canvas.create_image(x, y, image=photo, anchor="nw")
+        vy = random.uniform(15.0, 22.0) * pet.k
         pet.particles.append({
-            "item": item, "photo": None, "x": x0, "y": 0.0,
-            "vx": -0.6 * pet.k,
-            "vy": random.uniform(9.0, 14.0) * pet.k,
-            "life": random.uniform(0.5, 0.9),
-            "line": ln, "rain": True,
+            "item": item, "photo": photo, "frames": [photo], "f": 0,
+            "born": time.time(),
+            "x": x, "y": y,
+            "vx": 0.18 * vy,           # 原版雨是斜的：向右下
+            "vy": vy,
+            "g": 0.0,                  # 匀速下坠，别越掉越快
+            "life": 1e9, "rain": True,
         })
 
 
@@ -186,9 +205,13 @@ def zzz(pet):
     photo = ImageTk.PhotoImage(pet._to_photo(img))
     # 水平位置对「头」而不对「整张床」：床头 + 帧顶透明边 + 半个头，图标的中心就压在
     # 脑袋正上方（以前额外又往右推了 2 个游戏像素，等于挂到了肩膀上空）。
+    dx = float(getattr(pet, "state", {}).get("zzz_dx", ZZZ_DX_DEFAULT))
     head_cx = (w * 0.5 - m["bed_w"] * 0.5 + m["head_pad"] + m["head_len"] * 0.5
-               + float(getattr(pet, "state", {}).get("zzz_dx", 0.0)) * m["unit"])
-    y = h - m["surface"] - m["body_t"] - img.height / 2.0 - m["unit"]
+               + dx * m["unit"])
+    sink = float(getattr(pet, "state", {}).get("zzz_sink", ZZZ_SINK))
+    # 正数往下压：让图标底边贴着（甚至轻压）头顶，而不是浮在上方留一条缝
+    y = (h - m["surface"] - m["body_t"] - img.height / 2.0 - m["unit"]
+         + sink * m["unit"])
     item = pet.canvas.create_image(head_cx, y, image=photo, anchor="center")
     pet.particles.append({
         "item": item, "photo": photo, "x": head_cx, "y": y,
@@ -210,7 +233,7 @@ def step(pet, dt):
                 pet.canvas.delete(p["item"])
                 continue
             age = now - p["born"]
-            bob = math.sin(p["ph"] + age * 1.2) * 0.27 * pet.k
+            bob = math.sin(p["ph"] + age * ZZZ_BOB_HZ) * 0.27 * pet.k
             pet.canvas.coords(p["item"], p["x"], p["y"] + bob)
             alive.append(p)
             continue
@@ -221,10 +244,12 @@ def step(pet, dt):
         p["x"] += p["vx"] * k
         p["y"] += p["vy"] * k
         p["vy"] += p.get("g", 0.08 * pet.k) * k
-        if p.get("rain"):
-            # 雨丝是 line：两个端点都得跟着走，不然它就钉在顶上不动
-            ln = p.get("line", 4)
-            pet.canvas.coords(p["item"], p["x"], p["y"], p["x"] - 1.5, p["y"] + ln)
+        if p.get("frames"):
+            # 原版雨滴：一张 2×42 的 sprite 落到底就删（原版雨滴不做帧动画）
+            pet.canvas.coords(p["item"], p["x"], p["y"])
+            if p.get("rain") and p["y"] > pet._win_size()[1] + 4:
+                pet.canvas.delete(p["item"])
+                continue
             alive.append(p)
             continue
         r = p.get("r")

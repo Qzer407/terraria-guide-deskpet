@@ -154,6 +154,7 @@ def main():
     # ---------------- 五、单击不算拖：不能卡在被拎起来那个姿势 ----------------
     # 现场反馈：点一下（按下就抬）人会被切成 drag，松手又走不到 fall，卡在被拎着的姿势，
     # 得再拖一次才放得下。规矩是「挪过鼠标才算拖」。
+    from deskpet.app import DRAG_START_PX    # noqa: E402
     p.set_mode("idle")
     pump(p, 0.2)
     p.on_press(type("E", (), {"x_root": p.x + 20, "y_root": p.y + 40})())
@@ -171,6 +172,36 @@ def main():
     p.on_release(type("E", (), {"x_root": p.x + 60, "y_root": p.y + 70})())
     pump(p, 0.1)
     check_true("松手就离开 drag", p.mode != "drag", "mode=%s" % p.mode)
+
+    # 阈值之内的小抖动一个像素都不该搬窗口 —— 现场反馈「点一下就把人拖起来了」，
+    # 根子就在这里：以前 on_drag 无条件写 self.x/self.y，手抖 1px 窗口就跟一下。
+    # 门槛取 app.DRAG_START_PX（按 ui 缩放），测试跟着常量走，别写死数字。
+    from deskpet.app import DRAG_START_PX        # noqa: E402
+    p.set_mode("idle")
+    pump(p, 0.2)
+    x0, y0 = p.x, p.y
+    ex, ey = p.x + 20, p.y + 40
+    lim = DRAG_START_PX * p.ui
+    p.on_press(type("E", (), {"x_root": ex, "y_root": ey})())
+    p.on_drag(type("E", (), {"x_root": ex + 2, "y_root": ey + 2})())
+    check_true("阈值之内不搬窗口", (p.x, p.y) == (x0, y0),
+               "%s -> %s" % ((x0, y0), (p.x, p.y)))
+    check_true("阈值之内不切 drag", p.mode != "drag" and not p.drag_moved,
+               "mode=%s moved=%s" % (p.mode, p.drag_moved))
+    # 手抖到门槛边上（0.9 倍）也不算拖
+    p.on_drag(type("E", (), {"x_root": ex + lim * 0.9, "y_root": ey})())
+    check_true("门槛边上的抖动还是点击", p.mode != "drag" and not p.drag_moved,
+               "mode=%s moved=%s" % (p.mode, p.drag_moved))
+    # 刚越过阈值：进入拖状态，但窗口不瞬移（基准重新锚在当前位置）
+    p.on_drag(type("E", (), {"x_root": ex + lim + 4, "y_root": ey + lim + 6})())
+    check_true("越过阈值才进 drag", p.drag_moved and p.mode == "drag",
+               "mode=%s moved=%s" % (p.mode, p.drag_moved))
+    check_true("刚过阈值不瞬移", (p.x, p.y) == (x0, y0),
+               "%s -> %s" % ((x0, y0), (p.x, p.y)))
+    p.on_drag(type("E", (), {"x_root": ex + 60, "y_root": ey + 70})())
+    check_true("真拖起来才跟手", (p.x, p.y) != (x0, y0),
+               "%s -> %s" % ((x0, y0), (p.x, p.y)))
+    p.on_release(type("E", (), {"x_root": ex + 60, "y_root": ey + 70})())
 
     win32mod.window_rect = REAL_WINDOW_RECT
     close(p)

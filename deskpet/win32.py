@@ -291,3 +291,44 @@ def place_at_bottom(hwnd: int):
                        SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
     except Exception:
         pass
+
+
+def ensure_shown(hwnd: int, topmost: bool = True) -> bool:
+    """自愈：窗口被藏起来了就显示出来，topmost 位丢了就补上。
+
+    Windows 上有三种情况会把桌宠「弄丢」，都跟代码逻辑无关：
+      · 按 Win+D（显示桌面）：shell 会把所有顶层窗口一起隐藏，topmost 也藏；
+      · 别的程序 Alt+Tab / 最小化最大化时抢掉 topmost 位；
+      · 某些全屏应用退出后，原先挂在它上面的 owner 窗口被连带隐藏。
+    这里只做两件事：`IsWindowVisible` 为假就 `ShowWindow(SW_SHOWNOACTIVATE)`
+    （不抢焦点），`WS_EX_TOPMOST` 掉了就在自己这一层重新置顶。
+    返回是否真的动了手，方便测试和日志。
+
+    注意：独占全屏（exclusive fullscreen，比如某些游戏/播放器）会绕过 DWM 合成，
+    那种状态下任何普通窗口都画不上去 —— 这一层修不了，别指望它。
+    """
+    u = ctypes.windll.user32
+    hwnd = root_of(hwnd) or hwnd
+    changed = False
+    try:
+        if not u.IsWindowVisible(hwnd):
+            SW_SHOWNOACTIVATE = 4
+            u.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
+            changed = True
+        if topmost:
+            GWL_EXSTYLE = -20
+            WS_EX_TOPMOST = 0x00000008
+            SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE = 0x0001, 0x0002, 0x0010
+            SWP_NOOWNERZORDER = 0x0200
+            HWND_TOPMOST = -1
+            # 每个周期都重新置顶一次，而不是「丢了才补」：
+            # 全屏/最大化的应用（浏览器 F11、全屏播放器）自己也会置顶，
+            # 只在丢位时才补的话，会被它们一直压在自己上面。SWP_NOACTIVATE
+            # 保证不会把焦点从用户正在用的窗口抢走。
+            if not (u.GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST):
+                changed = True
+            u.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                           SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOOWNERZORDER)
+    except Exception:
+        pass
+    return changed

@@ -18,10 +18,10 @@ from deskpet.paths import AUTOSTART_VBS
 MENU_FONT = ("Microsoft YaHei UI", 10)
 
 
-def _sub(pet, label):
-    """建一个二级菜单并挂到主菜单上。"""
-    sub = tk.Menu(pet.menu, tearoff=0, font=MENU_FONT)
-    pet.menu.add_cascade(label=label, menu=sub)
+def _sub(pet, label, parent=None):
+    """建一个二级菜单并挂到 `parent` 上（默认是主菜单）。"""
+    sub = tk.Menu(parent or pet.menu, tearoff=0, font=MENU_FONT)
+    (parent or pet.menu).add_cascade(label=label, menu=sub)
     return sub
 
 
@@ -59,7 +59,8 @@ def build_menu(pet):
     act.add_command(label="睡觉", command=pet.sleep)
 
     # ---------- 事件 ----------
-    # 刷一只的项就直接写怪名（「史莱姆」「僵尸」「兔子」），刷一串的才用「随机…」
+    # 刷一只的项就直接写怪名（「史莱姆」「僵尸」「兔子」），
+    # 「随机生成」那一条才是「谁会自己登场」，勾上的才进随机池
     evt = _sub(pet, "事件")
     evt.add_command(label="史莱姆", command=pet.summon_slime)
     # 白天也能点：原版僵尸只在夜里刷，这里是手点，不按钟点
@@ -69,17 +70,16 @@ def build_menu(pet):
     evt.add_separator()
     evt.add_command(label="兔子", command=pet.summon_bunny)
     evt.add_separator()
-    # 下面三条是「随机」，才带「随机」两个字
+    # 「随机生成」不做成三级菜单：Tk 原生菜单点一下 checkbutton 就自动收起，
+    # 想多勾只能反复右键。这里点开一个仿菜单样式的小面板，能连着勾。
+    # 走 popup_spawn_panel 而不是 open_spawn_panel：菜单 unpost 之后才建窗口，
+    # 免得在 tk_popup 的 grab 里重入 Tk 把进程崩掉。
+    evt.add_command(label="随机生成", command=pet.popup_spawn_panel)
+
+    # 老变量留着：外部脚本和老测试还在用它们开/关整场戏
     pet.battle_var = tk.BooleanVar(value=pet.battle_on)
-    # 白天来史莱姆、夜里来僵尸（按系统时钟挑，见 scenes/slime.py）
-    evt.add_checkbutton(label="随机刷怪", variable=pet.battle_var,
-                        command=pet._toggle_battle)
     pet.event_var = tk.BooleanVar(value=pet.event_on)
-    evt.add_checkbutton(label="随机迷失女孩", variable=pet.event_var,
-                        command=pet._toggle_event)
     pet.bunny_var = tk.BooleanVar(value=pet.bunny_on)
-    evt.add_checkbutton(label="随机兔子", variable=pet.bunny_var,
-                        command=pet._toggle_bunny)
 
     pet.takeover_var = tk.BooleanVar(value=False)
     pet.menu.add_checkbutton(label="接管", variable=pet.takeover_var,
@@ -89,6 +89,11 @@ def build_menu(pet):
     pet.follow_var = tk.BooleanVar(value=pet.follow)
     pet.menu.add_checkbutton(label="跟随鼠标", variable=pet.follow_var,
                              command=pet._toggle_follow)
+
+    # ---------- 天气 ----------
+    # 手动下一场雨：点完立刻飘雨丝，50 秒后自己停（不动世界的真天气）
+    sky = _sub(pet, "天气")
+    sky.add_command(label="雨天", command=lambda: pet.rain_now(50.0))
 
     # ---------- 大小 ----------
     size = _sub(pet, "大小")
@@ -108,15 +113,12 @@ def build_menu(pet):
     pet.autostart_var = tk.BooleanVar(value=os.path.exists(AUTOSTART_VBS))
     cfg.add_checkbutton(label="开机自启", variable=pet.autostart_var,
                         command=pet._toggle_autostart)
-    # 躺下时人贴着被子那条线的高低看屏幕缩放，各人眼里不一样，留个现场微调
-    cfg.add_separator()
-    cfg.add_command(label="睡姿下移", command=lambda: pet.nudge_lie(0.8))
-    cfg.add_command(label="睡姿上移", command=lambda: pet.nudge_lie(-0.8))
-    cfg.add_command(label="睡姿复位", command=pet.reset_lie)
-    cfg.add_command(label="Zzz 右移", command=lambda: pet.nudge_zzz(1.0))
-    cfg.add_command(label="Zzz 左移", command=lambda: pet.nudge_zzz(-1.0))
-    cfg.add_command(label="Zzz 复位", command=pet.reset_zzz)
+    cfg.add_command(label="老板键", command=pet.popup_hotkey_panel)
 
+    # 「设置 → 动作」只留这一项：点开一个面板，人物躺姿和 Zzz 都在里面调。
+    # 不拆成一条条菜单项 —— 菜单点一次就 unpost，想连按两次「下移」得重新右键两次。
+    actcfg = _sub(pet, "动作", cfg)
+    actcfg.add_command(label="睡觉姿势", command=pet.popup_tweak_panel)
     pet.menu.add_separator()
     pet.menu.add_command(label="看看状态", command=pet.show_status)
     pet.menu.add_command(label="关于", command=pet.about)
