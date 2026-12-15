@@ -54,6 +54,18 @@ body = pet_a.PET_BASE * og.k(1.0) * 0.875
 check_true("1.0 档窗口宽 = 64 桌面像素", abs(w - 64) < 0.01, "w=%.2f" % w)
 check_true("1.0 档角色 56 桌面像素高", abs(body - 56) < 0.01, "body=%.2f" % body)
 check_true("1.0 档一格 16 桌面像素", abs(og.TILE * og.k(1.0) - 16) < 1e-9)
+
+# ---------- 3. 换算纯函数：tick→秒、格→像素 ----------
+# v: px/tick -> 桌面 px/s（×60×k）；acc: px/tick² -> px/s²（×3600×k）
+check_true("v(3.0) = 180 px/s", abs(og.v(3.0, 1.0) - 3.0 * 60.0) < 1e-9,
+           "v=%.1f" % og.v(3.0, 1.0))
+check_true("acc(0.4) = 1440 px/s²", abs(og.acc(0.4, 1.0) - 0.4 * 3600.0) < 1e-9,
+           "acc=%.1f" % og.acc(0.4, 1.0))
+check_true("tiles(1) = 16 游戏像素", abs(og.tiles(1.0, 1.0) - og.TILE) < 1e-9)
+check_true("dist(9) = 9 游戏像素", abs(og.dist(9.0, 1.0) - 9.0) < 1e-9)
+# 速度换算与重力一致：0.4 px/tick² = 1440 px/s²
+check_true("重力 0.4 px/tick² = 1440 px/s²",
+           abs(og.acc(og.GRAVITY, 1.0) - 1440.0) < 1e-9)
 check_true("1.0 档 1920 宽的屏放下 120 格",
            abs(1920 / (og.TILE * og.k(1.0)) - 120) < 1e-9,
            "%.1f 格" % (1920 / (og.TILE * og.k(1.0))))
