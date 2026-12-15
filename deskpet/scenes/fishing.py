@@ -41,6 +41,9 @@ REACH = 42.0
 # 木匣概率：原版宝匣独立掷骰，默认 10%（宝匣药水 25%）；桌宠无药水，取默认 10%。
 # 出处：Kiwix《Fishing》、灰机 wiki《钓鱼》、switchbladegaming 引 1.4.5.8 代码。
 CRATE_CHANCE = 0.10
+# 木钓竿渔力 5（全钓竿最低档，8 木合成）；可钓鲈鱼(Bass)、木匣等基础渔获。
+# 桌宠无渔力/鱼饵数值系统，WAIT 时长按掷骰简化，渔力仅作数值档案备查。
+# 出处：terrariamap《Wood Fishing Pole》、IGN Fishing、lootlore 钓鱼指南。
 
 
 class Fishing:
