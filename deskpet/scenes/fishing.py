@@ -30,6 +30,8 @@ from deskpet import fx, sfx
 FISH_PAD_X = 18
 FISH_PAD_TOP = 12       # 竿梢比手高出小半个人，得往头顶借一点
 
+# 下面四个节拍 / 落点为桌面观感值：原版钓鱼动画未公开固定帧秒数，WAIT 时长按
+# 水体+渔力掷骰，CAST/BITE/REEL 只用于把动作分段演出来，REACH 是浮标离身位。
 CAST = 0.45             # 甩出去
 WAIT = (2.6, 5.4)       # 浮标在水面等鱼咬钩
 BITE = 0.55             # 咬钩到收线之间（浮标下沉 + 水花）
