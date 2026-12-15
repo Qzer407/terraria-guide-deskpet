@@ -85,7 +85,9 @@ def main():
           str(p.chop.img.size))
     check("斧头砍在树干最底那一格（离树根不到 2 格）",
           0 < art.TREE_HIT_UP <= 32, "TREE_HIT_UP=%d" % art.TREE_HIT_UP)
-    ys = [c["y"] for c in p.chop.chips]
+    # 判出生落点（birth_y）：chips 的 y 会随木屑上飞更新，读飞行后位置会在
+    # 0.80 线附近压线偶发失败；出生点本就在树根最底一格，这里只守出生位置。
+    ys = [c["birth_y"] for c in p.chop.chips]
     check("木屑从树根迸出来，不是半腰",
           bool(ys) and min(ys) > p.chop.h * 0.80,
           "最低 %s / 树高 %s" % ([round(v) for v in ys[:3]], p.chop.h))

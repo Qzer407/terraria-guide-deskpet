@@ -217,6 +217,7 @@ class ChopTree:
             "small": self._dust_photo(type_id, scale * 0.55),
             "shrink_at": life * 0.55,
             "born": time.perf_counter(),
+            "birth_y": y,
             "x": x, "y": y, "vx": vx, "vy": vy,
             "g": (900.0 if grav is None else grav) * k,
             "life": life,
