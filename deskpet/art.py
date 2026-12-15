@@ -797,31 +797,6 @@ def mouth_point() -> tuple[float, float]:
 
 
 
-def render_heart(size: int = 26, color=(255, 122, 138, 255)) -> Image.Image:
-    """平滑的心形：参数方程取轮廓，避免多边形拼出来的硬角。"""
-    px = max(12, size * 4)
-    k = px / 100.0
-
-    def shape(scale):
-        pts = []
-        for i in range(96):
-            t = 2 * math.pi * i / 96
-            hx = 16 * math.sin(t) ** 3
-            hy = (13 * math.cos(t) - 5 * math.cos(2 * t)
-                  - 2 * math.cos(3 * t) - math.cos(4 * t))
-            pts.append(((50 + hx * 2.3 * scale) * k,
-                        (54 - hy * 2.3 * scale) * k))
-        return pts
-
-    img = Image.new("RGBA", (px, px), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    dark = (max(0, color[0] - 70), max(0, color[1] - 66), max(0, color[2] - 58), 255)
-    d.polygon(shape(1.0), fill=dark)
-    d.polygon(shape(0.84), fill=color)
-    d.ellipse([37 * k, 35 * k, 47 * k, 45 * k], fill=(255, 206, 212, 255))
-    return img.resize((size, size), Image.LANCZOS)
-
-
 def render_spark(size: int = 22, color=(255, 226, 140, 255)) -> Image.Image:
     """切换配色时的光点。"""
     px = size * SS
