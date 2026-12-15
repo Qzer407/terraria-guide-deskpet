@@ -269,18 +269,23 @@ class NymphEvent:
             return
 
         mob.step(dt, t)
-        # 别穿到屏幕外；刷在平台上就只在平台里走
-        pad = 30 * pet.ui
-        lo, hi = (self.bounds if self.bounds else
-                  (self.stage.vl, self.stage.vl + self.stage.vw))
-        if hi - lo > pad * 2:
-            mob.x = max(lo + pad, min(mob.x, hi - pad))
+        # 别穿到屏幕外；刷在平台上就只在平台里走。
+        # **离场时不夹**：以前这里每帧都把 x 夹回平台范围，向导一死、她往边外走
+        # 一步就被拽回来，于是永远走不出屏幕 —— 这条就是「怪不出去」的直接原因。
+        if not getattr(mob, "leaving", False):
+            pad = 30 * pet.ui
+            lo, hi = (self.bounds if self.bounds else
+                      (self.stage.vl, self.stage.vl + self.stage.vw))
+            if hi - lo > pad * 2:
+                mob.x = max(lo + pad, min(mob.x, hi - pad))
         self.x = mob.x
         self.dir = mob.dir
 
         if not mob.dead:
             # 撞人由 mob 自己的 "contact" 行为负责，这里不再判接触
-            self.ai.tick(t, mob)
+            if not getattr(mob, "leaving", False):
+                pet.gate.hold("combat", 0.4)     # 正打着：占住「打怪」这一级
+                self.ai.tick(t, mob)
             # 人在另一层（跳上平台 / 掉下去了）：她自己在那一层游走，久了就走掉
             if hasattr(mob, "sees_pet") and not mob.sees_pet():
                 if not self._lost_since:

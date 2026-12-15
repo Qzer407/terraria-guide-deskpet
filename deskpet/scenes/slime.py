@@ -128,7 +128,10 @@ class BattleScene:
 
         self.stage.show()
         pet.face_to(start_x)
-        pet.set_mode("idle")
+        # 玩家正在砍树 / 钓鱼 / 挖矿时别把人从动作里拽出来：优先级 0 > 1。
+        # 以前这行无条件 set_mode("idle")，树砍到一半就散场了。
+        if pet.gate.allows("idle"):
+            pet.set_mode("idle")
 
         self._t = time.perf_counter()
         self.active = True
@@ -200,7 +203,12 @@ class BattleScene:
         # 这一层不再判断「有没有碰到向导」
         mob.step(dt, now)
 
-        self.ai.tick(now, mob)
+        if getattr(mob, "leaving", False):
+            # 离场：不射箭、不占「打怪」这一级，让它安静走出去
+            self.ai.pending = None
+        else:
+            pet.gate.hold("combat", 0.4)
+            self.ai.tick(now, mob)
         self.arrows_sys.step(dt, [mob, self.guide_target], ground)
         self.particles.step(dt, ground)
         mob.draw()

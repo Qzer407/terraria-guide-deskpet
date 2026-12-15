@@ -28,8 +28,8 @@ import deskpet.hotkey as hotkey
 import deskpet.input_hook as input_hook
 import deskpet.art as pet_art
 import deskpet.win32 as win32
-from deskpet import (crash, fx, loot, perch, scenes, sfx, sprite, states, store,
-                     world)
+from deskpet import (action_priority, crash, fx, loot, perch, scenes, sfx, sprite,
+                     states, store, world)
 from deskpet.body import jump_takeoff
 from deskpet.loot import (LOOT_LIFE, LOOT_MAX, PICKUP_ARM, PICKUP_CLIP,
                           PICKUP_FLY, PICKUP_FPS, PICKUP_GRAB, PICKUP_REACH,
@@ -261,6 +261,9 @@ class DeskPet:
         # 战斗生命：木套装玩家口径 100 HP、防御 3；归零进入死亡 → 墓碑 → 离场 → 复活
         self.max_hp = og.GUIDE_MAX_HP
         self.hp = self.max_hp
+        # 动作优先级闸门：玩家动作 > 打怪 > 挖墓碑 > 拾取 > 自发动作。
+        # 见 action_priority.py 顶部那张表；所有会「抢人」的来源都过它。
+        self.gate = action_priority.Gate()
         self.alive = True
         self.revive_at = 0.0
         self.tombstone = None          # 墓碑画布项（死亡期间立在脚下）
@@ -1360,12 +1363,14 @@ class DeskPet:
     # 互动与姿态（实现在 ui/actions.py）
     # ---------------------------------------------------------------- #
     def pet_head(self):
+        self.gate.hold("player", 8.0)      # 玩家点的动作，8 秒内谁都别抢
         actions.pet_head(self)
 
     def switch_form(self, key: str, announce: bool = True):
         actions.switch_form(self, key, announce)
 
     def feed(self):
+        self.gate.hold("player", 8.0)
         actions.feed(self)
 
     def _toggle_sound(self):
@@ -1375,31 +1380,44 @@ class DeskPet:
             sfx.play("pickup")        # 打开的那一下给个反馈
 
     def chop_tree(self):
+        self.gate.hold("player", 2.0)      # 起手那一小段，续租靠场景自己 active
         actions.chop_tree(self)
 
     def go_fishing(self):
+        self.gate.hold("player", 2.0)
         actions.go_fishing(self)
 
     def mine(self):
+        self.gate.hold("player", 2.0)
         actions.mine(self)
 
     def _sync_food(self, t):
         actions.sync_food(self, t)
 
     def wander(self, run=False):
+        self.gate.hold("player", 8.0)
         actions.wander(self, run)
 
     def dash(self):
+        self.gate.hold("player", 8.0)
         actions.dash(self)
 
     def curl_up(self):
+        self.gate.hold("player", 3.0)
         actions.curl_up(self)
 
     def roll(self):
+        self.gate.hold("player", 3.0)
         actions.roll(self)
 
     def sleep(self, announce=True):
+        # 不用占玩家级闸门：睡觉本身就是 idle 的产物，占住反而会把自己后续的
+        # 犯困/醒来逻辑挡死。睡着时状态机只跑 sleep，战斗会通过 wake() 叫醒。
         actions.sleep(self, announce)
+
+    def doze(self):
+        """AI 犯困自己睡：不占玩家级别，谁有活干谁就能把它叫起来。"""
+        actions.sleep(self, True)
 
     def wake(self, reason=""):
         return actions.wake(self, reason)
@@ -1615,6 +1633,12 @@ class DeskPet:
         if not self.alive and time.perf_counter() >= self.revive_at:
             self._revive()
 
+        # ---- 玩家点的持续动作：演到哪儿就占到哪儿 ----
+        # 砍树 / 钓鱼 / 挖矿在跑的时候一直占住最高优先级（战斗、挖碑、拾取都得让），
+        # 一收场立刻松手 —— 否则树都倒了还在挡，掉在地上的苹果十几秒没人捡。
+        if self.chop.active or self.fishing.active or self.mining.active:
+            self.gate.hold("player", 0.4)
+
         # ---- 状态机 ----
         # 鼠标按在它身上就是拖：别的分支这时一律不许抢位置。
         # 以前只靠 on_drag 设一次 "drag"，鼠标不动的那几帧会被 walk（AI 回的指令）
@@ -1719,7 +1743,7 @@ class DeskPet:
         # 捡钱看 loot target，都不沾跟随，所以 owner 一直是 follow，不会走一帧停一帧。
         owner = self._direction_owner()
         if (self.follow and not self.dragging and self.alive and owner == "follow"
-                and not grave_task
+                and self.gate.allows("idle")
                 and self.mode in ("idle", "walk", "run")):
             cx, cy = cursor_pos()
             vl, vt, vr, vb = virtual_screen()
@@ -1749,10 +1773,12 @@ class DeskPet:
         # ---- 掉落物：浮动、超时清理、顺手捡 ----
         self.loot_sys.tick_bob(t)
         self.loot_sys.tick_pickups(t)   # 吸附飞行每帧都要走，别跟着浮动那 0.1s 的节流
-        if self.loot and not self.dragging and not fighting and not grave_task \
-                and self.mode in ("idle", "walk", "run", "land"):
+        if (self.loot and not self.dragging and not fighting and not grave_task
+                and self.gate.allows("pickup")
+                and self.mode in ("idle", "walk", "run", "land")):
             # 打着的时候不弯腰捡钱：以前这一句让「最后一箭正好在脚边」的硬币
             # 在战斗中就被顺手收走，收尾就看不到「先捡再挥」了（测试也随机翻车）
+            self.gate.hold("pickup", 0.8)
             self.loot_sys.check_pickup()
 
         # ---- 数值衰减 ----

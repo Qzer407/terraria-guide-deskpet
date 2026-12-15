@@ -293,6 +293,19 @@ class GraveDig:
         if not pet.alive or pet.dragging or pet.takeover:
             self._abort_to_walk()
             return
+        # 优先级：玩家动作 > 打怪 > 挖墓碑 > 拾取。上面有人干着活就整段让路，
+        # 等它做完再接着走 —— 以前和状态机同帧抢 mode，来回拉锯永远挖不掉。
+        gate = getattr(pet, "gate", None)
+        if gate is not None and not gate.allows("grave"):
+            # 上面有人干着活（玩家动作 / 打怪）：挖碑这一趟原地让开，
+            # 别顺着旧 target_x 继续往碑那边溜，看着像「一边打怪一边挪」
+            if pet.mode in ("walk", "mine"):
+                pet.set_mode("idle")
+            self.state = "walk"
+            self.hits = 0
+            return
+        if gate is not None:
+            gate.hold("grave", 0.6)
 
         g = self.grave
         w = pet._win_size()[0]

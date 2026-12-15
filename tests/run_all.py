@@ -19,6 +19,7 @@ CASES = [
     ("物理", "test_physics.py"),
     ("战斗节奏", "test_battle.py"),
     ("墓碑与复活挖掘", "test_grave.py"),
+    ("动作优先级", "test_priority.py"),
     ("出手与受击", "test_combat.py"),
     ("拾取", "test_loot.py"),
     ("接管与动作", "test_takeover.py"),

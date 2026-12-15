@@ -91,33 +91,41 @@ def tick_jump(pet, dt, ground_y):
 def state_idle(pet, t, dt, ground_y):
     """站着：先捡脚下的东西，其次去站窗口（默认关），最后才是自己瞎逛。"""
     fighting = pet.battle.active or pet.event.active
+    gate = getattr(pet, "gate", None)
+    # 有人占着更高优先级的活儿（玩家动作 / 打怪 / 挖碑 / 捡东西）就别自己找事做
+    busy = gate is not None and not gate.allows("idle")
     # 地上有东西就先捡东西，捡完了才轮到自己瞎逛。
     # 站在平台上也算：同一层掉的战利品凭什么不捡（以前 `not self.perch`
     # 把整个平台上的人都排除在外，打赢了钱就躺在脚边没人要）
     # 跟随鼠标的也照样捡：跟随现在会让路给 `loot_sys.target`，
     # 不然勾着跟随就永远不收钱，看着像捡东西又坏了。
     if (pet.loot and not pet.dragging and not fighting
-            and not pet.takeover):
+            and not pet.takeover
+            and (gate is None or gate.allows("pickup"))):
+        if gate is not None:
+            gate.hold("pickup", 0.8)
         pet.loot_sys.go()
     # 隔一阵子跳到前台窗口的标题栏上站一会儿（AUTO_PERCH 关着就只剩菜单手动触发）
-    elif (AUTO_PERCH and time.time() > pet.next_perch and not pet.dragging
-            and not fighting and not pet.perch and not pet.follow
-            and not pet.takeover):
+    elif (not busy and AUTO_PERCH and time.time() > pet.next_perch
+            and not pet.dragging and not fighting and not pet.perch
+            and not pet.follow and not pet.takeover):
         pet.next_perch = time.time() + random.uniform(70, 160)
         if random.random() < 0.6:
             pet.perch_on_window()
     # 犯困：跟瞎逛一样是「自己的事」，但优先级更低一档 —— 有活干（打架 / 捡钱 /
     # 跟着鼠标走）就先不睡。睡着的时长和「被怪吵醒」在 ui/actions.sleep 与
-    # 各场景的 start() 里。
-    elif (time.time() > pet.next_doze and not pet.dragging and not fighting
-            and not pet.perch and not pet.takeover and pet.loot_sys.target is None):
+    # 各场景的 start() 里。走 doze() 而不是 sleep()：AI 犯困不该占玩家级闸门。
+    elif (not busy and time.time() > pet.next_doze and not pet.dragging
+            and not fighting and not pet.perch and not pet.takeover
+            and pet.loot_sys.target is None):
         pet.next_doze = time.time() + random.uniform(*DOZE_GAP)
         if random.random() < DOZE_CHANCE:
-            pet.sleep()
+            pet.doze()
     # 跟随鼠标 / 接管时不自己乱逛：否则漫游会偷偷改 target_x、还会插一段转身，
     # 和「去鼠标那儿」抢同一个目标，人就会停在原地一直迈步。
-    elif (time.time() > pet.next_wander and not pet.dragging and not fighting
-            and not pet.perch and not pet.follow and not pet.takeover):
+    elif (not busy and time.time() > pet.next_wander and not pet.dragging
+            and not fighting and not pet.perch and not pet.follow
+            and not pet.takeover):
         if random.random() < 0.55:
             pet.wander()
         else:

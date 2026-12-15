@@ -62,6 +62,10 @@ class GuideFighter:
         pet = self.pet
         if not getattr(pet, "alive", True):
             return False
+        gate = getattr(pet, "gate", None)
+        if gate is not None and not gate.allows("combat"):
+            # 玩家点了砍树 / 钓鱼 / 挖矿这类动作，就轮不到 AI 抢人（优先级 0 > 1）
+            return False
         return pet.mode not in ("drag", "fall", "eat") and not getattr(pet, "takeover", False)
 
     # ---------------- 每帧 ---------------- #
