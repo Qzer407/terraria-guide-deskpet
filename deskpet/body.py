@@ -12,10 +12,11 @@ from __future__ import annotations
 import deskpet.config as og
 
 
-# 掉落的加速度（px/s²，会乘 ui）。以前按「每帧加固定像素」写，掉下来一闪就到底；
-# 现在按时间积分，并且限一个终端速度，不然从屏幕顶上掉下来会越掉越快、后半段糊成一条线
-FALL_GRAVITY = 1500.0
-FALL_MAX_VY = 750.0
+# 掉落的加速度 / 终端速度（px/s，zoom=1 基准，会乘 ui）。
+# 接线到 config 原版常量：重力 0.4 px/tick² = 1440 px/s²；终端下落 10.0 px/tick = 600 px/s。
+# 以前本地写 1500 / 750，比重力高 4.2%、终端速度高 25%（无出处自造值）。
+FALL_GRAVITY = og.GRAVITY * 3600.0
+FALL_MAX_VY = og.FALL_VMAX * 60.0
 
 
 def fall_step(y, vy, dt, ui):
