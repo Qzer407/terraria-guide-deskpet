@@ -17,6 +17,7 @@ from deskpet.render import arena  # noqa: E402
 from deskpet.combat import guide_ai  # noqa: E402
 from deskpet import mobs  # noqa: E402
 from deskpet import paths  # noqa: E402
+from deskpet import config as og  # noqa: E402
 from deskpet.combat import projectile, target  # noqa: E402
 
 
@@ -52,6 +53,21 @@ def main():
                "现有 %s" % sorted(mobs.SPECS))
     check_true("运动方式可插拔", {"hop", "chase"} <= set(mobs.MOTIONS),
                "现有 %s" % sorted(mobs.MOTIONS))
+
+    # ---------- 1.5 现有怪数值接线：spec 必须和 config 原版常量一致 ----------
+    expect = {
+        "slime":  (og.SLIME_HP, og.SLIME_DEFENSE, og.SLIME_CONTACT_DMG, 0.0),
+        "zombie": (og.ZOMBIE_HP, og.ZOMBIE_DEFENSE, og.ZOMBIE_CONTACT_DMG, 0.50),
+        "nymph":  (og.NYMPH_HP, og.NYMPH_DEFENSE, og.NYMPH_CONTACT_DMG, 0.60),
+    }
+    for key, (hp, def_, dmg, kb) in expect.items():
+        s = mobs.SPECS[key]
+        check_true("%s 血/防/接触伤/抗性接线一致" % key,
+                   s.hp == hp and s.defense == def_ and
+                   s.contact_damage == dmg and abs(s.kb_resist - kb) < 1e-9,
+                   "%s: hp=%d def=%d dmg=%d kb=%.2f（期望 %d/%d/%d/%.2f）"
+                   % (key, s.hp, s.defense, s.contact_damage, s.kb_resist,
+                      hp, def_, dmg, kb))
 
     # ---------- 2. 一只从没见过的怪：只给参数 ----------
     # 换了眼睛位置、跳得矮（4，比原版 6 矮）、站得短（rest=1 秒）、只打 2 箭就死
