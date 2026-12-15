@@ -144,10 +144,14 @@ def reduce_damage(attack: float, defense: float) -> int:
     return max(1, int(round(attack - defense)))
 
 
-# 城镇 NPC / 向导（NPC ID 22）：Max Life 250、Defense 30、接触伤害 10。
-# 来源：teemo.dev《Town NPCs Reference》NPC 表；城镇 NPC 基础 Def 15，向导为 30。
-GUIDE_MAX_HP = 250
-GUIDE_DEFENSE = 30
+# 向导的生命/防御 —— **玩家口径，不是原版 NPC 数值**（2026-12-15 用户指定）。
+# 原版城镇 NPC/向导是 Max Life 250、Defense 30；照搬过来怪基本咬不死人
+# （僵尸 14 攻撞 30 防，每下保底 1 点，250 血要贴脸咬六分钟以上），所以改成
+# 「穿木套装的玩家」：生命 100、防御 3。
+# 木套装 = 木头盔 1 + 木胸甲 1 + 木护胫 0 + 套装奖励 1 = 3 防御（Desktop 版）。
+# 来源：Kiwix《Armor》表 Wood armor 1/1/0 合计 3（2+1）；3DM、韩语 더위키 同值。
+GUIDE_MAX_HP = 100
+GUIDE_DEFENSE = 3
 GUIDE_CONTACT_DMG = 10
 
 # 蓝史莱姆（NPC ID 1，Classic）：HP 25、接触伤害 7、防御 2。

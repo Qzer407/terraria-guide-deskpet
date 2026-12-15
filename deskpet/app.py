@@ -253,7 +253,7 @@ class DeskPet:
         self.knock_left = 0.0
         self.knock_dir = 1.0
         self.knock_speed = 0.0
-        # 战斗生命：原版城镇 NPC 250 HP、防御 30；归零进入死亡 → 墓碑 → 离场 → 复活
+        # 战斗生命：木套装玩家口径 100 HP、防御 3；归零进入死亡 → 墓碑 → 离场 → 复活
         self.max_hp = og.GUIDE_MAX_HP
         self.hp = self.max_hp
         self.alive = True
@@ -664,8 +664,8 @@ class DeskPet:
     def die_demo(self):
         """菜单「事件 → 死亡」：立刻演一遍倒下 → 立碑 → 30 秒复活 → 走过去挖碑。
 
-        原版数值下怪基本咬不死人（僵尸 14 攻撞 30 防，每下就 1 点，250 血要贴脸
-        咬 6 分钟以上），所以单给一个入口看流程。**这条不改任何数值**。
+        现在按木套装玩家口径（100 血 / 3 防），僵尸每下 11 点、史莱姆 4 点，
+        被咬死是有可能的；这条入口留着随时看流程用。**不改任何数值**。
         """
         if not self.alive or self.takeover:
             return
