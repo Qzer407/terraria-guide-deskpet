@@ -36,8 +36,9 @@ from deskpet.win32 import (KEY, make_click_through, place_at_bottom,
 
 # 一棵树砍几下倒
 CHOPS = 3
-# 一斧子多长时间：铜斧 useTime 30 帧 @60 = 0.500s（Kiwix Axes 表）；挥砍帧
-# 21→24→22 以 8fps 铺在这 0.5s 内。
+# 铜斧出处：斧力 35%、伤 3、击退 4.5、暴击 4%；useTime 21 tick(0.35s)、
+# Use animation 30 tick(0.5s)（zenith）。桌宠 SWING 对齐挥砍动画 30 tick=0.5s；
+# 挥砍帧 21→24→22 以 8fps 铺在这 0.5s 内。
 SWING = 0.5
 SWING_FPS = 8.0
 # 一斧子里「斧头咬进树干」的时刻（第二帧 24 的中段）
