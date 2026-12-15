@@ -37,6 +37,8 @@ def main():
     check("9 攻撞 16 防保底 1", 1, og.reduce_outgoing(9, 16), 0, "点")
     # 零防御：全额 9
     check("9 攻撞 0 防 = 9", 9, og.reduce_outgoing(9, 0), 0, "点")
+    # 奇数防御：ceil(3/2)=2，9-2=7（不是 9-1=8）
+    check("9 攻撞 3 防 = 7", 7, og.reduce_outgoing(9, 3), 0, "点")
 
     # ---- 3. 暴击常量 ----
     check_true("基础暴击率 4%", abs(og.CRIT_CHANCE - 0.04) < 1e-12,
@@ -51,6 +53,9 @@ def main():
     # 暴击：先减防 9 - ceil(6/2)=6，再 ×2 = 12（不是先翻倍 18 再减防）
     crit = og.reduce_outgoing(og.ARROW_DMG, 6) * og.CRIT_MULT
     check("暴击 减防后翻倍 = 12", 12, crit, 0, "点")
+    # 暴击保底：减防后保底 1，暴击 ×2 = 2（不会出现 1 点的暴击）
+    crit_min = og.reduce_outgoing(og.ARROW_DMG, 16) * og.CRIT_MULT
+    check("暴击保底 2", 2, crit_min, 0, "点")
     info("木箭总伤", "ARROW_DMG=%d（弓 %d + 箭 %d）"
          % (og.ARROW_DMG, og.BOW_DMG, og.ARROW_AMMO_DMG))
 
