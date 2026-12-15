@@ -131,7 +131,7 @@ check("窗口按 MINE_PAD_X 撑开", mining.MINE_PAD_X * p.k, p.pad, 2.0, "px")
 check_true("挖矿不另开窗口", p.mining.active and getattr(p, "loot", None) is not None)
 
 before = len(p.particles)
-pump(p, 1.6)                       # 3 镐 = 3*0.46 = 1.38 秒
+pump(p, 1.6)                       # 3 镐 = 3*0.5 = 1.5 秒
 check("三镐见矿", 3.0, float(p.mining.hits), 0.0, "镐")
 check_true("每镐都崩石头", len(p.particles) > before)
 check_true("挖完不再抡镐", p.mode in ("idle", "pickup"), p.mode)
