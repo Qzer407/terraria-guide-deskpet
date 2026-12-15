@@ -26,7 +26,8 @@ SPECS: dict[str, MobSpec] = {
         key="slime",
         sprite=Sprite(paths.BLUE_SLIME, 32, 22, n=1,
                       eyes=((11, 9, 2, 3), (17, 9, 2, 3)), squash_spread=0.60),
-        hp=25, defense=2, contact_damage=7,   # 原版 Classic：HP25 / 防2 / 接触7
+        hp=og.SLIME_HP, defense=og.SLIME_DEFENSE, contact_damage=og.SLIME_CONTACT_DMG,
+        # 原版 Classic：HP25 / 防2 / 接触7
         w_ratio=32 / 56,
         # 原版内部碰撞盒 24×18 游戏像素（反编译 SetDefaults，type 1）。
         box_w=24, box_h=18,
@@ -46,7 +47,7 @@ SPECS: dict[str, MobSpec] = {
     "zombie": MobSpec(
         key="zombie",
         sprite=Sprite(paths.ZOMBIE_SHEET, 34, 46, n=3, foot_pad=0),
-        hp=45, defense=6, contact_damage=14,
+        hp=og.ZOMBIE_HP, defense=og.ZOMBIE_DEFENSE, contact_damage=og.ZOMBIE_CONTACT_DMG,
         w_ratio=34 / 56,
         motion="chase",
         params=dict(vmax=1.2, accel=og.FIGHT_ACCEL, stride=2.9, frames=3),
@@ -66,7 +67,7 @@ SPECS: dict[str, MobSpec] = {
     "nymph": MobSpec(
         key="nymph",
         sprite=Sprite(paths.NYMPH_SHEET, 38, 56, n=14, foot_pad=2),
-        hp=300, defense=16, contact_damage=35,
+        hp=og.NYMPH_HP, defense=og.NYMPH_DEFENSE, contact_damage=og.NYMPH_CONTACT_DMG,
         w_ratio=38 / 56,
         motion="chase",
         # 原版 Fighter AI 的顶速就是 2 px/tick（NPC.cs 的 type 196 走 2f）。
