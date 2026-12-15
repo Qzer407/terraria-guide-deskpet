@@ -76,7 +76,8 @@ def main():
     # ---------- 5. 战利品表能用 ----------
     check_true("战利品图标表齐全",
                set(paths.LOOT) == {"coin", "coin_silver", "coin_gold", "apple",
-                                   "fish", "crate", "stone", "copper_ore"},
+                                   "fish", "crate", "stone", "copper_ore",
+                                   "tombstone"},
                "%s" % sorted(paths.LOOT))
     lost = [k for k, v in paths.LOOT.items() if not os.path.exists(v)]
     check_true("战利品图标文件都在", not lost, "缺 %s" % lost)

@@ -13,8 +13,6 @@ import json
 import os
 import time
 
-import deskpet.art as pet_art
-import deskpet.fx as fx
 import deskpet.hotkey as hotkey
 from deskpet.paths import CONFIG_DIR, CONFIG_PATH
 
@@ -51,9 +49,6 @@ def save(pet):
         "ores": int(getattr(pet, "ores", 0)),
         "sound_on": bool(getattr(pet, "sound_on", True)),
         "hotkey": hotkey.normalize(getattr(pet, "hotkey", hotkey.DEFAULT_HOTKEY)),
-        "lie_sink": round(float(getattr(pet_art, "LIE_SINK", pet_art.LIE_SINK_DEFAULT)), 2),
-        "zzz_dx": round(float(pet.state.get("zzz_dx", fx.ZZZ_DX_DEFAULT)), 2),
-        "zzz_sink": round(float(pet.state.get("zzz_sink", fx.ZZZ_SINK_DEFAULT)), 2),
     }
     try:
         os.makedirs(CONFIG_DIR, exist_ok=True)

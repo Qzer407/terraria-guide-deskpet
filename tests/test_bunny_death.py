@@ -53,7 +53,6 @@ def main():
     check_true("关窗没有再喷一遍", fx.blocks == first,
                "block 仍为 %d，累计 %d" % (first, fx.blocks))
 
-    p.tweak_panel = None
     close(p)
     return finish()
 

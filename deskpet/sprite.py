@@ -303,6 +303,9 @@ class SpriteView:
         photo = self.frame_for(t)
         if self.item is None:
             self.item = pet.canvas.create_image(w / 2, h, image=photo, anchor="s")
+            # 死亡期间：立绘整件藏起来（墓碑立在原地，人不在场上）
+            if not getattr(pet, "alive", True):
+                pet.canvas.itemconfig(self.item, state="hidden")
             self._raise_overlays()
         if photo is not self.photo:
             pet.canvas.itemconfig(self.item, image=photo)

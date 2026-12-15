@@ -228,7 +228,7 @@ class Bunny:
         cy = self.y + self.h * 0.5
         return abs(x - cx) <= self.w * 0.38 and abs(y - cy) <= self.h * 0.38
 
-    def on_hit(self, x: float, y: float):
+    def on_hit(self, x: float, y: float, damage=None):
         if not self.active or self.dying:
             return
         self.hp -= 1

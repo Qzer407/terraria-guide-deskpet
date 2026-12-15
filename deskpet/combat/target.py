@@ -35,9 +35,9 @@ class GuideTarget:
         cx, cy, hw, hh = self._box()
         return abs(x - cx) < max(6.0, hw) and abs(y - cy) < max(6.0, hh)
 
-    def on_hit(self, x, y):
+    def on_hit(self, x: float, y: float, damage=None):
         pet = self.pet
         if getattr(pet, "takeover", False):
             return
         cx, _, _, _ = self._box()
-        pet.hit_by_mob(x - cx)
+        pet.hit_by_mob(x - cx, damage)

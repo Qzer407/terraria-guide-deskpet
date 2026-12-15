@@ -185,9 +185,9 @@ def main():
     slapped = []
     orig_slap2 = p.hit_by_mob
 
-    def spy_slap2(dx=0.0):
+    def spy_slap2(dx=0.0, damage=None):
         slapped.append(dx)
-        return orig_slap2(dx)
+        return orig_slap2(dx, damage)
     p.hit_by_mob = spy_slap2
 
     def shoot_tick2(dt, now):

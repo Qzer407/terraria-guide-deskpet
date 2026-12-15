@@ -101,11 +101,12 @@ class Arrows:
                     pass
         self.arrows = []
 
-    def launch(self, hx, hy, vx, vy, team="guide"):
+    def launch(self, hx, hy, vx, vy, team="guide", damage=None):
         """按给定速度射一箭（屏幕坐标出手点）。
 
         team 决定这一箭打谁：`"guide"` 的箭只打 `team="mob"` 的目标，
         反过来也一样。以前没有这个字段，怪一旦会远程就会被自己的箭打中。
+        damage 是这一箭的伤害值；留空时 guide 阵营用木弓+木箭的原版伤害。
         """
         canvas = self.stage.canvas
         if canvas is None:
@@ -121,17 +122,19 @@ class Arrows:
         ay = hy + uy * length * 0.5
         item = canvas.create_image(ax - self.stage.vl, ay - self.stage.vt,
                                    image=photo, anchor="center")
+        if damage is None:
+            damage = og.ARROW_DMG if team == "guide" else 0
         self.arrows.append({"x": ax, "y": ay, "vx": vx, "vy": vy,
-                            "item": item, "trav": 0.0, "team": team})
+                            "item": item, "trav": 0.0, "team": team, "dmg": damage})
 
-    def shoot_at(self, hx, hy, tx, ty, team="guide"):
+    def shoot_at(self, hx, hy, tx, ty, team="guide", damage=None):
         """从 (hx,hy) 朝 (tx,ty) 直线射一箭，速度用原版箭速。"""
         dx, dy = tx - hx, ty - hy
         d = math.hypot(dx, dy)
         if d < 1e-3:
             dx, dy, d = float(1 if self.pet.dir >= 0 else -1), 0.0, 1.0
         speed = og.v(og.ARROW_V_TOTAL, self.pet.zoom)
-        self.launch(hx, hy, dx / d * speed, dy / d * speed, team=team)
+        self.launch(hx, hy, dx / d * speed, dy / d * speed, team=team, damage=damage)
 
     # ---------------- 飞行 ---------------- #
     def step(self, dt, targets=(), ground=None):
@@ -185,7 +188,7 @@ class Arrows:
                     canvas.delete(a["item"])
                 except Exception:
                     pass
-                hit.on_hit(a["x"], a["y"])
+                hit.on_hit(a["x"], a["y"], a.get("dmg", og.ARROW_DMG))
                 continue
             if (a["trav"] > 2600 or a["x"] < vl - 200 or a["x"] > vl + vw + 200
                     or a["y"] < vt - 200 or a["y"] > vt + vh + 200):

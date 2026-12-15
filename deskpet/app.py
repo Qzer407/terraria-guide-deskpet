@@ -35,6 +35,7 @@ from deskpet.loot import (LOOT_LIFE, LOOT_MAX, PICKUP_ARM, PICKUP_CLIP,
                           PICKUP_TAKE)
 from deskpet.scenes import bunny as bunny_scene
 from deskpet.scenes import fishing as fishing_scene
+from deskpet.scenes import grave as grave_scene
 from deskpet.scenes import mining as mining_scene
 from deskpet.scenes import nymph, slime as battle, tree as chop_scene
 from deskpet.ui import actions, menu
@@ -164,11 +165,7 @@ class DeskPet:
 
         self.scale_name = state.get("scale_name", "芝麻")
         self.zoom = SIZES.get(self.scale_name, 1.0) * self.ui
-        # 躺下时整个人往被子里压多少（游戏像素）。右键「设置 → 睡姿上下」现场调，
-        # 调一次记一次，下次启动照上次的来（每个人的床、缩放看着不一样）。
-        pet_art.LIE_SINK = float(state.get("lie_sink", pet_art.LIE_SINK))
-        # 头顶 Zzz 的垂直位置同理（存档 zzz_sink；水平是 zzz_dx）
-        fx.ZZZ_SINK = float(state.get("zzz_sink", fx.ZZZ_SINK_DEFAULT))
+        # 睡姿 / Zzz 位置固定用代码默认值，不再提供现场微调入口
         self.pad = 0            # 挥斧时窗口左右各撑开的像素（平时 0）
         self.pad_top = 0        # 同上，往头顶多留的高度
 
@@ -256,6 +253,14 @@ class DeskPet:
         self.knock_left = 0.0
         self.knock_dir = 1.0
         self.knock_speed = 0.0
+        # 战斗生命：原版城镇 NPC 250 HP、防御 30；归零进入死亡 → 墓碑 → 离场 → 复活
+        self.max_hp = og.GUIDE_MAX_HP
+        self.hp = self.max_hp
+        self.alive = True
+        self.revive_at = 0.0
+        self.tombstone = None          # 墓碑画布项（死亡期间立在脚下）
+        self.death_x = 0.0
+        self.death_y = 0.0
         self.hook = input_hook.InputHook(self._on_key, self._on_click)
         # 老板键：快捷键可在「设置 → 老板键」里改，配置落存档。钩子常驻旁听，
         # 不吞按键；接管的移动 / 射箭也走这同一个回调（见 _on_key）。
@@ -276,6 +281,9 @@ class DeskPet:
         # 钓鱼 / 挖矿：菜单点的一次性动作，和砍树一样不进 RULES
         self.fishing = fishing_scene.Fishing(self)
         self.mining = mining_scene.Mining(self)
+        # 墓碑：死后立一块，复活后自己走过去挖掉（见 scenes/grave.py）
+        self.grave = grave_scene.Tombstone(self)
+        self.grave_dig = grave_scene.GraveDig(self)
         self.next_scene = {}
         # 「事件 → 随机生成」勾了哪些生物，决定哪场戏会自己开。
         # 存档里有 spawn_pool 就用它；老存档只有三个老开关，按老开关反推池子，
@@ -297,11 +305,6 @@ class DeskPet:
         self._ensure_pool_vars()
         self.spawn_panel = None
         self._panel_t0 = 0.0
-        # 「动作 → 睡姿/Zzz」的数值调整面板（同一套贴菜单小窗的做法）
-        self.tweak_panel = None
-        self._tweak_t0 = 0.0
-        self._tweak_job = None
-        self._tweak_refresh = []
         for _rule in scenes.RULES:
             self.next_scene[_rule.key] = time.time() + random.uniform(*_rule.first)
 
@@ -599,13 +602,14 @@ class DeskPet:
         top = h - w                      # 立绘顶边在窗口里的 y（立绘宽高相等）
         return self.x + ax * w, self.y + top + ay * w + int(round(2 * self.k))
 
-    def hit_by_mob(self, dx=0.0):
-        """被怪打到（近战扑中 / 箭射中）：后仰、被击退、半秒无敌。
+    def hit_by_mob(self, dx=0.0, damage=None):
+        """被怪打到（近战扑中 / 箭射中）：后仰、被击退、半秒无敌、按防御扣血。
 
         dx 是伤害来源相对人中心的水平偏移（>0 表示从右边来），用来决定往哪边退。
-        改这一版之前只有一句 `set_mode("land") + 心情 -1.2`：借的是落地压身那一帧，
-        看不出挨打，也没有任何反馈说不该连着挨 —— 两只怪贴上来就是无脑掉心情。
+        damage 是攻击原值；实际承伤 = max(1, damage - 防御)。血归零进死亡流程。
         """
+        if not self.alive:
+            return False
         if self.mode in ("drag", "fall") or self.takeover:
             return False
         now = time.perf_counter()
@@ -613,7 +617,7 @@ class DeskPet:
             return False              # 无敌帧里的后续伤害直接吞掉
         self.invuln_until = now + INVULN_TIME
         if self.mode == "sleep":
-            self.wake()               # 睡着被打，先醒
+            self.wake("挨打")          # 睡着被打，先醒
         elif self.mode == "pickup":
             self.loot_sys.abort()     # 手里那件先收进兜，别举着半只手挨打
         self.set_mode("hurt", HURT_TIME)
@@ -621,10 +625,67 @@ class DeskPet:
         self.knock_left = og.dist(KNOCK_DIST, self.zoom)
         self.knock_dir = -1.0 if dx >= 0 else 1.0
         self.knock_speed = self.knock_left / KNOCK_TIME
-        self.mood = max(0.0, self.mood - 1.2)
+        attack = og.GUIDE_CONTACT_DMG if damage is None else damage
+        self.hp -= og.reduce_damage(attack, og.GUIDE_DEFENSE)
         fx.hit_spark(self, dx)
         sfx.play("hurt")
+        if self.hp <= 0:
+            self._die()
         return True
+
+    # ---------------- 死亡 / 离场 / 复活 ---------------- #
+    def _mobs_leave(self):
+        """场上所有战斗怪停止追击，朝离得最近的一边走出屏幕（兔子是被动生物，不走）。"""
+        for sc in (self.battle, self.event):
+            m = getattr(sc, "mob", None)
+            if m is not None:
+                m.leave()
+
+    def _die(self):
+        """血归零：藏起立绘、原地立墓碑、全场怪离场、记复活时刻。"""
+        self.alive = False
+        self.hp = 0
+        self.death_x = self.x + self._win_size()[0] / 2.0
+        self.death_y = self.stand_feet()
+        self.set_mode("dead")
+        self.knock_left = 0.0
+        self.grave_dig.clear()
+        try:
+            if self.sprite_item is not None:
+                self.canvas.itemconfig(self.sprite_item, state="hidden")
+        except Exception:
+            pass
+        # 墓碑立在倒下的那一点（原版已放置墓碑贴图，2x2 格）
+        self.grave.place(self.death_x, self.death_y)
+        self._mobs_leave()
+        self.revive_at = time.perf_counter() + og.GUIDE_REVIVE_SECONDS
+        sfx.play("hurt")
+
+    def _revive(self):
+        """复活：回满血、显回立绘，站到墓碑旁边几步远，然后把挖墓碑这件事排上。"""
+        self.alive = True
+        self.hp = self.max_hp
+        self.invuln_until = 0.0
+        self.revive_at = 0.0
+        try:
+            if self.sprite_item is not None:
+                self.canvas.itemconfig(self.sprite_item, state="normal")
+        except Exception:
+            pass
+        # 从墓碑旁边回来：给「走过去挖」留出这段路，别直接站在墓碑上
+        w = self._win_size()[0]
+        away = grave_scene.REVIVE_AWAY * self.k
+        vl, _vt, vr, _vb = virtual_screen()
+        mid = (vl + vr) / 2.0
+        # 墓碑在左半边就从右边回来，反之亦然 —— 别把人放到屏幕外面
+        cx_new = self.death_x + away if self.death_x < mid else self.death_x - away
+        cx_new = max(vl + w / 2.0 + 8.0, min(cx_new, vr - w / 2.0 - 8.0))
+        self.x = cx_new - w / 2.0
+        self.y = float(self._stand_y())
+        self._place()
+        self.set_mode("idle")
+        if self.grave.alive():
+            self.grave_dig.assign(self.grave)
 
     def _tick_knock(self, dt):
         """把剩下的击退距离走完。只挪 x，不改状态、不碰 y。"""
@@ -887,7 +948,6 @@ class DeskPet:
         外观照着菜单做（浅灰底、左对齐、紧凑行高）。
         """
         self._close_spawn_panel()
-        self._close_tweak_panel()
         if x is None or y is None:
             cx, cy = win32.cursor_pos()
             x, y = cx + 14, cy + 14
@@ -1011,179 +1071,10 @@ class DeskPet:
             except Exception:
                 pass
 
-    # ---------------- 「睡姿 / Zzz」的数值调整面板 ---------------- #
-    def popup_tweak_panel(self, kind=None):
-        """菜单里点「睡姿…」「Zzz…」都走这里：等菜单收干净了再开面板。
-
-        和「随机生成」同一个坑：菜单 command 里直接建 Toplevel 会踩进
-        tk_popup 的模态循环，那时候泵消息等于在 grab 中间重入 Tcl，真机闪退。
-        `kind` 只是老接口兼容，面板统一一个（人物 + Zzz 都在里面）。
-        """
-        try:
-            x, y = win32.cursor_pos()
-        except Exception:
-            x = y = None
-        self.root.after(60, lambda: self.open_tweak_panel(x, y))
-
-    def _tweak_row(self, win, label, getter, minus, plus, left, right):
-        """一行「上移/下移」式按钮：中间是当前值，按一次就地改、标签跟着刷。"""
-        fr = tk.Frame(win, bg=MENU_BG)
-        fr.pack(fill="x", padx=8)
-
-        def refresh():
-            try:
-                val.config(text="%.1f" % float(getter()))
-            except Exception:
-                pass
-
-        def hit(fn):
-            def go():
-                try:
-                    fn()
-                finally:
-                    refresh()
-            return go
-
-        tk.Label(fr, text=label, bg=MENU_BG, anchor="w", width=4,
-                 font=("Microsoft YaHei UI", 9)).pack(side="left")
-        tk.Button(fr, text=left, relief="flat", bd=0, bg=MENU_BG, width=4,
-                  activebackground=MENU_HOVER, font=("Microsoft YaHei UI", 9),
-                  command=hit(minus)).pack(side="left", padx=2)
-        val = tk.Label(fr, text="", bg=MENU_BG, anchor="center", width=6,
-                       font=("Microsoft YaHei UI", 10))
-        val.pack(side="left")
-        tk.Button(fr, text=right, relief="flat", bd=0, bg=MENU_BG, width=4,
-                  activebackground=MENU_HOVER, font=("Microsoft YaHei UI", 9),
-                  command=hit(plus)).pack(side="left", padx=2)
-        refresh()
-        self._tweak_refresh.append(refresh)
-        return refresh
-
-    def open_tweak_panel(self, x=None, y=None):
-        """睡姿 + Zzz 的数值面板（一个窗口全都在）：连点不关，点面板外面才收。
-
-        为什么不做在菜单里：Tk 原生菜单点一下就 unpost，想连按两次「下移」
-        得重新右键两次。面板里每按一次就地改值、标签跟着刷，正躺着时
-        画面上立刻能看到变化。
-        """
-        self._close_spawn_panel()
-        self._close_tweak_panel()
-        if x is None or y is None:
-            cx, cy = win32.cursor_pos()
-            x, y = cx + 14, cy + 14
-        x, y = int(x), int(y)
-
-        win = tk.Toplevel(self.root)
-        win.overrideredirect(True)
-        win.attributes("-topmost", True)
-        win.configure(bg=MENU_BG, bd=1, relief="solid")
-
-        self._tweak_refresh = []
-        # 人物
-        tk.Label(win, text="人物", bg=MENU_BG, anchor="w",
-                 font=("Microsoft YaHei UI", 9)).pack(fill="x", padx=10, pady=(6, 1))
-        self._tweak_row(win, "睡姿", lambda: pet_art.LIE_SINK,
-                        lambda: self.nudge_lie(-0.4),
-                        lambda: self.nudge_lie(0.4), "上移", "下移")
-        # Zzz
-        tk.Frame(win, height=1, bg="#d6d6d6").pack(fill="x", padx=6, pady=(4, 2))
-        tk.Label(win, text="Zzz", bg=MENU_BG, anchor="w",
-                 font=("Microsoft YaHei UI", 9)).pack(fill="x", padx=10, pady=(0, 1))
-        self._tweak_row(win, "左右",
-                        lambda: self.state.get("zzz_dx", fx.ZZZ_DX_DEFAULT),
-                        lambda: self.nudge_zzz(-0.5),
-                        lambda: self.nudge_zzz(0.5), "←", "→")
-        self._tweak_row(win, "上下",
-                        lambda: self.state.get("zzz_sink", fx.ZZZ_SINK_DEFAULT),
-                        lambda: self.nudge_zzz_sink(-0.5),
-                        lambda: self.nudge_zzz_sink(0.5), "↑", "↓")
-
-        tk.Frame(win, height=1, bg="#d6d6d6").pack(fill="x", padx=6, pady=(4, 2))
-        bar = tk.Frame(win, bg=MENU_BG)
-        bar.pack(fill="x", padx=6, pady=(0, 5))
-        tk.Button(bar, text="复位睡姿", relief="flat", bd=0, bg=MENU_BG,
-                  activebackground=MENU_HOVER, font=("Microsoft YaHei UI", 9),
-                  padx=4, command=lambda: self._tweak_reset("lie")).pack(side="left")
-        tk.Button(bar, text="复位 Zzz", relief="flat", bd=0, bg=MENU_BG,
-                  activebackground=MENU_HOVER, font=("Microsoft YaHei UI", 9),
-                  padx=4, command=lambda: self._tweak_reset("zzz")).pack(side="left")
-        tk.Button(bar, text="关闭", relief="flat", bd=0, bg=MENU_BG,
-                  activebackground=MENU_HOVER, font=("Microsoft YaHei UI", 9),
-                  padx=6, command=self._close_tweak_panel).pack(side="right")
-        win.bind("<Escape>", lambda _e: self._close_tweak_panel())
-
-        win.update_idletasks()
-        w, h = win.winfo_reqwidth(), win.winfo_reqheight()
-        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
-        if x + w + 6 > sw:
-            x = max(0, x - w - 12)
-        if y + h + 6 > sh:
-            y = max(0, sh - h - 6)
-        win.geometry("+%d+%d" % (x, y))
-        win.update_idletasks()    # 别用 update()：菜单可能还挂着 grab
-        self.tweak_panel = win
-        self._tweak_t0 = time.time()
-        self._tweak_job = self.root.after(80, self._watch_tweak_panel)
-        return win
-
-    def _tweak_rect(self):
-        win = self.tweak_panel
-        if win is None:
-            return None
-        try:
-            x, y = win.winfo_rootx(), win.winfo_rooty()
-            return x - 2, y - 2, x + win.winfo_width() + 2, y + win.winfo_height() + 2
-        except Exception:
-            return None
-
-    def _watch_tweak_panel(self):
-        """面板开着时盯着鼠标：点了面板外的地方面板才收（点按钮不收）。
-
-        和「随机生成」同一条：不用 WH_MOUSE_LL 钩子（回调里碰 Tk 会重入闪退），
-        全部走 after 轮询；刚开那 0.3 秒不查，那是「点菜单」本身那一下。
-        """
-        win = self.tweak_panel
-        if win is None:
-            return
-        try:
-            if not win.winfo_exists():
-                self.tweak_panel = None
-                return
-        except Exception:
-            self.tweak_panel = None
-            return
-        if time.time() - self._tweak_t0 > 0.3:
-            state = ctypes.windll.user32.GetAsyncKeyState(0x01)
-            rect = self._tweak_rect()
-            if rect and (state & 0x8000 or state & 0x0001):
-                cx, cy = win32.cursor_pos()
-                if not (rect[0] <= cx <= rect[2] and rect[1] <= cy <= rect[3]):
-                    self._close_tweak_panel()
-                    return
-        self._tweak_job = self.root.after(50, self._watch_tweak_panel)
-
-    def _close_tweak_panel(self):
-        win = getattr(self, "tweak_panel", None)
-        self.tweak_panel = None
-        job = getattr(self, "_tweak_job", None)
-        self._tweak_job = None
-        if job is not None:
-            try:
-                self.root.after_cancel(job)
-            except Exception:
-                pass
-        if win is not None:
-            try:
-                win.destroy()
-            except Exception:
-                pass
-        self._tweak_refresh = []
-
     # ---------------- 老板键面板 ---------------- #
     def popup_hotkey_panel(self):
         """设置 → 老板键：看当前快捷键，点「修改」按一组新组合，保存落存档。"""
         self._close_hotkey_panel()
-        self._close_tweak_panel()
         self._close_spawn_panel()
         cx, cy = cursor_pos()
         x, y = int(cx + 14), int(cy + 14)
@@ -1268,17 +1159,6 @@ class DeskPet:
         if win is not None:
             try:
                 win.destroy()
-            except Exception:
-                pass
-
-    def _tweak_reset(self, kind):
-        if kind == "lie":
-            self.reset_lie()
-        else:
-            self.reset_zzz()
-        for fn in list(self._tweak_refresh):
-            try:
-                fn()
             except Exception:
                 pass
 
@@ -1377,7 +1257,6 @@ class DeskPet:
                 self.food_item = None
             # 游离菜单面板直接收掉，别留下浮在桌面的小窗
             self._close_spawn_panel()
-            self._close_tweak_panel()
             self._close_hotkey_panel()
             # 快照其余顶层窗口的显隐，再统一收起：场景层（怪 / 箭 / 粒子）、
             # 兔子 / 砍树小窗、掉落物小窗都是 root 名下的 Toplevel，光藏主窗口
@@ -1495,48 +1374,6 @@ class DeskPet:
 
     def wake(self, reason=""):
         return actions.wake(self, reason)
-
-    def nudge_lie(self, delta: float):
-        """躺姿整体上/下挪 `delta` 个游戏像素，立刻生效并记住。"""
-        want = max(-6.0, min(12.0, round(pet_art.LIE_SINK + delta, 2)))
-        pet_art.LIE_SINK = want
-        self.state["lie_sink"] = want
-        if hasattr(self, "sprite"):
-            self.sprite.clips.clear()      # 缓存里是旧位置的图，清掉重烘
-
-    def reset_lie(self):
-        """躺姿回到默认那条线。"""
-        pet_art.LIE_SINK = pet_art.LIE_SINK_DEFAULT
-        self.state["lie_sink"] = pet_art.LIE_SINK
-        if hasattr(self, "sprite"):
-            self.sprite.clips.clear()
-
-    def nudge_zzz(self, delta: float):
-        """Zzz 图标左右挪 `delta` 个游戏像素（正数往床尾那边，即往右）。"""
-        cur = float(self.state.get("zzz_dx", fx.ZZZ_DX_DEFAULT))
-        want = max(-8.0, min(8.0, round(cur + delta, 2)))
-        self.state["zzz_dx"] = want
-        self._drop_sleep_icon()
-        if self.mode == "sleep":
-            self.spawn_zzz()
-
-    def nudge_zzz_sink(self, delta: float):
-        """Zzz 图标上下挪 `delta` 个游戏像素（正数往下压，贴住头顶）。"""
-        cur = float(self.state.get("zzz_sink", fx.ZZZ_SINK_DEFAULT))
-        want = max(-8.0, min(12.0, round(cur + delta, 2)))
-        self.state["zzz_sink"] = want
-        fx.ZZZ_SINK = want
-        self._drop_sleep_icon()
-        if self.mode == "sleep":
-            self.spawn_zzz()
-
-    def reset_zzz(self):
-        self.state["zzz_dx"] = fx.ZZZ_DX_DEFAULT
-        self.state["zzz_sink"] = fx.ZZZ_SINK_DEFAULT
-        fx.ZZZ_SINK = fx.ZZZ_SINK_DEFAULT
-        self._drop_sleep_icon()
-        if self.mode == "sleep":
-            self.spawn_zzz()
 
     def _drop_sleep_icon(self):
         """摘掉头顶那个 Zzz（不用等它自己到寿命）。"""
@@ -1741,6 +1578,10 @@ class DeskPet:
             self.blink_until = t + 0.13
             self.next_blink = time.time() + random.uniform(2.2, 6.5)
 
+        # ---- 复活：死亡计时到点后把人叫回来 ----
+        if not self.alive and time.perf_counter() >= self.revive_at:
+            self._revive()
+
         # ---- 状态机 ----
         # 鼠标按在它身上就是拖：别的分支这时一律不许抢位置。
         # 以前只靠 on_drag 设一次 "drag"，鼠标不动的那几帧会被 walk（AI 回的指令）
@@ -1751,7 +1592,10 @@ class DeskPet:
         if self.dragging and self.drag_moved and self.mode != "drag":
             self.set_mode("drag")
         fighting = self.battle.active or self.event.active
-        if self._hop is not None:
+        if not self.alive:
+            # 死亡期间：冻结一切自主动作（不走路、不打架、不跟随），怪在各自离场
+            pass
+        elif self._hop is not None:
             self._tick_hop(t)
         elif self.takeover:
             self._tick_takeover(t, dt, ground_y)
@@ -1773,7 +1617,8 @@ class DeskPet:
         # 睡着也能刷 —— 怪一出来会把人叫醒（各场景 start 里调 pet.wake()）。
         # 挨着这几条：同一时刻只演一场，谁 active 就全家让路。
         if (not self.dragging and not self.takeover and not self._hop
-                and not self.boss_hidden
+                and not self.boss_hidden and self.alive
+                and not self.grave_dig.active
                 and self.mode in ("idle", "walk", "sleep")
                 # 只让「占桌面」的那几场互相让路；兔子这种活的背景不算
                 and not any(getattr(self, r.attr).active
@@ -1794,6 +1639,13 @@ class DeskPet:
 
         # ---- 砍树：树在自己的小窗口上，自己推进（不占 _tick 的分支）----
         self.chop.tick(t)
+
+        # ---- 墓碑：石屑飘、复活后走过去挖 ----
+        # 只有「人活着、没在忙别的」才轮到它；死亡期间墓碑只是立着不动。
+        self.grave.tick(t)
+        if self.alive and not self.dragging and not self.takeover:
+            self.grave_dig.tick(t)
+        grave_scene.close_when_idle(self.grave)
 
         # ---- 兔子：自己跳自己的 ----
         self.bunny.tick(t)
@@ -1822,7 +1674,7 @@ class DeskPet:
         # 「跟随自己走出来的 walk」不会被误判成向导AI：阶梯里散步看 `_auto_walk`、
         # 捡钱看 loot target，都不沾跟随，所以 owner 一直是 follow，不会走一帧停一帧。
         owner = self._direction_owner()
-        if (self.follow and not self.dragging and owner == "follow"
+        if (self.follow and not self.dragging and self.alive and owner == "follow"
                 and self.mode in ("idle", "walk", "run")):
             cx, cy = cursor_pos()
             vl, vt, vr, vb = virtual_screen()

@@ -205,10 +205,10 @@ def zzz(pet):
     photo = ImageTk.PhotoImage(pet._to_photo(img))
     # 水平位置对「头」而不对「整张床」：床头 + 帧顶透明边 + 半个头，图标的中心就压在
     # 脑袋正上方（以前额外又往右推了 2 个游戏像素，等于挂到了肩膀上空）。
-    dx = float(getattr(pet, "state", {}).get("zzz_dx", ZZZ_DX_DEFAULT))
+    dx = ZZZ_DX_DEFAULT
     head_cx = (w * 0.5 - m["bed_w"] * 0.5 + m["head_pad"] + m["head_len"] * 0.5
                + dx * m["unit"])
-    sink = float(getattr(pet, "state", {}).get("zzz_sink", ZZZ_SINK))
+    sink = ZZZ_SINK
     # 正数往下压：让图标底边贴着（甚至轻压）头顶，而不是浮在上方留一条缝
     y = (h - m["surface"] - m["body_t"] - img.height / 2.0 - m["unit"]
          + sink * m["unit"])

@@ -133,3 +133,53 @@ ARROW_DRAW = 32         # 箭画多长（游戏像素）= 原版木箭 32x14，1
 # 这里取 0.02 px/tick²（飞 0.5 秒下坠约 1 个身位）当可见的弱下坠，属估算值。
 ARROW_G = 0.02
 
+
+# --------------------------------------------------------------------------- #
+# 战斗数值（Classic 模式，照搬原版真实 HP / 防御 / 伤害）
+# --------------------------------------------------------------------------- #
+# 承伤公式（Classic）：实际受到的伤害 = max(1, 攻击 - 防御)。
+# 原版防御不是减到 0，最低也保留 1 点。
+def reduce_damage(attack: float, defense: float) -> int:
+    """攻击减去防御，最低保留 1 点伤害。"""
+    return max(1, int(round(attack - defense)))
+
+
+# 城镇 NPC / 向导（NPC ID 22）：Max Life 250、Defense 30、接触伤害 10。
+# 来源：teemo.dev《Town NPCs Reference》NPC 表；城镇 NPC 基础 Def 15，向导为 30。
+GUIDE_MAX_HP = 250
+GUIDE_DEFENSE = 30
+GUIDE_CONTACT_DMG = 10
+
+# 蓝史莱姆（NPC ID 1，Classic）：HP 25、接触伤害 7、防御 2。
+# 来源：中文 Terraria Wiki《蓝史莱姆》、GameFAQs 图鉴、3DM 图鉴。
+SLIME_HP = 25
+SLIME_DEFENSE = 2
+SLIME_CONTACT_DMG = 7
+
+# 僵尸（NPC ID 3，Classic 肉前）：HP 45、接触伤害 14、防御 6。
+# 来源：terrariazenith.com、ronlab Kiwix《Zombie》、中文 Wiki《僵尸》。
+ZOMBIE_HP = 45
+ZOMBIE_DEFENSE = 6
+ZOMBIE_CONTACT_DMG = 14
+
+# 宁芙（NPC ID 196，Classic）：HP 300、接触伤害 35、防御 16。
+# 来源：terrariazenith.com、terraria.tools《Nymph》。
+NYMPH_HP = 300
+NYMPH_DEFENSE = 16
+NYMPH_CONTACT_DMG = 35
+
+# 兔子（NPC ID 299，被动小动物）：HP 5、无接触伤害、防御 0。
+# 来源：GameFAQs Terraria Guide 图鉴。
+BUNNY_HP = 5
+BUNNY_DEFENSE = 0
+BUNNY_CONTACT_DMG = 0
+
+# 木弓基础伤害 4（terraria.tools / Kiwix《Bows》），木箭伤害 5（1.4.4，
+# terrariazenith《Wooden Arrow》、九游 1.4.4 箭表）；弓 + 箭合计单发 9 伤。
+BOW_DMG = 4
+ARROW_AMMO_DMG = 5
+ARROW_DMG = BOW_DMG + ARROW_AMMO_DMG
+
+# 向导死亡后隔多久复活（秒）。原版城镇 NPC 死亡后会重新生成，桌面取 30 秒。
+GUIDE_REVIVE_SECONDS = 30.0
+

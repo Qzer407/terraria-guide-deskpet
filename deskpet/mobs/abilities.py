@@ -86,7 +86,7 @@ class Contact(Behavior):
         mob.hold = False
 
     def step(self, mob, ctx, dt, now):
-        if mob.dead:
+        if mob.dead or mob.leaving:
             self._rest(mob)
             return
         pet = ctx.pet
@@ -99,7 +99,7 @@ class Contact(Behavior):
             if mob.cool <= 0 and mob.touching(cx, w):
                 mob.cool = sp.hit_cool
                 if not getattr(pet, "takeover", False):
-                    pet.hit_by_mob(mob.x - cx)
+                    pet.hit_by_mob(mob.x - cx, sp.contact_damage)
                 mob.burst(mob.x - mob.stage.vl,
                           mob.feet_y - mob.h * 0.5 - mob.stage.vt, 0.4)
             return
@@ -155,7 +155,7 @@ class Contact(Behavior):
         reach = (sp.contact_w * mob.w + sp.contact_pad * pet.k
                  + sp.contact_pet * w) * sp.atk_reach
         if abs(mob.x - cx) < reach:
-            pet.hit_by_mob(mob.x - cx)
+            pet.hit_by_mob(mob.x - cx, sp.contact_damage)
             mob.burst(mob.x - mob.stage.vl,
                       mob.feet_y - mob.h * 0.5 - mob.stage.vt, 0.45)
         else:
@@ -182,6 +182,7 @@ class Ranged(Behavior):
         if mob.dead or ctx.arrows is None:
             return
         pet = ctx.pet
+        sp = self.spec
         w = pet._win_size()[0]
         cx = pet.x + w / 2.0
         reach = self.spec.shot_range * pet.ui
@@ -194,7 +195,7 @@ class Ranged(Behavior):
         mob.dir = 1 if cx > mob.x else -1
         ctx.arrows.shoot_at(mob.x, mob.feet_y - mob.h * dy,
                             cx, pet.stand_feet() - pet._win_size()[1] * 0.5,
-                            team="mob")
+                            team="mob", damage=sp.contact_damage)
 
 
 # --------------------------------------------------------------------------- #

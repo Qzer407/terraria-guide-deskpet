@@ -105,7 +105,7 @@ def build_menu(pet):
     # ---------- 设置 ----------
     cfg = _sub(pet, "设置")
     pet.topmost_var = tk.BooleanVar(value=bool(pet.state.get("topmost", True)))
-    cfg.add_checkbutton(label="总在最前", variable=pet.topmost_var,
+    cfg.add_checkbutton(label="置顶", variable=pet.topmost_var,
                         command=pet._toggle_topmost)
     pet.sound_var = tk.BooleanVar(value=bool(pet.state.get("sound_on", True)))
     cfg.add_checkbutton(label="音效", variable=pet.sound_var,
@@ -115,10 +115,6 @@ def build_menu(pet):
                         command=pet._toggle_autostart)
     cfg.add_command(label="老板键", command=pet.popup_hotkey_panel)
 
-    # 「设置 → 动作」只留这一项：点开一个面板，人物躺姿和 Zzz 都在里面调。
-    # 不拆成一条条菜单项 —— 菜单点一次就 unpost，想连按两次「下移」得重新右键两次。
-    actcfg = _sub(pet, "动作", cfg)
-    actcfg.add_command(label="睡觉姿势", command=pet.popup_tweak_panel)
     pet.menu.add_separator()
     pet.menu.add_command(label="看看状态", command=pet.show_status)
     pet.menu.add_command(label="关于", command=pet.about)

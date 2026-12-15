@@ -93,13 +93,14 @@ def main():
     slaps = 0
     orig_hit = p.hit_by_slime
 
-    def spy_hit(d=0.0):
+    def spy_hit(d=0.0, damage=None):
         nonlocal slaps
         slaps += 1
-        return orig_hit(d)
+        return orig_hit(d, damage)
     p.hit_by_slime = spy_hit
 
     last = ev.hp
+    hp0 = ev.hp                  # 记录基准：她出场时的血（原版 300）
     while ev.active and time.perf_counter() - t0 < 22.0:
         p.root.update()
         time.sleep(0.004)
@@ -111,7 +112,19 @@ def main():
 
     info("状态轨迹", " -> ".join("%s@%.1f" % (s, t - t0) for s, t in states))
     info("挨箭", "%d 下  用时 %.1fs  撞向导 %d 次" % (len(hps), total, slaps))
-    check_true("HP 条真的清空", bool(hps) and hps[-1][1] <= 0, "hp %s" % (hps[-1][1] if hps else ev.hp))
+    # 数值全照原版（用户定的口径）：宁芙 300 HP / 16 防，木弓木箭一发 9 伤，
+    # 9-16 <= 0 按原版兜底 1 点 —— 所以每箭稳定掉 1 滴血，22 秒打不死是**正确结果**。
+    # 这里守的是「减伤公式真的在跑」，不是「必须打死」。
+    expected_per = og.reduce_damage(og.ARROW_DMG, 16)
+    info("每箭伤害", "%d（木弓木箭 %d 伤 - 16 防，最低保底 1）"
+         % (expected_per, og.ARROW_DMG))
+    check_true("减伤按 max(1, 攻击-防御) 算", expected_per == 1, "算出 %d" % expected_per)
+    if hps:
+        drop = hp0 - hps[-1][1]
+        check_true("每箭稳定掉 1 滴血", drop == len(hps),
+                   "%d -> %d，掉 %d 滴 / 挨 %d 箭" % (hp0, hps[-1][1], drop, len(hps)))
+    check_true("原版 300 血 22 秒打不死", bool(hps) and hps[-1][1] > 0,
+               "剩 %d 血" % (hps[-1][1] if hps else ev.hp))
     if len(hps) > 2:
         gaps = sorted(b[0] - a[0] for a, b in zip(hps, hps[1:]))
         # HP 变化的间隔 = 射击间隔（0.9）+ 可选的「撤退半步」（最多 0.55）+ 箭飞到她身上的时间。
@@ -125,7 +138,9 @@ def main():
 
     pump(p, 1.2)
     info("掉落", "%s" % (dropped,))
-    check_true("掉金币", bool(dropped), "实际 %d 件" % len(dropped))
+    # 她还有血（原版 300 血、一发只扣 1），所以这一局不掉钱是对的：
+    # 掉落挂在「血空了」上，不是挂在「打了几箭」上。
+    check_true("没打死就不掉钱", not dropped, "实际 %d 件" % len(dropped))
     info("金币", "%s -> %s" % (coins0, p.coins))
 
     # ---- 站在任务栏 / 窗口上也能遇到她：不再先把自己跳回地面 ----

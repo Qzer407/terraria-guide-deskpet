@@ -18,6 +18,7 @@ CASES = [
     ("持弓几何", "test_aim.py"),
     ("物理", "test_physics.py"),
     ("战斗节奏", "test_battle.py"),
+    ("墓碑与复活挖掘", "test_grave.py"),
     ("出手与受击", "test_combat.py"),
     ("拾取", "test_loot.py"),
     ("接管与动作", "test_takeover.py"),
@@ -35,7 +36,6 @@ CASES = [
     ("兔子", "test_bunny.py"),
     ("兔子死亡特效", "test_bunny_death.py"),
     ("随机生成清单", "test_spawn_pool.py"),
-    ("数值调整面板", "test_tweak_panel.py"),
     ("钓鱼/挖矿/昼夜", "test_work.py"),
     ("音效", "test_sfx.py"),
 ]

@@ -18,6 +18,7 @@ from .motion import MOTIONS
 from .spec import MobSpec
 
 import deskpet.art as pet_art
+import deskpet.config as og
 from deskpet import sfx
 
 
@@ -43,6 +44,7 @@ class Mob:
         self.gored = False
         self.dropped = False
         self.dead_t0 = None
+        self.leaving = False          # 向导死亡后：停止追击，朝最近一边走出屏幕
         self.hp = spec.hp
         self.flash = 0.0
         self.flash_col = spec.flash_color
@@ -114,10 +116,36 @@ class Mob:
         return SimpleNamespace(pet=self.pet, arrows=self.arrows, ground=self.ground)
 
     # ---------------- 生命周期 ---------------- #
+    def leave(self):
+        """向导死亡后：停止追击 / 出手，朝离得最近的一边走出屏幕。"""
+        if self.dead or self.gored:
+            return
+        self.leaving = True
+        self.atk = None
+        self.hold = False
+
+    def _step_leaving(self, dt, now):
+        """离场走位：朝最近的屏幕边匀速走，动画照常播（不追人、不出手）。
+
+        先让 motion 跑一帧把动画 / 挤压推进（它自己握着 mob，只收 dt, now），
+        再把位置盖成「朝最近一边」的结果 —— 否则它一边离场一边又往人身上凑。
+        """
+        lo, hi = self.bounds or (self.stage.vl, self.stage.vl + self.stage.vw)
+        side = -1 if (self.x - lo) < (hi - self.x) else 1
+        x0 = self.x
+        self.motion.step(dt, now)
+        speed = og.v(self.spec.params.get("leave_v", 1.2), self.pet.zoom)
+        self.dir = side
+        self.x = x0 + side * speed * dt
+
     def step(self, dt, now):
         self._now = now
         self.flash = max(0.0, self.flash - dt * 6.0)
         self.cool = max(0.0, self.cool - dt)
+        if self.leaving:
+            # 离场：不再追击、不出手、不掉东西，只朝最近一边走出去
+            self._step_leaving(dt, now)
+            return
         if not self.dead:
             self.motion.step(dt, now)
             self._fire("step", self.ctx, dt, now)
@@ -135,7 +163,13 @@ class Mob:
             self._fire("on_death", self.ctx)
 
     def gone(self, now) -> bool:
-        return self.dead and (now - (self.dead_t0 or now)) >= self.spec.die_total
+        if self.dead:
+            return (now - (self.dead_t0 or now)) >= self.spec.die_total
+        if self.leaving:
+            # 离场走出左右界就收场
+            lo, hi = self.bounds or (self.stage.vl, self.stage.vl + self.stage.vw)
+            return self.x < lo - self.w or self.x > hi + self.w
+        return False
 
     def kill(self, now=None):
         if self.dead:
@@ -166,11 +200,12 @@ class Mob:
                                  math.sin(ang) * spd - 80,
                                  random.uniform(0.55, 0.95))
 
-    def on_hit(self, x, y):
-        """挨了一箭。震退半步、闪白、掉血，血空了就死。"""
+    def on_hit(self, x, y, damage=None):
+        """挨了一箭。震退半步、闪白、按防御减伤掉血，血空了就死。"""
         if self.dead:
             return
-        self.hp -= 1
+        attack = og.ARROW_DMG if damage is None else damage
+        self.hp -= og.reduce_damage(attack, self.spec.defense)
         self.flash = 1.0
         sfx.play("hit")
         cx, _ = self.pet_center()

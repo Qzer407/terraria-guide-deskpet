@@ -35,9 +35,9 @@ def main():
         shots.append(time.perf_counter())
         return orig_shoot(self, hx, hy, tx, ty)
 
-    def spy_hit(self, x, y):
+    def spy_hit(self, x, y, damage=None):
         hits.append(time.perf_counter())
-        return orig_hit(self, x, y)
+        return orig_hit(self, x, y, damage)
 
     def spy_slap(dist):
         slaps.append(time.perf_counter())

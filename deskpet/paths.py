@@ -122,6 +122,10 @@ TREE_TRUNK = os.path.join(SCENERY, "tree", "tree_trunk.png")
 # 根部左右斜根帧（Tiles_5 森林组的边角根帧，16x20）
 TREE_ROOT_L = os.path.join(SCENERY, "tree", "tree_root_l.png")
 TREE_ROOT_R = os.path.join(SCENERY, "tree", "tree_root_r.png")
+# 墓碑：原版已放置墓碑（Tiles_85.png 的头一档，2x2 格 = 32x32），向导死后立在原地
+TOMBSTONE = os.path.join(SCENERY, "grave", "tombstone.png")
+# 墓碑掉落物图标：原版物品图 Item_321（Tombstone），26x30
+TOMBSTONE_ITEM = os.path.join(ITEMS, "misc", "tombstone", "tombstone.png")
 
 # ---------------- 原版粒子贴图 ---------------- #
 # 都从 Terraria 原版 Images/ 里取（sullerandras/terraria-hd-textures 的 source-pngs，
@@ -145,6 +149,7 @@ LOOT = {
     "crate": WOODEN_CRATE,   # 钓鱼偶尔钓上木匣
     "stone": STONE_BLOCK,    # 挖矿崩出来的石头
     "copper_ore": COPPER_ORE,  # 挖矿挖到的铜矿
+    "tombstone": TOMBSTONE_ITEM,   # 向导挖掉自己的墓碑后掉的那块
 }
 
 # ---------------- 用户数据 ---------------- #

@@ -99,7 +99,7 @@ def main():
     check_true("动作菜单名不超过两个字", bool(labels) and not long_names,
                "共 %d 项，超标：%s" % (len(labels), long_names or "无"))
 
-    # 「设置 → 动作」只剩一项「睡觉姿势」：点开一个面板，人物和 Zzz 都在里面调
+    # 设置里不再挂「动作」微调子菜单：睡姿 / Zzz 固定默认值，不提供现场调整入口
     cfg_sub = None
     for i in range(p.menu.index("end") + 1):
         if p.menu.type(i) == "cascade" and p.menu.entrycget(i, "label") == "设置":
@@ -109,15 +109,7 @@ def main():
         for j in range(cfg_sub.index("end") + 1):
             if cfg_sub.type(j) == "cascade" and cfg_sub.entrycget(j, "label") == "动作":
                 act_sub = cfg_sub.nametowidget(cfg_sub.entrycget(j, "menu"))
-    tweak_names = []
-    if act_sub is not None:
-        for j in range(act_sub.index("end") + 1):
-            if act_sub.type(j) != "separator":
-                tweak_names.append(act_sub.entrycget(j, "label"))
-    check_true("设置里挂着动作子菜单", act_sub is not None)
-    check_true("动作子菜单只有睡觉姿势", tweak_names == ["睡觉姿势"],
-               "共 %d 项：%s" % (len(tweak_names), tweak_names or "无"))
-    check_true("睡觉不在动作子菜单里", "睡觉" not in tweak_names)
+    check_true("设置里没有动作子菜单", act_sub is None)
 
     # 事件子菜单：刷一只的项直接写怪名（史莱姆 / 僵尸 / 兔子 / 迷失女孩），
     # 「随机生成」是个 command，点开一个勾选面板 —— 不做三级菜单是因为
