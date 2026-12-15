@@ -27,7 +27,7 @@ class MobSpec:
     key: str
     sprite: Sprite
     hp: int = 3
-    defense: int = 0                 # 原版防御：承伤 = max(1, 攻击 - defense)
+    defense: int = 0                 # 原版防御：打怪 outgoing = max(1, 攻击 - ceil(防/2))，保底 1
     contact_damage: int = 0          # 原版接触伤害（扑到身上那一下）
     w_ratio: float = 32 / 56          # 身宽 = 向导身体高 × 这个比例
     motion: str = "chase"
