@@ -100,6 +100,7 @@ class Tombstone:
         self._rise = 0.0       # >0 = 入场下落还没走完
         self._rise_t0 = 0.0
         self._restack_at = 0.0
+        self._chip_t = 0.0     # 石屑上一帧时刻（真实 dt 积分，对齐 tree.py）
 
     # ---------------- 立起来 / 收掉 ---------------- #
     def place(self, cx: float, feet: float):
@@ -258,6 +259,11 @@ class Tombstone:
             self.restack()
         if not self.dust or self.canvas is None:
             return
+        # 真实帧间隔积分（对齐 tree.py）：主循环偶尔挤帧，写死 0.016 会让碎屑
+        # 寿命 / 位移随帧率飘；夹到 0.001~0.05 防首帧或卡顿放大。
+        dt = t - getattr(self, "_chip_t", t)
+        self._chip_t = t
+        dt = min(0.05, max(0.001, dt))
         alive = []
         for d in self.dust:
             age = t - d["born"]
@@ -267,9 +273,9 @@ class Tombstone:
                 except Exception:
                     pass
                 continue
-            d["vy"] += d["g"] * 0.016
-            d["x"] += d["vx"] * 0.016
-            d["y"] += d["vy"] * 0.016
+            d["vy"] += d["g"] * dt
+            d["x"] += d["vx"] * dt
+            d["y"] += d["vy"] * dt
             try:
                 self.canvas.coords(d["item"], d["x"] + self._pad, d["y"])
             except Exception:
@@ -290,6 +296,7 @@ class Tombstone:
         self._photo = None
         self._pos = None
         self._top = None
+        self._chip_t = 0.0
 
 
 class GraveDig:
