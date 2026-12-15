@@ -21,6 +21,7 @@ CASES = [
     ("墓碑与复活挖掘", "test_grave.py"),
     ("动作优先级", "test_priority.py"),
     ("出手与受击", "test_combat.py"),
+    ("减伤与暴击结算", "test_damage.py"),
     ("拾取", "test_loot.py"),
     ("接管与动作", "test_takeover.py"),
     ("迷失女孩", "test_nymph.py"),
