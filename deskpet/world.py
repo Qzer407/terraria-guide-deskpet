@@ -20,8 +20,9 @@ import random
 DAWN = 4.5
 DUSK = 19.5
 
-# 每个小时下雨的概率
-RAIN_CHANCE = 0.30
+# 下雨概率：原版一个游戏日 17.4%~23.5%，世界生成后锁定 18.2%（ronlab Rain / 中文 wiki《雨》）。
+# 桌宠按小时掷骰，取锁定值 0.182。
+RAIN_CHANCE = 0.182
 
 
 def _now(now=None) -> datetime.datetime:
