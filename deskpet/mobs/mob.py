@@ -240,7 +240,7 @@ class Mob:
         self.crit = random.random() < og.CRIT_CHANCE
         if self.crit:
             attack *= og.CRIT_MULT
-        self.hp -= og.reduce_damage(attack, self.spec.defense)
+        self.hp -= og.reduce_outgoing(attack, self.spec.defense)
         self.flash = 1.0
         sfx.play("hit")
         cx, _ = self.pet_center()

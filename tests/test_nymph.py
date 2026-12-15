@@ -128,16 +128,16 @@ def main():
     info("状态轨迹", " -> ".join("%s@%.1f" % (s, t - t0) for s, t in states))
     info("挨箭", "%d 下  用时 %.1fs  撞向导 %d 次" % (len(hps), total, slaps))
     # 数值全照原版（用户定的口径）：宁芙 300 HP / 16 防，木弓木箭一发 9 伤，
-    # 9-16 <= 0 按原版兜底 1 点 —— 所以每箭稳定掉 1 滴血，22 秒打不死是**正确结果**。
-    # 这里守的是「减伤公式真的在跑」，不是「必须打死」。
-    expected_per = og.reduce_damage(og.ARROW_DMG, 16)
-    info("每箭伤害", "%d（木弓木箭 %d 伤 - 16 防，最低保底 1）"
+    # Classic 防御减半：9 - ceil(16/2)=9-8=1，保底 1 点 —— 每箭稳定掉 1 滴血，
+    # 22 秒打不死是**正确结果**。这里守的是「减伤公式真的在跑」，不是「必须打死」。
+    expected_per = og.reduce_outgoing(og.ARROW_DMG, 16)
+    info("每箭伤害", "%d（木弓木箭 %d 伤 - ceil(16/2)=8，保底 1）"
          % (expected_per, og.ARROW_DMG))
-    check_true("减伤按 max(1, 攻击-防御) 算", expected_per == 1, "算出 %d" % expected_per)
+    check_true("减伤按 outgoing 减半口径算", expected_per == 1, "算出 %d" % expected_per)
     if hps:
         drop = hp0 - hps[-1][1]
-        # 普通箭 9-16 保底 1 滴；4% 基础暴击翻倍后 18-16=2 滴，所以每箭掉 1~2 滴。
-        check_true("每箭掉 1~2 滴（暴击翻倍）", len(hps) <= drop <= 2 * len(hps),
+        # 普通箭 9-8=1 滴；4% 基础暴击翻倍后 18-8=10 滴，所以每箭掉 1~10 滴。
+        check_true("每箭掉 1~10 滴（暴击翻倍）", len(hps) <= drop <= 10 * len(hps),
                    "%d -> %d，掉 %d 滴 / 挨 %d 箭" % (hp0, hps[-1][1], drop, len(hps)))
     check_true("原版 300 血 22 秒打不死", bool(hps) and hps[-1][1] > 0,
                "剩 %d 血" % (hps[-1][1] if hps else ev.hp))

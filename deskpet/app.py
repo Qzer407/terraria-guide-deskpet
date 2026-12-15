@@ -641,7 +641,7 @@ class DeskPet:
         self.knock_dir = -1.0 if dx >= 0 else 1.0
         self.knock_speed = self.knock_left / KNOCK_TIME
         attack = og.GUIDE_CONTACT_DMG if damage is None else damage
-        self.hp -= og.reduce_damage(attack, og.GUIDE_DEFENSE)
+        self.hp -= og.reduce_incoming(attack, og.GUIDE_DEFENSE)
         fx.hit_spark(self, dx)
         sfx.play("hurt")
         if self.hp <= 0:

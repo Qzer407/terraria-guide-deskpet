@@ -142,11 +142,28 @@ ARROW_G = 0.02
 # --------------------------------------------------------------------------- #
 # 战斗数值（Classic 模式，照搬原版真实 HP / 防御 / 伤害）
 # --------------------------------------------------------------------------- #
-# 承伤公式（Classic）：实际受到的伤害 = max(1, 攻击 - 防御)。
-# 原版防御不是减到 0，最低也保留 1 点。
-def reduce_damage(attack: float, defense: float) -> int:
-    """攻击减去防御，最低保留 1 点伤害。"""
-    return max(1, int(round(attack - defense)))
+# 承伤公式（Classic 普通模式）：防御只抵**一半**伤害，不是 1:1 全额减。
+#   玩家受击（incoming）：net = floor(攻击 - 防御×0.5)，保底 1
+#   玩家打怪（outgoing）：net = 攻击 - ceil(防御/2)，保底 1
+# 难度因子：Classic 0.5 / Expert 0.75 / Master 1.0；桌宠只做 Classic。
+# 来源：ronlab《Defense》、中文 wiki《防御力》公式 net=⌊攻-防·f⌋；
+#       teemo v1.4.5.8 outgoing 管线 damage − ceil(enemy_defense/2)。
+# 下限：无神圣护盾时任何攻击至少造成 1 点（暴击至少 2）。
+import math as _math
+
+
+def reduce_incoming(attack: float, defense: float) -> int:
+    """玩家（向导）被打：floor(攻击 - 防御×0.5)，保底 1。"""
+    return max(1, _math.floor(attack - defense * 0.5))
+
+
+def reduce_outgoing(attack: float, defense: float) -> int:
+    """玩家打怪：攻击 - ceil(防御/2)，保底 1。"""
+    return max(1, int(attack - _math.ceil(defense / 2.0)))
+
+
+# 兼容别名：旧调用点仍可引用；新代码按方向用具名函数。
+reduce_damage = reduce_incoming
 
 
 # 向导的生命/防御 —— **玩家口径，不是原版 NPC 数值**（2026-12-15 用户指定）。
