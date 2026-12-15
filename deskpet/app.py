@@ -713,7 +713,8 @@ class DeskPet:
         """复活：回满血、显回立绘，站到墓碑旁边几步远，然后把挖墓碑这件事排上。"""
         self.alive = True
         self.hp = self.max_hp
-        self.invuln_until = 0.0
+        # 重生无敌帧：原版非 PvP 3 秒（180 tick），复活后这段时间不再挨怪打。
+        self.invuln_until = time.perf_counter() + og.REVIVE_INVULN
         self.revive_at = 0.0
         try:
             if self.sprite_item is not None:
