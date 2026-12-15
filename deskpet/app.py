@@ -318,7 +318,8 @@ class DeskPet:
         for _rule in scenes.RULES:
             self.next_scene[_rule.key] = time.time() + random.uniform(*_rule.first)
 
-        # 数值
+        # 数值。hunger/mood/intimacy 是桌宠养成条，原版玩家无此状态概念，
+        # 初始值与衰减/增减幅度均为桌宠自造，非原版数值，列入待评估。
         self.hunger = float(state.get("hunger", 80))
         self.mood = float(state.get("mood", 82))
         self.intimacy = float(state.get("intimacy", 0))
