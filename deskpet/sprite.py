@@ -143,8 +143,8 @@ CLIPS = {
     # 射箭：持弓定格在胸前(22)，举 0.52 秒等箭出去。
     # 只能用同一帧：弓的锚点按帧号查表，帧一变弓就跟着跳一格，看着像弓在抖。
     "attack": ([22], 1.0, False, pose_none),
-    # 砍树：抬手(21) → 劈下(24) → 收势(22)，8fps 一斧子 0.375 秒；
-    # 循环播，砍几下由 scenes/tree.py 的 CHOPS 管，播完那一刻树倒
+    # 砍树：抬手(21) → 劈下(24) → 收势(22)，CHOP_FRAMES 四帧 @8fps，
+    # 一轮 0.5 秒（与 tree.py SWING 对齐）；循环播，砍几下由 CHOPS 管
     "chop": (list(pet_art.CHOP_FRAMES), 8.0, True, pose_none),
     # 挖矿：同一套四帧手位，手上换铜镐（角度在 art.PICK_ANGLES）
     "mine": (list(pet_art.CHOP_FRAMES), 8.0, True, pose_none),
