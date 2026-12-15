@@ -29,6 +29,9 @@ from deskpet.win32 import KEY, make_click_through, place_below, virtual_screen
 
 SRC_W, SRC_H = 30, 28      # 原版 Bunny 一帧
 N_FRAMES = 7               # 跑跳循环
+# 兔子走原版 Passive AI（#7：走、跳坑、吃击退）；wiki 未公开 critter 跳跃滞空/距离/
+# 高度/逃离触发距离的数值，下面 HOP_* / REST / FLEE_REACH / LIFE / FLEE_LIFE 均为
+# 桌面观感值，列入待评估，未照搬原版物理。
 HOP_TIME = 0.42            # 一跳的滞空时间（原版跳跃感偏轻）
 HOP_DIST = 22.0            # 一跳走多远（游戏像素）
 HOP_PEAK = 9.0             # 跳多高（游戏像素）
