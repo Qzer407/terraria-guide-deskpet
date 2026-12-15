@@ -25,6 +25,7 @@ import tkinter as tk
 
 import deskpet.mobs as mobs
 import deskpet.paths as paths
+import deskpet.config as og
 from deskpet.combat import guide_ai, projectile, target
 from deskpet.render import arena
 
@@ -37,8 +38,8 @@ WAIT_LIFE = 20.0        # 没人靠近多久走掉
 TRANS_DT = 0.05         # 变形每帧
 SPAWN_T = 0.40
 
-# 触发距离（屏幕像素，会乘 ui）
-TRIGGER = 250.0
+# 变身触发距离：12.5 格 = 200 游戏像素（原版条件②，另两条见 _tick_wait 注释）。
+# 这里不写死屏幕像素，运行时乘 k 换算（见 _girl_trigger()）。
 
 # 喊打喊杀的节奏：射程、间隔都跟打史莱姆保持一致
 SHOOT_GAP = 0.9         # 向导自动射箭间隔（0.52 秒拉弓 + 间隙）
@@ -46,6 +47,42 @@ CONTACT_WARMUP = 0.6    # 变身完先给 0.6 秒，别一出场就撞
 LOST_GIVE_UP = 15.0     # 看不见向导（人换了一层）这么久之后自行走掉
 
 GIRL = mobs.Sprite(LG_PATH, LG_FW, LG_FH, n=LG_N, foot_pad=2)
+
+
+class GirlTarget:
+    """变身前的迷失女孩：可以挨箭（原版条件①：受伤就变身）。
+
+    接口和 `combat.target.GuideTarget` 对齐：`hit_test` / `on_hit`，
+    team 给 "mob"，这样向导阵营的箭能打到她，她自己不挨己方误伤。
+    """
+
+    team = "mob"
+
+    def __init__(self, event):
+        self.ev = event
+
+    def hit_test(self, x, y):
+        ev = self.ev
+        if not ev.active or ev.state not in ("spawn", "wait"):
+            return False
+        cx = ev.x
+        cy = ev.ground - LG_FH * ev.k * 0.5
+        return (abs(x - cx) <= LG_FW * ev.k * 0.5
+                and abs(y - cy) <= LG_FH * ev.k * 0.5)
+
+    def on_hit(self, x, y, damage=None):
+        ev = self.ev
+        # 挨一箭就血不满 → 原版条件①直接触发变身。
+        ev.girl_hp -= og.reduce_damage(og.ARROW_DMG if damage is None else damage,
+                                       og.LOST_GIRL_DEFENSE)
+        ev.flash = 1.0
+        ev._dust(5)
+        if ev.girl_hp <= 0:
+            ev._become_nymph()
+            ev._set_state("fight")
+        else:
+            # 没打死但已经受伤：同样按原版变身
+            ev._set_state("transform")
 
 
 class NymphEvent:
@@ -60,6 +97,7 @@ class NymphEvent:
         self.arrows_sys.particles = self.particles
         self.ai = guide_ai.GuideFighter(pet, self.arrows_sys, shoot_gap=SHOOT_GAP)
         self.guide_target = target.GuideTarget(pet)
+        self.girl_target = GirlTarget(self)
         self.job = None
         self.active = False
         self.state = "off"
@@ -79,6 +117,8 @@ class NymphEvent:
         self.idx = 0
         self.anim = 0.0
         self._lost_since = 0.0
+        # 变身前女孩自己的血（原版 250 / 30 防）；变身之后归 mob.hp 管。
+        self.girl_hp = og.LOST_GIRL_HP
 
     # ---------------- 对外 ---------------- #
     @property
@@ -146,6 +186,7 @@ class NymphEvent:
         self.stage.destroy()
         self.girl_item = None
         self.mob = None
+        self.girl_hp = og.LOST_GIRL_HP
 
     def shoot_at(self, hx, hy, tx, ty):
         """接管时点左键：从手部朝鼠标射一箭（和史莱姆战同一个接口）。"""
@@ -186,6 +227,9 @@ class NymphEvent:
                     self.stop()
                     return
             self.particles.step(dt, self.ground - self.stage.vt)
+            # 变身前：箭只能打女孩（条件①受伤变身）；fight 阶段的箭在 _tick_mob 里推。
+            if self.state in ("spawn", "wait", "transform"):
+                self.arrows_sys.step(dt, [self.girl_target], self.ground)
             self._draw(t)
         except tk.TclError:
             # 画布出错只当这一帧没画成，别把事件循环掐死
@@ -200,20 +244,25 @@ class NymphEvent:
             self._dust(6)
             self._set_state("wait")
 
+    def _girl_trigger(self) -> float:
+        """变身条件②的距离门限：12.5 格 = 200 游戏像素，折成桌面像素。"""
+        return og.dist(og.LOST_GIRL_TRIGGER_PX, self.pet.k)
+
     def _tick_wait(self, age):
         pet = self.pet
         w, h = pet._win_size()
         cx = pet.x + w / 2.0
         gap = abs(cx - self.x)
-        near = gap < TRIGGER * pet.ui
+        near = gap < self._girl_trigger()
         # 「同一条线」才算过来看她：站平台上时，人也在这块平台上（stand_feet 对齐）
         same_line = (pet.perch is None
                      or abs(pet.stand_feet() - self.ground) < 60 * pet.ui)
         on_ground = (pet.mode in ("idle", "walk", "run", "land", "attack", "pet")
                      and same_line)
-        # 只留极轻的呼吸压扁，别像贴纸一样钉着。
-        # 不再加左右 lean 晃动：倾斜会给图上下补透明边，图高在 46/50 之间来回切，
-        # 底边锚点贴地时身体会跟着上下漂 1~2px，看着像在抖。
+        # 原版变身三条件任一：
+        #   ① 女孩血不满 —— 见 GirlTarget.on_hit（挨箭直接变身）
+        #   ② 距离 <12.5 格且能直接看到玩家 —— 下面 near + same_line
+        #   ③ 女孩正在移动（掉落 / 被击退）—— 桌宠里她一直站立，不会发生，留空
         self.squash = 1.0 + 0.012 * math.sin(age * 3.4)
         self.lean = 0.0
         # 待机帧循环 f0..f3（原版那点轻微姿势摆动）。这几帧帧高 / 脚底对齐一致，

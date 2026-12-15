@@ -28,6 +28,8 @@ SPECS: dict[str, MobSpec] = {
                       eyes=((11, 9, 2, 3), (17, 9, 2, 3)), squash_spread=0.60),
         hp=25, defense=2, contact_damage=7,   # 原版 Classic：HP25 / 防2 / 接触7
         w_ratio=32 / 56,
+        # 原版内部碰撞盒 24×18 游戏像素（反编译 SetDefaults，type 1）。
+        box_w=24, box_h=18,
         motion="hop",
         params=dict(pace=0.35),        # 只压等待时间，跳高跳距保持原版
         behaviors=("contact", "drops", "gore"),

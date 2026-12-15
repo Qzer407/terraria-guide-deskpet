@@ -136,9 +136,9 @@ def state_walk(pet, t, dt, ground_y):
     """走 / 跑同一套：朝 target_x 挪，到了就回 idle。"""
     m = pet.mode
     boost = og.RUN_BOOST if m == "run" else 1.0
-    # 走位（_fleeing）不再额外加速：跑起来是 2 倍速 ×1.8，看着像瞬移，
-    # 一箭的工夫就从史莱姆旁边闪到半个屏幕外。走位就该是散步的速度。
-    speed = pet._speed() * boost * (1.6 if t - pet.mode_t0 < 0.2 else 1.0)
+    # 走位（_fleeing）不再额外加速：跑起来是 1.6 倍速，看着像瞬移。
+    # 原版没有「起步再冲一段」的额外加成，这里也不加。
+    speed = pet._speed() * boost
     dx = pet.target_x - pet.x
     if abs(dx) < 3:
         pet._fleeing = False

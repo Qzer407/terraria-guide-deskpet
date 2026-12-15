@@ -42,6 +42,11 @@ class MobSpec:
     hit_dy: float = 0.48              # 盒子中心相对脚底往上多少
     aim_dy: float = 0.55              # 箭瞄身体多高（相对脚往上）
 
+    # 原版内部碰撞盒（游戏像素）。0 = 回落到上面的身体比例近似。
+    # 只有查到反编译 / 源码出处才填；查不到的一律留 0，不许按贴图非透明区自估。
+    box_w: float = 0.0
+    box_h: float = 0.0
+
     # 接触伤害
     contact_w: float = 0.0            # 自身宽的多少
     contact_pet: float = 0.30         # 向导宽的多少

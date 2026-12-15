@@ -87,8 +87,15 @@ class Mob:
 
     def hit_test(self, x, y):
         sp = self.spec
-        return (abs(x - self.x) < max(5.0, self.w * sp.hit_w)
-                and abs(y - (self.feet_y - self.h * sp.hit_dy)) < max(5.0, self.h * sp.hit_h))
+        if sp.box_w > 0 and sp.box_h > 0:
+            # 原版内部碰撞盒：游戏像素 × k，中心相对脚底 hit_dy*h
+            hw = max(5.0, sp.box_w * self.k / 2.0)
+            hh = max(5.0, sp.box_h * self.k / 2.0)
+        else:
+            hw = max(5.0, self.w * sp.hit_w)
+            hh = max(5.0, self.h * sp.hit_h)
+        return (abs(x - self.x) < hw
+                and abs(y - (self.feet_y - self.h * sp.hit_dy)) < hh)
 
     def touching(self, pet_cx, pet_w):
         sp = self.spec

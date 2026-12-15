@@ -588,11 +588,7 @@ class DeskPet:
         return self.event if self.event.active else self.battle
 
     def _speed(self):
-        """像素/秒。走速取原版城镇 NPC 的上限：1 px/tick = 225*zoom px/s。
-
-        原来按 72*zoom 写，折算下来只有 0.32 px/tick，是原版的三分之一，
-        看起来像慢动作。换回原版后同一屏走过去的时间才对得上游戏里的观感。
-        """
+        """像素/秒。玩家基础走速 3.0 px/tick（11.36 格/s = 15 mph，[wiki] Movement speed）。"""
         return og.v(og.TOWN_VMAX, self.zoom)
 
     # ---------------- 战斗相关 ---------------- #

@@ -71,17 +71,19 @@ def dist(px: float, zoom: float) -> float:
 
 
 # --------------------------------------------------------------------------- #
-# 城镇 NPC（向导）：Terraria.NPC.AI_007_TownEntities
+# 向导（按「开局玩家」口径，不是原版城镇 NPC）
 # --------------------------------------------------------------------------- #
-TOWN_VMAX = 1.0         # [代码] NPC.AI_007_TownEntities 的 num22 = 1f
-# ↑ 这是「城镇 NPC 闲逛」的速度。用户说「把向导当成玩家开局」，
-#   玩家基础水平速度是 3 px/tick（11.36 格/s = 15 mph，[wiki] Movement speed）。
-#   两者差 3 倍，改不改影响手感与战斗平衡，等用户拍板再动。
+# 玩家基础水平速度：11.36 格/s = 15 mph，折 3.03 px/tick，取 3.0。
+# 来源：[wiki] Movement speed —— 所有人物初始水平速度 11 tiles/second (15 mph)。
+PLAYER_VMAX = 3.0
+# 旧名兼容：早期这里登记的是城镇 NPC 闲逛速度（NPC.AI_007 num22=1f），
+# 现在向导按玩家口径走，直接等于玩家基础速度。
+TOWN_VMAX = PLAYER_VMAX
 TOWN_ACCEL = 0.07       # [代码] num23 = 0.07f 加速度
 
-# 向导原版不会跑，也没有跑步动画。"快走"是我们自己加的表现，取 2 倍走速；
-# 原版玩家水平速度上限是 1.6 × 基础（+60%）。
-RUN_BOOST = 2.0
+# 原版水平速度上限 = 1.6 × 基础速度（+60%）。来源：[wiki] Movement speed。
+# 以前这里写 2.0 是自造的「快走 2 倍」，原版没有这个倍率。
+RUN_BOOST = 1.6
 
 # --------------------------------------------------------------------------- #
 # Fighter AI（宁芙 type 196）：Terraria.NPC.AI_003_Fighters
@@ -174,6 +176,17 @@ ZOMBIE_CONTACT_DMG = 14
 NYMPH_HP = 300
 NYMPH_DEFENSE = 16
 NYMPH_CONTACT_DMG = 35
+
+# 迷失女孩（NPC ID 195，Classic）：变身前的伪装形态，HP 250、接触伤害 10、防御 30。
+# 她的防御比变身后的宁芙还高，是原版的反差设定。
+# 来源：terrariazenith.com《Lost Girl》、terraria.tools《Lost Girl》、
+# terraria.wiki.gg《Nymph》页面值（damage 10 / life 250 / defense 30）。
+LOST_GIRL_HP = 250
+LOST_GIRL_DEFENSE = 30
+LOST_GIRL_CONTACT_DMG = 10
+# 变身触发距离：12.5 格 = 200 游戏像素，且必须能直接看到玩家（同一条线）。
+# 来源：[wiki] Nymph —— 三条件任一：血不满 / 距离<12.5 格且可见 / 正在移动。
+LOST_GIRL_TRIGGER_PX = 12.5 * TILE
 
 # 兔子（NPC ID 299，被动小动物）：HP 5、无接触伤害、防御 0。
 # 来源：GameFAQs Terraria Guide 图鉴。
