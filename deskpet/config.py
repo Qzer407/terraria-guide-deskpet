@@ -122,8 +122,8 @@ SLIME_BIG_EVERY = 4          # [代码] 连跳 4 次来一次大跳（ai[0] 到 
 # 木弓 / 木箭
 # --------------------------------------------------------------------------- #
 BOW_USE = 30 * TICK     # [wiki] useTime 30 tick = 0.5 秒一箭
-BOW_SHOT_V = 6.1        # [wiki] 弓的射速
-ARROW_V = 3.0           # [wiki] 木箭射速
+BOW_SHOT_V = 6.1        # [wiki] 弓的射速；木弓击退 0（No knockback）
+ARROW_V = 3.0           # [wiki] 木箭射速；木箭击退 2（Very weak knockback）
 ARROW_V_TOTAL = BOW_SHOT_V + ARROW_V        # 9.1 px/tick = 546 游戏 px/s
 ARROW_LEN = 32          # [素材] wooden_arrow.png 就是 32 游戏像素长 = 0.57 倍身高
 
