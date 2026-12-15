@@ -4,7 +4,7 @@
 只验纯函数与常量，不建桌宠实例。对照原版 Classic（普通模式）：
   · 玩家受击 incoming：floor(攻击 - 防御×0.5)，保底 1
   · 玩家打怪 outgoing：攻击 - ceil(防御/2)，保底 1
-  · 基础暴击 4%，暴击伤害 ×2；暴击先翻倍，再扣防御（与 mob.on_hit 顺序一致）
+  · 基础暴击 4%，暴击伤害 ×2；先减防，暴击再翻倍（与 mob.on_hit 顺序一致）
 来源：ronlab《Defense》、中文 wiki《防御力》；teemo v1.4.5.8 outgoing 管线。
 """
 import sys
