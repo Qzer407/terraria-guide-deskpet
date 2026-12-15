@@ -214,6 +214,8 @@ LOST_GIRL_TRIGGER_PX = 12.5 * TILE
 BUNNY_HP = 5
 BUNNY_DEFENSE = 0
 BUNNY_CONTACT_DMG = 0       # 预留：兔子不主动攻击，暂无调用点
+# 兔子击退抗性 100%（High，即无抗性、全额被击退）；不掉币。血月变体（腐化/血腥兔 250/10/15/50%）未做。
+BUNNY_KB_RESIST = 0.0
 
 # 木弓基础伤害 4（terraria.tools / Kiwix《Bows》），木箭伤害 5（1.4.4，
 # terrariazenith《Wooden Arrow》、九游 1.4.4 箭表）；弓 + 箭合计单发 9 伤。
