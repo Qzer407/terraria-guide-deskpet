@@ -165,15 +165,16 @@ reduce_damage = reduce_incoming
 
 
 # 向导的生命/防御 —— **玩家口径，不是原版 NPC 数值**（2026-12-15 用户指定）。
-# 原版城镇 NPC/向导是 Max Life 250、Defense 30；照搬过来怪基本咬不死人
+# 原版向导（Guide）是 Max Life 250、Defense 30、接触伤 10、击退抗性 50%；
+# 其余普通城镇 NPC 为 250/15（骷髅商人 30 例外）。照搬 250/30 怪基本咬不死人
 # （僵尸 14 攻撞 30 防，每下保底 1 点，250 血要贴脸咬六分钟以上），所以改成
 # 「穿木套装的玩家」：生命 100、防御 3。
 # 木套装 = 木头盔 1 + 木胸甲 1 + 木护胫 0 + 套装奖励 1 = 3 防御（Desktop 版）。
-# 来源：Kiwix《Armor》表 Wood armor 1/1/0 合计 3（2+1）；3DM、韩语 더위키 同值。
+# 来源：terrariamap《Guide》250/30/10/50%、teemo NPC 表；Kiwix《Armor》Wood 1/1/0 合计 3。
 GUIDE_MAX_HP = 100
 GUIDE_DEFENSE = 3
 # 兜底接触伤：仅当 hit_by_mob 未传伤害来源时用；实战怪都传各自 contact_damage。
-# 原版玩家无接触伤害概念（须持武器），此值是桌宠兜底，非原版数值。
+# 原版玩家无接触伤害概念（须持武器）；此值 10 与原版向导 NPC 接触伤 10 数值巧合一致，作桌宠兜底。
 GUIDE_CONTACT_DMG = 10
 
 # 蓝史莱姆（NPC ID 1，Classic）：HP 25、接触伤害 7、防御 2。
