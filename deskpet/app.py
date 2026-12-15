@@ -661,6 +661,18 @@ class DeskPet:
         self.revive_at = time.perf_counter() + og.GUIDE_REVIVE_SECONDS
         sfx.play("hurt")
 
+    def die_demo(self):
+        """菜单「事件 → 死亡」：立刻演一遍倒下 → 立碑 → 30 秒复活 → 走过去挖碑。
+
+        原版数值下怪基本咬不死人（僵尸 14 攻撞 30 防，每下就 1 点，250 血要贴脸
+        咬 6 分钟以上），所以单给一个入口看流程。**这条不改任何数值**。
+        """
+        if not self.alive or self.takeover:
+            return
+        self.invuln_until = 0.0
+        self.hp = 0
+        self._die()
+
     def _revive(self):
         """复活：回满血、显回立绘，站到墓碑旁边几步远，然后把挖墓碑这件事排上。"""
         self.alive = True

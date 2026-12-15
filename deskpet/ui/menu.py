@@ -70,6 +70,9 @@ def build_menu(pet):
     evt.add_separator()
     evt.add_command(label="兔子", command=pet.summon_bunny)
     evt.add_separator()
+    # 原版数值下怪几乎咬不死人，想看墓碑/复活/挖碑那套流程就点这一条
+    evt.add_command(label="死亡", command=pet.die_demo)
+    evt.add_separator()
     # 「随机生成」不做成三级菜单：Tk 原生菜单点一下 checkbutton 就自动收起，
     # 想多勾只能反复右键。这里点开一个仿菜单样式的小面板，能连着勾。
     # 走 popup_spawn_panel 而不是 open_spawn_panel：菜单 unpost 之后才建窗口，
