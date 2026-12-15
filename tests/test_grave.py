@@ -79,6 +79,13 @@ def main():
                (moved > 0) != nearest_left, "位移 %.0f px，最近边在%s" %
                (moved, "左" if nearest_left else "右"))
 
+    # 离场得跑起来：以前 1.2 px/tick，从屏幕中间走到边上一二十秒，看着就是「没走」
+    t1 = time.perf_counter()
+    while p.battle.mob is not None and time.perf_counter() - t1 < 12.0:
+        pump(p, 0.2)
+    check_true("离场几秒内就走出屏幕", p.battle.mob is None,
+               "12 秒后还在场")
+
     # ---- 3. 复活：回满血、从旁边回来、把挖墓碑排上 ----
     p.revive_at = time.perf_counter() - 0.01
     pump(p, 0.3)

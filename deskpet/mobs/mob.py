@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 import random
+import time
 
 from .abilities import BEHAVIORS
 from .motion import MOTIONS
@@ -20,6 +21,9 @@ from .spec import MobSpec
 import deskpet.art as pet_art
 import deskpet.config as og
 from deskpet import sfx
+
+#: 离场兜底：超过这么多秒还没走出界，直接判它收场（多显示器 / bounds 异常大）
+LEAVE_TIMEOUT = 10.0
 
 
 class Mob:
@@ -45,6 +49,7 @@ class Mob:
         self.dropped = False
         self.dead_t0 = None
         self.leaving = False          # 向导死亡后：停止追击，朝最近一边走出屏幕
+        self.leave_t0 = 0.0           # 从哪一刻开始离场（超时兜底用）
         self.hp = spec.hp
         self.flash = 0.0
         self.flash_col = spec.flash_color
@@ -121,25 +126,36 @@ class Mob:
         if self.dead or self.gored:
             return
         self.leaving = True
+        self.leave_t0 = self._now or time.perf_counter()
         self.atk = None
         self.hold = False
 
     def _step_leaving(self, dt, now):
-        """离场走位：朝最近的屏幕边匀速走，动画照常播（不追人、不出手）。
+        """离场走位：朝最近的屏幕边跑出去，动画照常播（不追人、不出手）。
 
         先让 motion 跑一帧把动画 / 挤压推进（它自己握着 mob，只收 dt, now），
         再把位置盖成「朝最近一边」的结果 —— 否则它一边离场一边又往人身上凑。
+
+        速度按 3.6 px/tick 走（约 216 px/s，是走路的 3 倍）：以前用 1.2 px/tick，
+        从屏幕中间走到边上要十几二十秒，看着就是「没走出去」。再加一条兜底的
+        超时：10 秒还没出界（多显示器、bounds 异常大之类）就直接判它收场。
         """
         lo, hi = self.bounds or (self.stage.vl, self.stage.vl + self.stage.vw)
         side = -1 if (self.x - lo) < (hi - self.x) else 1
         x0 = self.x
-        self.motion.step(dt, now)
-        speed = og.v(self.spec.params.get("leave_v", 1.2), self.pet.zoom)
+        try:
+            self.motion.step(dt, now)
+        except Exception:
+            # 离场不该被某个运动状态的小毛病带崩：走位在下面自己算
+            pass
+        speed = og.v(self.spec.params.get("leave_v", 3.6), self.pet.zoom)
         self.dir = side
         self.x = x0 + side * speed * dt
         # 离场路上不带受伤闪白：死前最后挨的那一下会把 flash 留在 1.0，
         # 不定格也至少白着走一段，看着像还在挨打
         self.flash = 0.0
+        if self.leave_t0 and now - self.leave_t0 > LEAVE_TIMEOUT:
+            self.x = lo - self.w * 2.0 if side < 0 else hi + self.w * 2.0
 
     def step(self, dt, now):
         self._now = now
@@ -169,9 +185,9 @@ class Mob:
         if self.dead:
             return (now - (self.dead_t0 or now)) >= self.spec.die_total
         if self.leaving:
-            # 离场走出左右界就收场
+            # 离场走出左右界就收场（半个身子探出去就算走了，别等整只瓜在屏外）
             lo, hi = self.bounds or (self.stage.vl, self.stage.vl + self.stage.vw)
-            return self.x < lo - self.w or self.x > hi + self.w
+            return (self.x < lo - self.w * 0.6 or self.x > hi + self.w * 0.6)
         return False
 
     def kill(self, now=None):

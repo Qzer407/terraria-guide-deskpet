@@ -28,7 +28,8 @@ import deskpet.hotkey as hotkey
 import deskpet.input_hook as input_hook
 import deskpet.art as pet_art
 import deskpet.win32 as win32
-from deskpet import fx, loot, perch, scenes, sfx, sprite, states, store, world
+from deskpet import (crash, fx, loot, perch, scenes, sfx, sprite, states, store,
+                     world)
 from deskpet.body import jump_takeoff
 from deskpet.loot import (LOOT_LIFE, LOOT_MAX, PICKUP_ARM, PICKUP_CLIP,
                           PICKUP_FLY, PICKUP_FPS, PICKUP_GRAB, PICKUP_REACH,
@@ -153,6 +154,10 @@ class DeskPet:
         self.state = state
         self.root = tk.Tk()
         self.root.withdraw()
+        # 回调里的异常别静悄悄烂掉：windowed 打包没有 stderr，一旦某条 after 链
+        # 抛异常断掉，画面就定格在那里（怪不走、动作不结束），用户只看到「卡住」。
+        # 这里把 traceback 追加进 %APPDATA%\DeskPet\crash.log。
+        self.root.report_callback_exception = self._log_callback_error
         self.ui = max(1.0, self.root.winfo_fpixels("1i") / 96.0)
 
         self.root.overrideredirect(True)
@@ -1415,6 +1420,10 @@ class DeskPet:
     def about(self):
         actions.about(self)
 
+    def _log_callback_error(self, exc_type, exc, tb):
+        """Tk 回调里的异常：只记日志，不弹窗、不打断其余循环。"""
+        crash.log_error("tk 回调", exc)
+
     def _place(self):
         w, h = self._win_size()
         vl, vt, vr, vb = virtual_screen()
@@ -1616,8 +1625,19 @@ class DeskPet:
         if self.dragging and self.drag_moved and self.mode != "drag":
             self.set_mode("drag")
         fighting = self.battle.active or self.event.active
+        # 挖墓碑是「复活后必须做完」的一件正事，优先级高于散步 / 跟随 / 捡钱 / 睡觉。
+        # 两步分开处理，别一刀切：
+        #   · 走过去那一段仍然要 states.run 推进 walk（位移就在那条分支里，
+        #     整段跳过人会站着不动、永远到不了碑前 —— 试过，26 秒一动不动）；
+        #   · 到了碑前起镐（state="dig"）就必须独占：不然状态机每帧按 idle/walk
+        #     把 mode 改掉，挖碑这边一看 mode 不是 mine 就退回 walk，来回抢。
+        grave_task = self.grave_dig.active or self.grave_dig._pending is not None
+        digging = self.grave_dig.state == "dig"
         if not self.alive:
             # 死亡期间：冻结一切自主动作（不走路、不打架、不跟随），怪在各自离场
+            pass
+        elif digging:
+            # 起镐阶段：走位和动作全归 GraveDig
             pass
         elif self._hop is not None:
             self._tick_hop(t)
@@ -1699,6 +1719,7 @@ class DeskPet:
         # 捡钱看 loot target，都不沾跟随，所以 owner 一直是 follow，不会走一帧停一帧。
         owner = self._direction_owner()
         if (self.follow and not self.dragging and self.alive and owner == "follow"
+                and not grave_task
                 and self.mode in ("idle", "walk", "run")):
             cx, cy = cursor_pos()
             vl, vt, vr, vb = virtual_screen()
@@ -1728,7 +1749,7 @@ class DeskPet:
         # ---- 掉落物：浮动、超时清理、顺手捡 ----
         self.loot_sys.tick_bob(t)
         self.loot_sys.tick_pickups(t)   # 吸附飞行每帧都要走，别跟着浮动那 0.1s 的节流
-        if self.loot and not self.dragging and not fighting \
+        if self.loot and not self.dragging and not fighting and not grave_task \
                 and self.mode in ("idle", "walk", "run", "land"):
             # 打着的时候不弯腰捡钱：以前这一句让「最后一箭正好在脚边」的硬币
             # 在战斗中就被顺手收走，收尾就看不到「先捡再挥」了（测试也随机翻车）

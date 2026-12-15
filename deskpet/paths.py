@@ -158,6 +158,9 @@ APP_NAME = "向导桌宠"
 # 沿用旧目录名：改了会读不到已有存档（尺寸档、配色、亲密度都在里面）
 CONFIG_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "DeskPet")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "state.json")
+# 运行期异常落盘：exe 是 windowed，没控制台，Tk 回调里的异常默认没人看得见，
+# 表现就是「画面定格、怪不走」这种哑故障。写到这里，出问题直接读文件。
+LOG_PATH = os.path.join(CONFIG_DIR, "crash.log")
 STARTUP_DIR = os.path.join(
     os.environ.get("APPDATA", ""), r"Microsoft\Windows\Start Menu\Programs\Startup"
 )
