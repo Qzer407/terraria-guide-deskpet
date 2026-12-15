@@ -27,6 +27,8 @@ from deskpet.win32 import virtual_screen
 # 自动跳窗口（自己随机跑别人标题栏上站着）：关掉，只在菜单里手动触发
 AUTO_PERCH = False
 
+# 下面犯困频率/概率、落地扬尘门限、落地补偿时长均为桌面观感值：原版玩家不会自发
+# 犯困睡觉，wiki 无对照数值，未照搬原版，列入待评估。
 # 自己犯困：每隔这么久掷一次骰子，掷中就睡一觉（时长在 ui/actions.sleep）
 DOZE_GAP = (70.0, 190.0)
 DOZE_CHANCE = 0.45
