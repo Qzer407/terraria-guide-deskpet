@@ -716,7 +716,7 @@ _LOOT: dict[tuple[str, int], Image.Image] = {}
 
 
 def loot_image(kind: str, size: int) -> Image.Image:
-    """掉落物图标：铜币 / 凝胶，都是原版素材，最近邻缩放。"""
+    """掉落物图标：钱币 / 苹果 / 鱼 / 木匣 / 石头 / 铜矿 / 墓碑物品，原版素材最近邻缩放。"""
     size = max(8, int(size))
     key = (kind, size)
     got = _LOOT.get(key)

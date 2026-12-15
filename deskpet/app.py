@@ -223,8 +223,8 @@ class DeskPet:
         self._click_job = None
         self._fleeing = False
 
-        # 掉落物：史莱姆死后掉在地上的铜币 / 凝胶，向导会自己走过去捡
-        # （账本和拾取动画都在 deskpet/loot.py）
+        # 掉落物：怪死后掉在地上的钱币 / 战利品，向导会自己走过去捡
+        # （账本和拾取动画都在 deskpet/loot.py）；史莱姆凝胶等缺现成贴图的掉落未实现
         self.loot_sys = loot.LootSystem(self)
         self.perch_sys = perch.PerchSystem(self)
         self.coins = int(state.get("coins", 0))
