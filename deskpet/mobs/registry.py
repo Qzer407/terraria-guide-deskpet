@@ -1,13 +1,14 @@
 # -*- coding: utf-8 -*-
 """怪物名册：加一只新怪 = 在这里加一条。
 
-    "blue_slime": MobSpec(
-        key="blue_slime",
+    "slime": MobSpec(
+        key="slime",
         sprite=Sprite(paths.BLUE_SLIME, 32, 22, n=1, eyes=((11, 9, 2, 3), (17, 9, 2, 3))),
-        hp=3, w_ratio=32 / 56,
+        hp=og.SLIME_HP, defense=og.SLIME_DEFENSE, contact_damage=og.SLIME_CONTACT_DMG,
+        w_ratio=32 / 56,
         motion="hop",
-        params=dict(jump_v=5.0, jump_vx=1.6, rest=1.2),
-        drops=(("coin", 1, 2, 1.0),),
+        params=dict(pace=0.35),
+        drops=(("coin", 1, 1, 1.00),),
     )
 
 一行运动、一行行为都不用写 —— 那些在 motion.py / abilities.py 里，所有怪共用。
