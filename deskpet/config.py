@@ -147,17 +147,16 @@ ARROW_G = 0.02
 # 来源：ronlab《Defense》、中文 wiki《防御力》公式 net=⌊攻-防·f⌋；
 #       teemo v1.4.5.8 outgoing 管线 damage − ceil(enemy_defense/2)。
 # 下限：无神圣护盾时任何攻击至少造成 1 点（暴击至少 2）。
-import math as _math
 
 
 def reduce_incoming(attack: float, defense: float) -> int:
     """玩家（向导）被打：floor(攻击 - 防御×0.5)，保底 1。"""
-    return max(1, _math.floor(attack - defense * 0.5))
+    return max(1, math.floor(attack - defense * 0.5))
 
 
 def reduce_outgoing(attack: float, defense: float) -> int:
     """玩家打怪：攻击 - ceil(防御/2)，保底 1。"""
-    return max(1, int(attack - _math.ceil(defense / 2.0)))
+    return max(1, int(attack - math.ceil(defense / 2.0)))
 
 
 # 兼容别名：旧调用点仍可引用；新代码按方向用具名函数。
