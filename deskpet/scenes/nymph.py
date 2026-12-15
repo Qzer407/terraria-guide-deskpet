@@ -301,11 +301,15 @@ class NymphEvent:
             dt, [self.guide_target] if mob.dead else [mob, self.guide_target],
             self.ground)
 
-        if mob.dead:
-            if self.state != "die":
-                self._set_state("die")
-            if mob.gone(t):
-                self._set_state("done")
+        if mob.dead and self.state != "die":
+            self._set_state("die")
+        # 死了演完、或向导倒下后她走出屏幕，都该收场。
+        # 以前这里写在 `if mob.dead:` 里面 —— 离场的怪 never dead，于是场景永远
+        # active：下一次「召唤迷失女孩」被 start() 的 active 检查挡掉（点了不出来），
+        # 而且 state_idle 里 `fighting = battle.active or event.active` 一直是 True，
+        # 连地上的钱都不捡了。
+        if mob.gone(t):
+            self._set_state("done")
 
     # ---------------- 绘制 ---------------- #
     def _draw(self, t):

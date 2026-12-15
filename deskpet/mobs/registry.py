@@ -65,10 +65,17 @@ SPECS: dict[str, MobSpec] = {
         hp=300, defense=16, contact_damage=35,
         w_ratio=38 / 56,
         motion="chase",
-        params=dict(vmax=1.5, accel=og.FIGHT_ACCEL, stride=2.9, frames=14),
+        # 原版 Fighter AI 的顶速就是 2 px/tick（NPC.cs 的 type 196 走 2f）。
+        # 以前桌面取 1.5，结果向导这边「射一箭退半步」，宁芙 90 px/s 追不上，
+        # 一路被放到屏幕边都碰不到人 —— 用户报的「命中率太低」其实是追不上。
+        params=dict(vmax=2.0, accel=og.FIGHT_ACCEL, stride=2.9, frames=14),
         behaviors=("contact", "drops", "gore"),
         hit_w=0.30, hit_h=0.58, hit_dy=0.48, aim_dy=0.53,
         contact_w=0.0, contact_pet=0.30, contact_pad=5.33, hit_cool=1.3,
+        # 宁芙原版没有攻击帧（14 帧全是走 / 站），接触伤害就是「撞上去」。
+        # 蓄力 0.30 秒是给人一个「她要出手了」的眼神提示，命中率不靠缩短它 ——
+        # 靠的是扑出去那 0.14 秒逐帧判定（以前只判起跳那一帧）。
+        atk_windup=0.30, atk_strike=0.14, atk_recover=0.26, atk_reach=1.30,
         die_flash=0.10, die_drop=0.45, die_total=1.15,
         gore_cols=4, gore_rows=5,
         drops=(("coin", 1, 3, 1.00), ("coin_silver", 1, 1, 0.12),

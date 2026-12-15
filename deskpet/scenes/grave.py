@@ -35,16 +35,21 @@ from deskpet.win32 import KEY, make_click_through, place_below
 STONE_GAME = 32
 # 挖几下碎（和挖矿的三镐一致）
 HITS = 3
-# 一镐多长时间（跟挖矿同拍）
-SWING = 0.46
-# 这一镐里「镐头啃到墓碑」的时刻（占比）
-HIT_AT = 0.30
+# 一镐多长时间：4 帧挥手 21→24、8 fps，一轮正好 0.5 秒（和挖矿/砍树同拍）
+SWING = 0.5
+# 这一镐里「镐头啃到墓碑」的时刻（秒，不是占比）：第 4 帧（0.375~0.5s）镐头
+# 才落到底，落在 0.30 会在镐子还横在胸前时就崩裂纹，看着像没打到就裂了
+HIT_AT = 0.40
 # 站到离墓碑多近就开挖（游戏像素，从人中心到墓碑中心）
 DIG_GAP = 30.0
 # 复活时离墓碑多远（游戏像素）：留出「走过去」这段路
 REVIVE_AWAY = 120.0
 # 敲碎那一下崩多少石屑
 BURST_N = 26
+# 这一趟挖碑最多磨多久：走不过去（人被拖到别的屏、碑落在屏幕外）就放弃，
+# 别永远占着 GRAVE 这一级 —— 否则拾取 / 闲逛 / 犯困全被压住，看着就是
+# 「人杵在那儿不动、地上的钱不捡」。
+GIVE_UP = 60.0
 # Dust.png 里的石头灰（行 0 第 2 颗 = Stone）
 DUST_STONE = 1
 
@@ -265,6 +270,7 @@ class GraveDig:
         self.hits = 0
         self.t0 = 0.0
         self._pending = None       # 排队要挖的那块（复活那一刻挂上）
+        self.deadline = 0.0        # 这一趟的放弃时刻（见 GIVE_UP）
 
     # ---------------- 指派 ----------------
     def assign(self, grave: Tombstone):
@@ -280,6 +286,7 @@ class GraveDig:
         self._pending = None
         self.state = "idle"
         self.hits = 0
+        self.deadline = 0.0
 
     # ---------------- 每帧 ----------------
     def tick(self, t):
@@ -288,7 +295,14 @@ class GraveDig:
             self.grave = self._pending
             self._pending = None
             self.state = "walk"
+            self.deadline = t + GIVE_UP
         if self.state == "idle" or self.grave is None or not self.grave.alive():
+            return
+        if self.deadline and t > self.deadline:
+            # 磨太久了（走不过去 / 一直有人抢）：这一趟放弃，墓碑留在原地
+            self.clear()
+            if pet.mode in ("walk", "mine"):
+                pet.set_mode("idle")
             return
         if not pet.alive or pet.dragging or pet.takeover:
             self._abort_to_walk()
@@ -340,8 +354,10 @@ class GraveDig:
             return
         el = t - self.t0
         done = int(el // SWING)
-        if done > self.hits:
-            self.hits = min(done, HITS)
+        into = el - done * SWING
+        # 命中跟着「镐头落地那一帧」走，不跟段边界走
+        if into >= HIT_AT and self.hits <= done:
+            self.hits = min(done + 1, HITS)
             g.set_damage(self.hits)
             g.chips()
             sfx.play("dig")

@@ -80,7 +80,7 @@ def main():
         vel = sorted(abs(b[1] - a[1]) / max(1e-6, b[0] - a[0])
                      for a, b in zip(samples, samples[1:]))
         v = vel[len(vel) // 2]
-        # 顶速取 spec 里写的（桌面调校值 1.5，原版 2 —— 见 mobs.SPECS["nymph"] 注释）
+        # 顶速取 spec 里写的（原版 AI_003_Fighters 上限就是 2 px/tick）
         vmax = mobs.SPECS["nymph"].params.get("vmax", og.FIGHT_VMAX)
         check("宁芙走速", og.v(vmax, p.zoom), v,
               og.v(vmax, p.zoom) * 0.12, "px/s", "spec vmax %.1f px/tick" % vmax)
@@ -101,9 +101,16 @@ def main():
 
     last = ev.hp
     hp0 = ev.hp                  # 记录基准：她出场时的血（原版 300）
+    # 这一段只量「箭伤多少、多久一箭」：给向导挂无敌。
+    # 宁芙现在按原版 2 px/tick 追（以前 1.5 追不上人），35 接触伤害三下就能把
+    # 100 血的向导打死 —— 人一倒她就离场，场景收场后 ev.hp 变成 0，下面几条
+    # 「每箭稳定掉 1 滴血」会全崩（那量的就不是减伤公式了）。
+    p.invuln_until = time.time() + 1e9
     while ev.active and time.perf_counter() - t0 < 22.0:
         p.root.update()
         time.sleep(0.004)
+        if ev.mob is None:       # 她已经收场：别再记 0
+            break
         if ev.hp != last:
             hps.append((round(time.perf_counter() - t0, 2), ev.hp))
             last = ev.hp

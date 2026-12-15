@@ -16,6 +16,10 @@
 """
 from __future__ import annotations
 
+import math
+
+import deskpet.config as og
+
 DRAW_DELAY = 0.17       # set_mode("attack") 之后多久真的把箭放出去（抬手那一下）
 DRAW_HOLD = 0.52        # 攻击姿势保持多久
 
@@ -102,11 +106,28 @@ class GuideFighter:
         if self.pending is not None and now >= self.pending:
             self.pending = None
             hx, hy = pet.hand_pos()
-            self.arrows.shoot_at(hx, hy, mob.x, mob.aim_y())
+            self.arrows.shoot_at(hx, hy, *self._lead(hx, hy, mob))
             self._begin_retreat(now, dx, w, mob)
 
         if now >= self.kite_cd and abs(dx) < self.range * self.kite_at:
             self.kite(dx, w, now)
+
+    # ---------------- 瞄准 ----------------
+    def _lead(self, hx, hy, mob):
+        """瞄「箭飞到的时候目标会在哪」，而不是它现在在哪。
+
+        原版射箭是直线弹道，玩家自己会预判；这套 AI 以前只瞄当前坐标，
+        宁芙常速 1.5 px/tick，箭飞到她要 0.2~0.4 秒，横向就让出 20~50 像素，
+        比她的命中盒还宽 —— 命中率当然低（用户报的「命中率太低」）。
+        提前量只用目标当前水平速度，竖直方向不值得预判（怪都在地上走）。
+        """
+        ty = mob.aim_y()
+        d = math.hypot(mob.x - hx, ty - hy)
+        speed = max(1.0, og.v(og.ARROW_V_TOTAL, self.pet.zoom))
+        flight = d / speed
+        motion = getattr(mob, "motion", None)
+        vx = float(getattr(motion, "vx", 0.0) or 0.0)
+        return mob.x + vx * flight, ty
 
     # ---------------- 拉扯 ---------------- #
     def _begin_retreat(self, now, dx, w, mob):
@@ -117,6 +138,11 @@ class GuideFighter:
         「跑着跑着突然冲怪去了」，很乱。
         """
         if w <= 0 or self.retreat_step <= 0:
+            return
+        # 远距离不撤：只在目标已经逼到射程一半以内才退。
+        # 以前每箭都退 0.55 身位，追得慢的怪（宁芙 90 px/s）永远够不到人，
+        # 人被一路放到屏幕边上，看着就是「她一次都打不中」。
+        if abs(dx) > self.range * 0.5:
             return
         away = -1.0 if dx > 0 else 1.0        # 怪在右边就往左退
         room = self._room(away, w)

@@ -77,11 +77,13 @@ class Contact(Behavior):
         super().__init__(spec)
         self.phase = ATK_IDLE
         self.t = 0.0
+        self.struck = False       # 这一扑有没有打中（strike 整段只算一次，别连扣）
 
     # ---- 小工具 ---- #
     def _rest(self, mob):
         self.phase = ATK_IDLE
         self.t = 0.0
+        self.struck = False
         mob.atk = None
         mob.hold = False
 
@@ -133,12 +135,22 @@ class Contact(Behavior):
             if self.t >= sp.atk_windup:
                 self.phase = ATK_STRIKE
                 self.t = 0.0
-                self._strike(mob, pet, cx, w)
+                self.struck = False
+                self._lunge(mob)
 
         elif self.phase == ATK_STRIKE:
             k = min(1.0, self.t / max(1e-6, sp.atk_strike))
             mob.atk = dict(squash=1.0 + 0.10 * k, lean=5.0 * k * mob.dir)
+            # 扑出去这一整段逐帧判，不是只在起跳那一帧判一次。
+            # 以前只判一次，人被上一击的击退推开半步就永远落空 —— 这就是
+            # 「迷失女孩攻击命中率太低」的直接原因（原版接触伤害是贴着就一直算）。
+            if not self.struck:
+                self.struck = self._strike_hit(mob, pet, cx, w)
             if self.t >= sp.atk_strike:
+                if not self.struck:
+                    # 整段都没够着：一小撮灰，别演成打中了
+                    mob.burst(mob.x - mob.stage.vl,
+                              mob.feet_y - mob.h * 0.1 - mob.stage.vt, 0.18)
                 self.phase = ATK_RECOVER
                 self.t = 0.0
 
@@ -148,20 +160,22 @@ class Contact(Behavior):
             if self.t >= sp.atk_recover:
                 self._rest(mob)
 
-    def _strike(self, mob, pet, cx, w):
-        """扑出去：真位移（命中盒跟着走），够得着就伤人，扑空扬灰。"""
+    def _lunge(self, mob):
+        """扑出去那一下的位移：真位移，命中盒跟着走。只做一次。"""
+        mob.x += mob.dir * mob.w * self.spec.atk_lunge
+
+    def _strike_hit(self, mob, pet, cx, w) -> bool:
+        """这一帧够不够得着向导。够着就伤人（无敌帧里会被吞掉，返回 False）。"""
         sp = self.spec
-        mob.x += mob.dir * mob.w * sp.atk_lunge
         reach = (sp.contact_w * mob.w + sp.contact_pad * pet.k
                  + sp.contact_pet * w) * sp.atk_reach
-        if abs(mob.x - cx) < reach:
-            pet.hit_by_mob(mob.x - cx, sp.contact_damage)
-            mob.burst(mob.x - mob.stage.vl,
-                      mob.feet_y - mob.h * 0.5 - mob.stage.vt, 0.45)
-        else:
-            # 扑空：只有一小撮灰，别演成打中了
-            mob.burst(mob.x - mob.stage.vl,
-                      mob.feet_y - mob.h * 0.1 - mob.stage.vt, 0.18)
+        if abs(mob.x - cx) >= reach:
+            return False
+        if not pet.hit_by_mob(mob.x - cx, sp.contact_damage):
+            return False
+        mob.burst(mob.x - mob.stage.vl,
+                  mob.feet_y - mob.h * 0.5 - mob.stage.vt, 0.45)
+        return True
 
 
 # --------------------------------------------------------------------------- #
