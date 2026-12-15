@@ -198,16 +198,17 @@ NYMPH_CONTACT_DMG = 35
 # terraria.wiki.gg《Nymph》页面值（damage 10 / life 250 / defense 30）。
 LOST_GIRL_HP = 250
 LOST_GIRL_DEFENSE = 30
+# 伪装态不主动攻击；变身宁芙后走 NYMPH_CONTACT_DMG。此值为原版存档预留，暂无调用点。
 LOST_GIRL_CONTACT_DMG = 10
 # 变身触发距离：12.5 格 = 200 游戏像素，且必须能直接看到玩家（同一条线）。
 # 来源：[wiki] Nymph —— 三条件任一：血不满 / 距离<12.5 格且可见 / 正在移动。
 LOST_GIRL_TRIGGER_PX = 12.5 * TILE
 
-# 兔子（NPC ID 299，被动小动物）：HP 5、无接触伤害、防御 0。
-# 来源：GameFAQs Terraria Guide 图鉴。
+# 兔子（NPC ID 299，被动小动物）：HP 5、防御 0、无接触伤害。
+# 来源：terrariazenith / 中文 wiki 兔兔页（life 5 / defense 0 / damage 0）。
 BUNNY_HP = 5
 BUNNY_DEFENSE = 0
-BUNNY_CONTACT_DMG = 0
+BUNNY_CONTACT_DMG = 0       # 预留：兔子不主动攻击，暂无调用点
 
 # 木弓基础伤害 4（terraria.tools / Kiwix《Bows》），木箭伤害 5（1.4.4，
 # terrariazenith《Wooden Arrow》、九游 1.4.4 箭表）；弓 + 箭合计单发 9 伤。
