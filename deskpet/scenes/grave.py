@@ -32,7 +32,9 @@ from deskpet import sfx
 from deskpet.win32 import (KEY, ensure_shown, make_click_through, place_below,
                            virtual_screen)
 
-# 墓碑是 2x2 格：32x32 游戏像素
+# 墓碑是 2x2 格：32x32 游戏像素（原版素材尺寸）。
+# 下面 HITS/SWING/HIT_AT/DIG_GAP/REVIVE_AWAY/BURST_N/GIVE_UP 为桌面观感节拍与
+# 站位/兜底值：原版墓碑破坏走物块耐久，wiki 未公开固定敲击次数，未照搬原版，待评估。
 STONE_GAME = 32
 # 挖几下碎（和挖矿的三镐一致）
 HITS = 3
