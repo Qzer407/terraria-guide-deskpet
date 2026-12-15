@@ -44,20 +44,21 @@ def main():
     check_true("暴击伤害 ×2", abs(og.CRIT_MULT - 2.0) < 1e-12,
                "CRIT_MULT=%.1f" % og.CRIT_MULT)
 
-    # ---- 4. 结算顺序：先暴击翻倍，再扣防御 ----
+    # ---- 4. 结算顺序：先减防，暴击再翻倍（原版顺序） ----
     # 非暴击：reduce_outgoing(9, 6) = 6
     normal = og.reduce_outgoing(og.ARROW_DMG, 6)
     check("非暴击 9 撞 6 防", 6, normal, 0, "点")
-    # 暴击：9 × 2 = 18，再减 ceil(6/2)=3 → 15
-    crit_attack = og.ARROW_DMG * og.CRIT_MULT
-    crit = og.reduce_outgoing(crit_attack, 6)
-    check("暴击 18 撞 6 防 = 15", 15, crit, 0, "点")
+    # 暴击：先减防 9 - ceil(6/2)=6，再 ×2 = 12（不是先翻倍 18 再减防）
+    crit = og.reduce_outgoing(og.ARROW_DMG, 6) * og.CRIT_MULT
+    check("暴击 减防后翻倍 = 12", 12, crit, 0, "点")
     info("木箭总伤", "ARROW_DMG=%d（弓 %d + 箭 %d）"
          % (og.ARROW_DMG, og.BOW_DMG, og.ARROW_AMMO_DMG))
 
     # 公式自检：减半口径下，防御减半减伤，不应出现 1:1 全额抵扣
     assert og.reduce_incoming(20, 10) == math.floor(20 - 10 * 0.5) == 15
     assert og.reduce_outgoing(20, 10) == 20 - math.ceil(10 / 2.0) == 15
+    # 暴击在减防后翻倍：20 撞 10 防先减到 15，暴击 ×2 = 30
+    assert og.reduce_outgoing(20, 10) * og.CRIT_MULT == 30
 
 
 main()

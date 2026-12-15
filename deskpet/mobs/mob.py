@@ -236,11 +236,13 @@ class Mob:
         if self.dead or self.leaving:
             return
         attack = og.ARROW_DMG if damage is None else damage
-        # 基础暴击 4%：暴击在减防前把伤害翻倍（原版暴击伤害 ×2）。
+        # 结算顺序（原版）：先按防御减伤，暴击再把「减防后的伤害」翻倍；
+        # 不是先翻倍再减防（terraria.tools / ronlab Critical_hit / teemo 管线一致）。
         self.crit = random.random() < og.CRIT_CHANCE
+        net = og.reduce_outgoing(attack, self.spec.defense)
         if self.crit:
-            attack *= og.CRIT_MULT
-        self.hp -= og.reduce_outgoing(attack, self.spec.defense)
+            net *= og.CRIT_MULT
+        self.hp -= net
         self.flash = 1.0
         sfx.play("hit")
         cx, _ = self.pet_center()

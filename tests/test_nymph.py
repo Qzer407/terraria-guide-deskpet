@@ -136,8 +136,8 @@ def main():
     check_true("减伤按 outgoing 减半口径算", expected_per == 1, "算出 %d" % expected_per)
     if hps:
         drop = hp0 - hps[-1][1]
-        # 普通箭 9-8=1 滴；4% 基础暴击翻倍后 18-8=10 滴，所以每箭掉 1~10 滴。
-        check_true("每箭掉 1~10 滴（暴击翻倍）", len(hps) <= drop <= 10 * len(hps),
+        # 普通箭 9-ceil(16/2)=1 滴；暴击先减防到 1 再 ×2=2 滴，每箭掉 1~2 滴。
+        check_true("每箭掉 1~2 滴（暴击减防后翻倍）", len(hps) <= drop <= 2 * len(hps),
                    "%d -> %d，掉 %d 滴 / 挨 %d 箭" % (hp0, hps[-1][1], drop, len(hps)))
     check_true("原版 300 血 22 秒打不死", bool(hps) and hps[-1][1] > 0,
                "剩 %d 血" % (hps[-1][1] if hps else ev.hp))
