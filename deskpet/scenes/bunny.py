@@ -22,6 +22,7 @@ import tkinter as tk
 
 from PIL import Image, ImageTk
 
+import deskpet.config as og
 import deskpet.paths as paths
 from deskpet import sfx
 from deskpet.win32 import KEY, make_click_through, place_below, virtual_screen
@@ -36,9 +37,9 @@ FLEE_REACH = 96.0          # 人离这么近就逃（游戏像素）
 LIFE = (22.0, 40.0)        # 待多久自己走掉（秒）
 FLEE_LIFE = (6.0, 10.0)    # 被赶来赶去时缩到这么长，别赖着不走
 
-# 挨箭：[wiki] Bunny 5 HP、木箭 5 伤 → 一箭死。
-# 桌面的「血量」口径按箭数算（史莱姆 4 箭、宁芙 10 箭），这里就是 1。
-BUNNY_HITS = 1
+# 挨箭：[wiki] 普通兔子 5 HP / 0 防；木箭 9 伤撞 0 防=9，一箭死。
+# 血量接 config 常量，受击走减防 + 暴击，与怪物/女孩口径一致。
+BUNNY_HITS = og.BUNNY_HP
 HIT_FLASH = 0.16           # 挨打闪白多久
 DIE_TIME = 0.15            # 挨打就冒烟，本体再白闪一下就走（别拖成 0.2s，像卡了一下）
 # 原版兔兔**不掉钱**（Wiki 统计表的 Coins 是 No coins，只有金兔等变体才值钱），
@@ -231,7 +232,11 @@ class Bunny:
     def on_hit(self, x: float, y: float, damage=None):
         if not self.active or self.dying:
             return
-        self.hp -= 1
+        attack = og.ARROW_DMG if damage is None else damage
+        net = og.reduce_outgoing(attack, og.BUNNY_DEFENSE)
+        if random.random() < og.CRIT_CHANCE:
+            net *= og.CRIT_MULT
+        self.hp -= net
         self.flash_until = time.perf_counter() + HIT_FLASH
         sfx.play("hit")
         if self.hp <= 0:

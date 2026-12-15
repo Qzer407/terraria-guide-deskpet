@@ -148,8 +148,7 @@ def main():
     pump(p, 0.1)
     p.bunny.stop()
 
-    # ---- 9 挨箭：一箭打死，掉一枚铜币 ----
-    # 原版 Bunny 5 HP、木箭 5 伤 —— 桌面按「箭数」记血量，木箭口径就是 1 箭。
+    # ---- 9 挨箭：原版兔子 5 HP / 0 防，木箭 9 伤撞 0 防=9，一箭死 ----
     p.bunny.start()
     pump(p, 0.1)
     b = p.bunny
@@ -158,7 +157,7 @@ def main():
     check("箭能打中兔子", b.hit_test(bcx, bcy))
     check("擦着角落不算打中", not b.hit_test(b.x + 1.0, b.y + 1.0))
     check("怪的箭不打兔子", not b.accepts("mob"))
-    check("一箭就死", b.hp == 1, "hp=%d" % b.hp)
+    check("初始血量=原版 5", b.hp == bunny_mod.og.BUNNY_HP, "hp=%d" % b.hp)
 
     # 走真实弹道：目标表故意给空的 —— 兔子是 Arrows.step() 自己补进去的，
     # 这样测的就是「注入」这条路，而不是测试替它把兔子塞进表里
