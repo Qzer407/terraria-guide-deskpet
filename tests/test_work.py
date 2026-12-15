@@ -107,8 +107,8 @@ check_true("咬钩时溅起水花", len(p.particles) > before)
 check_true("咬钩时浮标往下沉", p.canvas.coords(p.fishing.bob_top)[1] > 0)
 
 pump(p, 1.4)                       # 咬钩 + 收线
-# 落地就在脚边，捡东西会立刻接手 —— idle 或 pickup 都算「钓鱼演完了」
-check_true("钓完不再握竿", p.mode in ("idle", "pickup"), p.mode)
+# 落地就在脚边，捡东西会立刻接手 —— idle / 走过去捡 / 抬手捡 都算「钓鱼演完了」
+check_true("钓完不再握竿", p.mode in ("idle", "pickup", "walk"), p.mode)
 check_true("鱼线上收干净了", p.fishing.line is None)
 check_true("钓上来一件东西", len(p.loot) == 1, "%d 件" % len(p.loot))
 check_true("钓上来的只能是鱼或木匣",

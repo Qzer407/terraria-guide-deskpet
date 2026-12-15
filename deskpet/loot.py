@@ -19,7 +19,7 @@ import math
 import time
 import tkinter as tk
 
-from PIL import ImageTk
+from PIL import Image, ImageTk
 
 import deskpet.art as pet_art
 from deskpet import sfx
@@ -52,6 +52,30 @@ PICKUP_FPS = 9.0
 PICKUP_GRAB = 2
 # 到手之后手举着东西定格多久，然后才消失回 idle
 PICKUP_TAKE = 0.10
+
+
+# 每件掉落物的「原版长边」（游戏像素），从贴图本身量，不再手写一张表。
+# 手写表漏过一件：墓碑（26x30）没登记，落到默认 12 —— 于是苹果（长边 26）
+# 画得比墓碑（12）大一倍多，看着「苹果很大、墓碑很小」。
+# 现在一律按贴图真实长边 1:1 换算：苹果 26、墓碑 30、鲈鱼 34、铜币 12。
+_ICON_EDGE: dict[str, float] = {}
+
+
+def icon_edge(kind: str) -> float:
+    """掉落物图标的长边（游戏像素）。第一次用时量一次，之后走缓存。"""
+    got = _ICON_EDGE.get(kind)
+    if got is not None:
+        return got
+    path = pet_art.LOOT_PATHS.get(kind)
+    edge = 12.0
+    if path:
+        try:
+            with Image.open(path) as im:
+                edge = float(max(im.size))
+        except Exception:
+            edge = 12.0
+    _ICON_EDGE[kind] = edge
+    return edge
 
 
 class LootDot:
@@ -135,16 +159,9 @@ class LootSystem:
         pet = self.pet
         if kind not in pet_art.LOOT_PATHS:
             kind = "coin"
-        # 币面尺寸就是原版贴图的长边（铜 12、银 14、金 16 游戏像素），
-        # 乘 k 换成桌面像素，不额外缩放。6 是**桌面像素**的兜底下限，
-        # 只在极端小的窗口里防 0 像素。
-        base = {"coin": 12.0, "coin_silver": 14.0, "coin_gold": 16.0,
-                "apple": 26.0,
-                # 鱼 34、木匣 34、石块 16、铜矿 16：都是原版物品图的长边，
-                # 和苹果一个规矩 —— 1:1，不额外缩小
-                "fish": 34.0, "crate": 34.0,
-                "stone": 16.0, "copper_ore": 16.0}.get(kind, 12.0)
-        size = int(max(6.0, base * pet.k))
+        # 尺寸 = 原版贴图长边 × k，1:1 不额外缩放（和各物品在游戏里的掉落大小一致）。
+        # 6 是**桌面像素**的兜底下限，只在极端小的窗口里防 0 像素。
+        size = int(max(6.0, icon_edge(kind) * pet.k))
         photo = ImageTk.PhotoImage(pet_art.loot_image(kind, size))
         vl, vt, vr, vb = virtual_screen()
         x = max(vl + 6, min(sx - size / 2, vr - size - 6))
