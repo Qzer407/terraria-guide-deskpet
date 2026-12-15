@@ -13,7 +13,8 @@ from harness import ROOT, check, check_true, close, finish, info, pet, pump  # n
 sys.path.insert(0, ROOT)
 
 import deskpet.config as og  # noqa: E402
-from deskpet.scenes import grave as grave_scene  # noqa: E402
+from deskpet.scenes import grave as grave_scene
+from deskpet.win32 import virtual_screen  # noqa: E402
 
 
 def main():
@@ -52,6 +53,19 @@ def main():
     check_true("原地立了墓碑", p.grave.alive())
     check("墓碑立在倒下那一点", p.death_x, p.grave.cx, 2.0, "px")
     check("墓碑底边贴地", p.death_y, p.grave.feet, 2.0, "px")
+
+    # ---- 2b. 碑必须落在「看得见的地方」：贴边死亡时碑底/左右都被夹进屏幕 ----
+    _vl, _vt, _vr, _vb = virtual_screen()
+    _x, _y = p.grave._pos
+    # 碑窗口底下还留着一圈透明余量（给石屑飞），所以只钉「贴图本身」在屏幕里。
+    # 画布里图是 anchor="s"，底边落在 y=h+pad//3，所以贴图占据 [pad//3, pad//3+h]。
+    _ty = _y + p.grave._pad // 3
+    check_true("碑贴图整块在屏幕内",
+               _x + p.grave._pad >= _vl and _ty >= _vt
+               and _x + p.grave._pad + p.grave.w <= _vr
+               and _ty + p.grave.h <= _vb,
+               "geo=(%d,%d) 贴图 y %d~%d / 屏高 %d"
+               % (_x, _y, _ty, _ty + p.grave.h, _vb))
     check_true("怪停手、朝最近一边离场", mob is not None and mob.leaving,
                "leaving=%s" % (getattr(mob, "leaving", None),))
     check("复活等待 30 秒", 30.0, og.GUIDE_REVIVE_SECONDS, 0.01, "s")

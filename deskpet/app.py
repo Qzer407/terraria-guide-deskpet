@@ -676,7 +676,10 @@ class DeskPet:
         except Exception:
             pass
         # 墓碑立在倒下的那一点（原版已放置墓碑贴图，2x2 格）
-        self.grave.place(self.death_x, self.death_y)
+        try:
+            self.grave.place(self.death_x, self.death_y)
+        except Exception as exc:            # 立碑失败不能连带复活流程一起废掉
+            crash.log_error("立墓碑", exc)
         self._mobs_leave()
         self.revive_at = time.perf_counter() + og.GUIDE_REVIVE_SECONDS
         sfx.play("hurt")

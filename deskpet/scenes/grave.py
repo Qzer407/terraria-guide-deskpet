@@ -29,7 +29,8 @@ from PIL import Image, ImageTk
 import deskpet.art as pet_art
 import deskpet.paths as paths
 from deskpet import sfx
-from deskpet.win32 import KEY, make_click_through, place_below
+from deskpet.win32 import (KEY, ensure_shown, make_click_through, place_below,
+                           virtual_screen)
 
 # 墓碑是 2x2 格：32x32 游戏像素
 STONE_GAME = 32
@@ -94,15 +95,28 @@ class Tombstone:
         self.dust = []
         self._top = None
         self._pos = None
+        self._rise = 0.0       # >0 = 入场下落还没走完
+        self._rise_t0 = 0.0
+        self._restack_at = 0.0
 
     # ---------------- 立起来 / 收掉 ---------------- #
     def place(self, cx: float, feet: float):
         """在 (cx, 脚底 y) 立一块完好的墓碑。"""
         self.close()
         k = self.pet.k
+        # 立在「看得见的地方」：人贴着屏幕边、或者脚线正好压在任务栏那条线上时，
+        # 碑会有一半（甚至整块）跑到工作区外面 —— 看着就是「人死了，碑没出现」。
+        vl, vt, vr, vb = virtual_screen()
+        img0 = tombstone_image(k, 0)
+        w0, h0 = img0.size
+        cx = max(vl + w0 / 2.0 + 2, min(float(cx), vr - w0 / 2.0 - 2))
+        feet = max(vt + h0 + 4, min(float(feet), vb - 2))
         self.cx, self.feet = float(cx), float(feet)
         self.damage = 0
-        img = tombstone_image(k, 0)
+        self._rise = 1.0            # 入场：从上方 8 游戏像素落到位（原版放方块也有一下落）
+        self._rise_t0 = time.perf_counter()
+        self._restack_at = self._rise_t0
+        img = img0
         self.w, self.h = img.size
         # 窗口留一圈给石屑飞
         pad = max(12, int(self.h * 0.4))
@@ -124,10 +138,12 @@ class Tombstone:
         self._place_window()
         self._mask()
         self.restack()
+        self.chips()        # 落地崩一蓬灰：原版放下方块也有这一下
 
     def _place_window(self):
         x = int(round(self.cx)) - self._pad - self.w // 2
         y = int(round(self.feet)) - self.h - self._pad // 3
+        y -= int(round(self._rise * 8 * self.pet.k))   # 入场：整块从上方落到位
         if self._pos == (x, y):
             return
         self._pos = (x, y)
@@ -160,6 +176,12 @@ class Tombstone:
                 self.win.attributes("-topmost", top)
             except Exception:
                 pass
+        # 真置顶位丢了（别的程序抢走 / 按了 Win+D）就补回来：碑是独立小窗，
+        # 不补的话会出现「人补回来了、碑还压在别人窗口下面」——看着就是碑没了。
+        try:
+            ensure_shown(self.win.winfo_id(), top)
+        except Exception:
+            pass
         place_below(self.win.winfo_id(), pet.root.winfo_id())
 
     def alive(self) -> bool:
@@ -220,6 +242,18 @@ class Tombstone:
 
     def tick(self, t):
         """推进石屑：飘完就删。"""
+        if self.win is not None and self._rise > 0.0:
+            # 落碑：0.18 秒内从上方 8 游戏像素落到位
+            k = max(0.0, 1.0 - (t - self._rise_t0) / 0.18)
+            if k <= 0.0:
+                k = 0.0
+            self._rise = k
+            self._place_window()
+        if self.win is not None and t - self._restack_at > 1.0:
+            # 每秒跟一次 Z 序：人自己「置顶」掉了又补回来时，碑也得跟着回来，
+            # 否则会出现「人看得见、碑不见」—— 那正是被报上来的现象。
+            self._restack_at = t
+            self.restack()
         if not self.dust or self.canvas is None:
             return
         alive = []
