@@ -34,9 +34,9 @@ from __future__ import annotations
 import math
 
 TICK = 1.0 / 60.0
-TILE = 16.0             # 1 格 = 16 游戏像素
-FRAME_H = 56.0          # 角色帧高（游戏像素）
-FRAME_W = 40.0          # 角色帧宽（游戏像素）
+TILE = 16.0             # [wiki] 1 格 = 16 游戏像素（原版物块原生 16×16）
+FRAME_H = 56.0          # [wiki] 玩家帧高 56 游戏像素（玩家帧盒 40×56）
+FRAME_W = 40.0          # [wiki] 玩家帧宽 40 游戏像素（Terraria 论坛 / 问答站一致）
 
 # 1 游戏像素 = 多少桌面像素（zoom = 1 时）。原版 100% 缩放是 1:1。
 DENSITY = 1.0
