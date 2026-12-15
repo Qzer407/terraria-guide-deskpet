@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """怪物名册：加一只新怪 = 在这里加一条。
 
-    "green_slime": MobSpec(
-        key="green_slime",
-        sprite=Sprite(paths.GREEN_SLIME, 32, 22, n=1, eyes=((11, 9, 2, 3), (17, 9, 2, 3))),
+    "blue_slime": MobSpec(
+        key="blue_slime",
+        sprite=Sprite(paths.BLUE_SLIME, 32, 22, n=1, eyes=((11, 9, 2, 3), (17, 9, 2, 3))),
         hp=3, w_ratio=32 / 56,
         motion="hop",
         params=dict(jump_v=5.0, jump_vx=1.6, rest=1.2),
