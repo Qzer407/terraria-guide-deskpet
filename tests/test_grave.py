@@ -105,6 +105,10 @@ def main():
     pump(p, 0.3)
     check_true("到点就复活", p.alive and p.hp == p.max_hp,
                "hp=%s/%s" % (p.hp, p.max_hp))
+    # 复活带原版重生无敌帧（非 PvP 3 秒）：剩余应接近 REVIVE_INVULN，不是 0
+    check_true("复活带重生无敌帧",
+               p.invuln_until > time.perf_counter() + og.REVIVE_INVULN * 0.5,
+               "invuln_until=%.2f now=%.2f" % (p.invuln_until, time.perf_counter()))
     dist = abs((p.x + w / 2.0) - p.grave.cx)
     check_true("不是站在墓碑上复活的", dist > 40.0, "离墓碑 %.0f px" % dist)
     check_true("挖墓碑已排上", p.grave_dig.active or p.grave_dig.grave is not None,
