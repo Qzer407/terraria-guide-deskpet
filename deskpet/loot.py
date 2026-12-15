@@ -352,16 +352,20 @@ class LootSystem:
     # ---------------- 结算 ---------------- #
     def take_coin(self, dot):
         pet = self.pet
+        # 原版铜币是最小货币单位；桌宠把三种钱币折成单一整数 coins 记账。
         pet.coins += 1
         pet.mood = min(100.0, pet.mood + 0.8)
 
     def take_silver(self, dot):
         pet = self.pet
+        # 原版 1 银 = 100 铜（自动进位兑换，堆叠上限 100）；桌宠简化按 1:10 折成 coins，
+        # 非原版兑换比率，待分级钱币闭环拍板后再改。
         pet.coins += 10
         pet.mood = min(100.0, pet.mood + 2.0)
 
     def take_gold(self, dot):
         pet = self.pet
+        # 原版 1 金 = 100 银 = 10000 铜；桌宠简化按 1:100 折成 coins，待拍板。
         pet.coins += 100
         pet.mood = min(100.0, pet.mood + 4.0)
 
