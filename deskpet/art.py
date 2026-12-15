@@ -424,6 +424,7 @@ def render(
     pick: bool = False,
     pad_x: int = 0,
     pad_top: int = 0,
+    pad_bottom: int = 0,
     **legacy,
 ) -> Image.Image:
     """把某一帧画成 size x size 的透明立绘（脚底对齐）。
@@ -435,6 +436,7 @@ def render(
     size = int(max(24, size))
     pad_x = max(0, int(pad_x))
     pad_top = max(0, int(pad_top))
+    pad_bottom = max(0, int(pad_bottom))
     src = frame(frame_index, form)
 
     body_h = size * 0.875          # 人物高度占比（窗口上方留气泡空间）
@@ -484,9 +486,11 @@ def render(
         by = max(0, min(by, size - bim.height + foot))
         canvas.alpha_composite(bim, (bx, by))
 
-    if pad_x or pad_top:
-        # 只在挥斧时铺：身体留在原处（左右各加 pad_x、顶上多 pad_top）
-        big = Image.new("RGBA", (size + 2 * pad_x, size + pad_top), (0, 0, 0, 0))
+    if pad_x or pad_top or pad_bottom:
+        # 只在挥道具时铺：身体留在原处（左右各加 pad_x、顶上多 pad_top、
+        # 脚底下面多 pad_bottom —— 那一条是给镐头挥到地面线以下用的）
+        big = Image.new("RGBA", (size + 2 * pad_x, size + pad_top + pad_bottom),
+                        (0, 0, 0, 0))
         big.alpha_composite(canvas, (pad_x, pad_top))
         canvas = big
 

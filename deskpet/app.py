@@ -172,6 +172,7 @@ class DeskPet:
         self.zoom = SIZES.get(self.scale_name, 1.0) * self.ui
         # 睡姿 / Zzz 位置固定用代码默认值，不再提供现场微调入口
         self.pad = 0            # 挥斧时窗口左右各撑开的像素（平时 0）
+        self.pad_bottom = 0     # 脚底下面给道具（镐头挥到地面线以下）多留的一截
         self.pad_top = 0        # 同上，往头顶多留的高度
 
         W, H = self._win_size()
@@ -352,6 +353,15 @@ class DeskPet:
     def _win_size(self):
         w = int(PET_BASE * self.k) + 2 * self.pad
         return w, int((PET_BASE + HEADROOM) * self.k)
+
+    def _win_h(self) -> int:
+        """**真实窗口高度** = 脚底那一截 + 脚下留白（`pad_bottom`）。
+
+        `_win_size()` 的高度语义一直是「窗口顶到脚底」，怪、箭、粒子、
+        落脚线全按它算，别动。挖矿 / 挖碑时镐头会挥到脚底下那条地面线以下，
+        得单独在脚底下面多留一截，那块只给道具用，不算进落脚距离。
+        """
+        return self._win_size()[1] + self.pad_bottom
 
     def art_size(self) -> int:
         """立绘那一格的边长（不含挥斧留边）。"""
@@ -1446,7 +1456,7 @@ class DeskPet:
         crash.log_error("tk 回调", exc)
 
     def _place(self):
-        w, h = self._win_size()
+        w, h = self._win_size()[0], self._win_h()
         vl, vt, vr, vb = virtual_screen()
         self.x = max(vl - w * 0.35, min(self.x, vr - w * 0.65))
         # 站在窗口顶边时窗口可能靠近屏幕顶端，这时候允许整块向上探出去，
@@ -1457,20 +1467,24 @@ class DeskPet:
         self.y = max(low, min(self.y, self.ground - 8))
         self.root.geometry(f"{w}x{h}+{int(self.x)}+{int(self.y)}")
 
-    def _set_pad(self, px: int, top: int = 0):
+    def _set_pad(self, px: int, top: int = 0, bottom: int = 0):
         """挥斧留边改了就重开画布：立绘按新宽度重烘，窗口左右对称撑开。
 
         self.x 一直是**窗口**左边，立绘在窗口里居中，所以窗口一撑宽就要把
         x 往左挪同样的量，屏幕上的角色才站得住不乱跳。
+
+        bottom 只往脚底**下面**加高度（挖矿时镐头要挥到地面线以下），
+        脚底线不动，所以 y 不用调。
         """
-        px, top = int(px), int(top)
-        if px == self.pad and top == self.pad_top:
+        px, top, bottom = int(px), int(top), int(bottom)
+        if px == self.pad and top == self.pad_top and bottom == self.pad_bottom:
             return
         grew = px - self.pad
         self.pad = px
         self.pad_top = top
+        self.pad_bottom = bottom
         self.x -= grew
-        w, h = self._win_size()
+        w, h = self._win_size()[0], self._win_h()
         self.canvas.config(width=w, height=h)
         # 不清缓存：clip() 的缓存键本来就带 pad / pad_top，两套留边各存各的。
         # 以前每次进出挥斧都清一次整表，回来时 idle/walk 要重新烘一遍才是白费。
@@ -1798,7 +1812,8 @@ class DeskPet:
             self._set_pad(int(round(CHOP_PAD_X * self.k)), int(round(CHOP_PAD_TOP * self.k)))
         elif self.mode == "mine":
             self._set_pad(int(round(mining_scene.MINE_PAD_X * self.k)),
-                          int(round(mining_scene.MINE_PAD_TOP * self.k)))
+                          int(round(mining_scene.MINE_PAD_TOP * self.k)),
+                          int(round(mining_scene.MINE_PAD_BOTTOM * self.k)))
         elif self.mode == "fish":
             self._set_pad(int(round(fishing_scene.FISH_PAD_X * self.k)),
                           int(round(fishing_scene.FISH_PAD_TOP * self.k)))

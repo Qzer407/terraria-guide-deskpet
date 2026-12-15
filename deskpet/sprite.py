@@ -196,14 +196,16 @@ class SpriteView:
                                      closed=pose.get("closed", True))
         else:
             img = pet_art.render(form=pet.form, frame_index=frame_index,
-                                 size=size, pad_x=pet.pad, pad_top=pet.pad_top, **pose)
+                                 size=size, pad_x=pet.pad, pad_top=pet.pad_top,
+                                 pad_bottom=pet.pad_bottom, **pose)
         return ImageTk.PhotoImage(to_photo(img))
 
     def clip(self, mode):
         """取（必要时先烘焙）某个动作的一组帧。"""
         pet = self.pet
         right = pet.dir > 0          # 原版精灵朝左，向右走时镜像
-        key = ("clip", mode, pet.form, round(pet.zoom, 3), right, pet.pad, pet.pad_top)
+        key = ("clip", mode, pet.form, round(pet.zoom, 3), right, pet.pad,
+               pet.pad_top, pet.pad_bottom)
         closed = True
         if mode == "sleep":
             # 躺下之后先睁着眼缓一会儿，过一两秒才真的闭眼（人睡着总要有个过程）。
@@ -299,7 +301,7 @@ class SpriteView:
         立绘是后建的会盖住先建的苹果 / 手里那件，所以换图之后要再 tag_raise 一次。
         """
         pet = self.pet
-        w, h = pet._win_size()
+        w, h = pet._win_size()[0], pet._win_h()
         photo = self.frame_for(t)
         if self.item is None:
             self.item = pet.canvas.create_image(w / 2, h, image=photo, anchor="s")
