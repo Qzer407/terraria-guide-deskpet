@@ -73,8 +73,12 @@ class GirlTarget:
     def on_hit(self, x, y, damage=None):
         ev = self.ev
         # 挨一箭就血不满 → 原版条件①直接触发变身。
-        ev.girl_hp -= og.reduce_outgoing(og.ARROW_DMG if damage is None else damage,
-                                         og.LOST_GIRL_DEFENSE)
+        # 结算顺序与怪物一致：先减防，暴击再翻倍。
+        attack = og.ARROW_DMG if damage is None else damage
+        net = og.reduce_outgoing(attack, og.LOST_GIRL_DEFENSE)
+        if random.random() < og.CRIT_CHANCE:
+            net *= og.CRIT_MULT
+        ev.girl_hp -= net
         ev.flash = 1.0
         ev._dust(5)
         if ev.girl_hp <= 0:
