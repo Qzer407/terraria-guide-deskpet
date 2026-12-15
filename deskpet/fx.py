@@ -20,9 +20,9 @@ from PIL import Image, ImageTk
 import deskpet.art as pet_art
 import deskpet.paths as pet_paths
 
-# ---- 睡觉时头顶那个 Zzz 的贴图参数（都能在菜单「设置」里微调） ----
-# 水平：负数往床头/左，正数往床尾/右。−3 是现场手调定的位置。
-ZZZ_DX_DEFAULT = -3.0
+# ---- 睡觉时头顶那个 Zzz 的贴图参数 ----
+# 水平：负数往床头/左，正数往床尾/右。0 = 图标中心压在脑袋中线上。
+ZZZ_DX_DEFAULT = 0.0
 # 垂直：正数往下压（游戏像素），让图标贴着/轻压头顶，而不是浮着一条缝。
 ZZZ_SINK_DEFAULT = 5.0
 ZZZ_SINK = ZZZ_SINK_DEFAULT

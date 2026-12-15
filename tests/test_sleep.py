@@ -182,9 +182,11 @@ def main():
 
     # 图标要贴着头，不是挂到肩膀上空：中心压在脑袋中线上，右沿不超过头的右沿太多，
     # 左沿又不出窗口（原来按半个床宽铺开，左边直接顶到窗口边，看着跟脑袋不是一伙的）
-    mm = art.lie_metrics(w)
+    # 注意：这里必须用窗口宽（fx.zzz 里 p._win_size()），不能沿用上面渲染图 lie.size 的 78。
+    pw, _ = p._win_size()
+    mm = art.lie_metrics(pw)
     icon_w = max(10, int(round(mm["bed_w"] * 40 / 100.0)))
-    head_c = (mm["head_pad"] + mm["head_len"] * 0.5) - mm["bed_w"] * 0.5 + w * 0.5
+    head_c = (mm["head_pad"] + mm["head_len"] * 0.5) - mm["bed_w"] * 0.5 + pw * 0.5
     cx = made[0][0] if made else -1
     check_true("Zzz 压在脑袋中线上", abs(cx - head_c) <= 2,
                "图标 x=%.0f，头中心 %.0f" % (cx, head_c))
