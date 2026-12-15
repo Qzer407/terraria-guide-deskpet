@@ -45,6 +45,12 @@ def main():
 
     coins0 = p.coins
     check_true("事件能启动", ev.start() or ev.active)
+    # 女孩阶段血量 / 防御接线：原版 250 HP / 30 防；木箭 9 撞 30 防保底 1 点。
+    check_true("女孩初始血量接线=原版 250", ev.girl_hp == og.LOST_GIRL_HP,
+               "hp=%d" % ev.girl_hp)
+    check_true("女孩减防按 outgoing 减半口径",
+               og.reduce_outgoing(og.ARROW_DMG, og.LOST_GIRL_DEFENSE) == 1,
+               "算出 %d" % og.reduce_outgoing(og.ARROW_DMG, og.LOST_GIRL_DEFENSE))
 
     # 女孩在远处出现，向导看见会自己走过去看 —— 走的过程里一进 TRIGGER 就变身。
     # 这里不手动挪 p.x，纯靠主循环驱动，量的是「有没有真的走过去」。
