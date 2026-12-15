@@ -172,6 +172,20 @@ class NymphEvent:
         self.active = True
         return True
 
+    def force_leave(self):
+        """向导死亡 / 脱战时主动收场。
+
+        伪装态（spawn/wait/transform，mob 还是 None）没有怪可离场，以前干等
+        WAIT_LIFE 才走，向导已死却一直 active，复活后 start() 被互斥检查挡掉、刷不出。
+        这里伪装态直接切 leave 淡出；战斗态交给 mob.leave() 走出屏幕。
+        """
+        if not self.active:
+            return
+        if self.mob is None:
+            self._set_state("leave")
+        else:
+            self.mob.leave()
+
     def stop(self):
         self.active = False
         self._set_state("off")

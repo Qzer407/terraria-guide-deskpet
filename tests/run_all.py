@@ -25,6 +25,7 @@ CASES = [
     ("拾取", "test_loot.py"),
     ("接管与动作", "test_takeover.py"),
     ("迷失女孩", "test_nymph.py"),
+    ("死亡复活事件重刷", "test_revive.py"),
     ("任务栏平台", "test_perch.py"),
     ("跨平台与落脚线", "test_platform.py"),
     ("跟随鼠标", "test_follow.py"),

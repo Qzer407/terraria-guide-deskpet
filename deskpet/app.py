@@ -655,6 +655,9 @@ class DeskPet:
             m = getattr(sc, "mob", None)
             if m is not None:
                 m.leave()
+            elif hasattr(sc, "force_leave"):
+                # 伪装态（女孩还没变宁芙）没有怪可离场，主动切淡出收场，别卡 active
+                sc.force_leave()
             # 手里没射出去的那一箭、和还在飞的箭一起收掉：人已经倒了，
             # 留着它们会追着离场的怪继续打，怪就一直闪红 + 被震退走不动
             ai = getattr(sc, "ai", None)
