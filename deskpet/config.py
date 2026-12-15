@@ -172,6 +172,8 @@ reduce_damage = reduce_incoming
 # 来源：Kiwix《Armor》表 Wood armor 1/1/0 合计 3（2+1）；3DM、韩语 더위키 同值。
 GUIDE_MAX_HP = 100
 GUIDE_DEFENSE = 3
+# 兜底接触伤：仅当 hit_by_mob 未传伤害来源时用；实战怪都传各自 contact_damage。
+# 原版玩家无接触伤害概念（须持武器），此值是桌宠兜底，非原版数值。
 GUIDE_CONTACT_DMG = 10
 
 # 蓝史莱姆（NPC ID 1，Classic）：HP 25、接触伤害 7、防御 2。
