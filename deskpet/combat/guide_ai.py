@@ -53,8 +53,15 @@ class GuideFighter:
 
     @property
     def can_act(self) -> bool:
-        """能不能自己动：被拖、在坠落、在吃东西、被接管都不算。"""
+        """能不能自己动：被拖、在坠落、在吃东西、被接管、**已经死了**都不算。
+
+        `alive` 这条是补的：以前只排 drag/fall/eat/takeover，向导被打死、立绘都
+        藏起来了，这套 AI 还在照常拉弓 —— 箭继续飞出去打正在离场的怪，怪就一直
+        闪红挨打、被震退，看着像「卡在原地一直受伤」。死了就不该再出手。
+        """
         pet = self.pet
+        if not getattr(pet, "alive", True):
+            return False
         return pet.mode not in ("drag", "fall", "eat") and not getattr(pet, "takeover", False)
 
     # ---------------- 每帧 ---------------- #

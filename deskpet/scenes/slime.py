@@ -171,8 +171,10 @@ class BattleScene:
         try:
             self._step(now)
         except tk.TclError:
-            self.active = False
-            self.job = None
+            # 以前这里只把 active 置 False、流程不让它停 —— 那一层小窗口就留在
+            # 屏幕上，怪的最后一张画面（常常是受伤白闪）定格在那儿，永远不动也
+            # 永远不消失。收场要真收：销毁窗口、清掉怪。
+            self.stop()
             return
         self.job = self.pet.root.after(30, self._loop)
 

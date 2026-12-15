@@ -56,6 +56,19 @@ def main():
                "leaving=%s" % (getattr(mob, "leaving", None),))
     check("复活等待 30 秒", 30.0, og.GUIDE_REVIVE_SECONDS, 0.01, "s")
 
+    # 死了就不许再射箭 —— 以前这套 AI 只排 drag/fall/eat/takeover，
+    # 人倒下之后还在拉弓，箭追着离场的怪打，怪就一路闪红被震退走不动
+    check_true("死后射箭 AI 停手", not p.battle.ai.can_act,
+               "can_act=%s mode=%s" % (p.battle.ai.can_act, p.mode))
+    check_true("死后没有留在天上的箭", not p.battle.arrows,
+               "箭 %d 支" % len(p.battle.arrows))
+    # 离场的怪也不再吃箭
+    hp_before = mob.hp
+    mob.on_hit(mob.x, mob.feet_y, 99)
+    check("离场的怪打不动了", hp_before, mob.hp, 0.01, "血")
+    pump(p, 0.3)
+    check("离场路上不带受伤闪白", 0.0, mob.flash, 0.01)
+
     # 怪真能走出去：离场后位移朝最近的那一边
     x0 = mob.x
     pump(p, 1.2)

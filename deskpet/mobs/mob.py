@@ -137,6 +137,9 @@ class Mob:
         speed = og.v(self.spec.params.get("leave_v", 1.2), self.pet.zoom)
         self.dir = side
         self.x = x0 + side * speed * dt
+        # 离场路上不带受伤闪白：死前最后挨的那一下会把 flash 留在 1.0，
+        # 不定格也至少白着走一段，看着像还在挨打
+        self.flash = 0.0
 
     def step(self, dt, now):
         self._now = now
@@ -201,8 +204,12 @@ class Mob:
                                  random.uniform(0.55, 0.95))
 
     def on_hit(self, x, y, damage=None):
-        """挨了一箭。震退半步、闪白、按防御减伤掉血，血空了就死。"""
-        if self.dead:
+        """挨了一箭。震退半步、闪白、按防御减伤掉血，血空了就死。
+
+        已经在离场的怪不再吃箭：向导死了之后，之前射出去的箭还会飞一会儿，
+        打中就闪红 + 被震退，看着像「一直受伤走不出去」。原版人一死就没人射了。
+        """
+        if self.dead or self.leaving:
             return
         attack = og.ARROW_DMG if damage is None else damage
         self.hp -= og.reduce_damage(attack, self.spec.defense)

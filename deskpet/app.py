@@ -640,6 +640,18 @@ class DeskPet:
             m = getattr(sc, "mob", None)
             if m is not None:
                 m.leave()
+            # 手里没射出去的那一箭、和还在飞的箭一起收掉：人已经倒了，
+            # 留着它们会追着离场的怪继续打，怪就一直闪红 + 被震退走不动
+            ai = getattr(sc, "ai", None)
+            if ai is not None:
+                ai.pending = None
+            for sysname in ("arrows_sys", "arrows"):
+                arrows = getattr(sc, sysname, None)
+                if arrows is not None:
+                    try:
+                        arrows.clear()
+                    except Exception:
+                        pass
 
     def _die(self):
         """血归零：藏起立绘、原地立墓碑、全场怪离场、记复活时刻。"""
