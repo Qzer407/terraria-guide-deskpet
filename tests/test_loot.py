@@ -198,6 +198,14 @@ def main_():
     # --- 接管下菜单动作由 tests/test_takeover.py 统一验：能播、一动手就让路 ---
     p.takeover = False
 
+    # --- 每个掉落物种类都要有到手结算；唯一已知无结算的是墓碑（待评估闭环）---
+    from deskpet import paths as pp
+    known_no_settle = {"tombstone"}
+    for kind in pp.LOOT:
+        check_true("掉落物 %s 有到手结算" % kind,
+                   kind in p.loot_sys.take or kind in known_no_settle,
+                   "未接 take 且不在已知清单")
+
     close(p)
 
 
