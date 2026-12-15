@@ -630,7 +630,11 @@ class DeskPet:
         now = time.perf_counter()
         if now < self.invuln_until:
             return False              # 无敌帧里的后续伤害直接吞掉
-        self.invuln_until = now + INVULN_TIME
+        attack = og.GUIDE_CONTACT_DMG if damage is None else damage
+        net = og.reduce_incoming(attack, og.GUIDE_DEFENSE)
+        # 原版：默认 40 tick(0.667s)；只擦到保底 1 点的伤害，无敌帧减半为 20 tick(0.33s)。
+        iframe = INVULN_TIME * (0.5 if net <= 1 else 1.0)
+        self.invuln_until = now + iframe
         if self.mode == "sleep":
             self.wake("挨打")          # 睡着被打，先醒
         elif self.mode == "pickup":
@@ -640,8 +644,7 @@ class DeskPet:
         self.knock_left = og.dist(KNOCK_DIST, self.zoom)
         self.knock_dir = -1.0 if dx >= 0 else 1.0
         self.knock_speed = self.knock_left / KNOCK_TIME
-        attack = og.GUIDE_CONTACT_DMG if damage is None else damage
-        self.hp -= og.reduce_incoming(attack, og.GUIDE_DEFENSE)
+        self.hp -= net
         fx.hit_spark(self, dx)
         sfx.play("hurt")
         if self.hp <= 0:
