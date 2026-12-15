@@ -62,7 +62,9 @@ def main():
 
     x_at_start = p.x
     t0 = time.perf_counter()
-    b.start()
+    # 固定史莱姆：本用例的时长/箭数/位移断言都按史莱姆（HP25/防2，4 箭）写。
+    # 不传 spec 会走 random_mob_key，夜里偏刷僵尸（HP45/防6，约 15 箭），与基准不符。
+    b.start("slime")
     dist0 = abs(b.mob.x - (p.x + p._win_size()[0] / 2))
     while b.active and time.perf_counter() - t0 < 25.0:
         p.root.update()
