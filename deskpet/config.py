@@ -127,7 +127,7 @@ ARROW_V = 3.0           # [wiki] 木箭射速；木箭击退 2（Very weak knock
 ARROW_V_TOTAL = BOW_SHOT_V + ARROW_V        # 9.1 px/tick = 546 游戏 px/s
 ARROW_LEN = 32          # [素材] wooden_arrow.png 就是 32 游戏像素长 = 0.57 倍身高
 
-# 箭画多长（游戏像素）：原版木箭 32x14，按 1:1 贴；只影响画多大，不影响飞多快。
+# 箭画多长（游戏像素）：原版木箭 14x32（宽×高），按 1:1 贴；只影响画多大，不影响飞多快。
 ARROW_DRAW = 32
 
 # [估] 原版箭是受重力的（「小丑箭不受重力」正是因为其它箭都受）。
