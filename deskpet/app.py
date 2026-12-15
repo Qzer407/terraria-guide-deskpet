@@ -621,7 +621,7 @@ class DeskPet:
         """被怪打到（近战扑中 / 箭射中）：后仰、被击退、半秒无敌、按防御扣血。
 
         dx 是伤害来源相对人中心的水平偏移（>0 表示从右边来），用来决定往哪边退。
-        damage 是攻击原值；实际承伤 = max(1, damage - 防御)。血归零进死亡流程。
+        damage 是攻击原值；实际承伤 = reduce_incoming（Classic 减半口径，保底 1）。血归零进死亡流程。
         """
         if not self.alive:
             return False
@@ -697,7 +697,7 @@ class DeskPet:
     def die_demo(self):
         """菜单「事件 → 死亡」：立刻演一遍倒下 → 立碑 → 30 秒复活 → 走过去挖碑。
 
-        现在按木套装玩家口径（100 血 / 3 防），僵尸每下 11 点、史莱姆 4 点，
+        现在按木套装玩家口径（100 血 / 3 防），Classic 减半口径下僵尸每下 12 点、史莱姆 5 点，
         被咬死是有可能的；这条入口留着随时看流程用。**不改任何数值**。
         """
         if not self.alive or self.takeover:
