@@ -81,6 +81,13 @@ class GirlTarget:
         ev.girl_hp -= net
         ev.flash = 1.0
         ev._dust(5)
+        # 击退（原版女孩抗性 50%）：位移公式与通用 Mob 一致，按自身帧宽×0.18×(1−抗性)。
+        pet = ev.pet
+        w, _ = pet._win_size()
+        cx = pet.x + w / 2.0
+        away = 1.0 if ev.x >= cx else -1.0
+        resist = og.LOST_GIRL_KB_RESIST
+        ev.x += away * LG_FW * ev.k * 0.18 * (1.0 - resist)
         if ev.girl_hp <= 0:
             ev._become_nymph()
             ev._set_state("fight")

@@ -202,6 +202,9 @@ LOST_GIRL_HP = 250
 LOST_GIRL_DEFENSE = 30
 # 伪装态不主动攻击；变身宁芙后走 NYMPH_CONTACT_DMG。此值为原版存档预留，暂无调用点。
 LOST_GIRL_CONTACT_DMG = 10
+# 迷失女孩击退抗性 50%（Very weak 之上，Med 档）；变身宁芙后走 NYMPH 0.60。
+# 来源：terrariazenith《Lost Girl》Knockback Taken 50%。
+LOST_GIRL_KB_RESIST = 0.50
 # 变身触发距离：12.5 格 = 200 游戏像素，且必须能直接看到玩家（同一条线）。
 # 来源：[wiki] Nymph —— 三条件任一：血不满 / 距离<12.5 格且可见 / 正在移动。
 LOST_GIRL_TRIGGER_PX = 12.5 * TILE
