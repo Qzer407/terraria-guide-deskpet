@@ -131,7 +131,7 @@ TOMBSTONE_ITEM = os.path.join(ITEMS, "misc", "tombstone", "tombstone.png")
 # 都从 Terraria 原版 Images/ 里取（sullerandras/terraria-hd-textures 的 source-pngs，
 # 未经过 HD 处理），尺寸即原版：Dust 1000x120、Rain 168x42
 EFFECTS = os.path.join(ASSETS, "effects")
-DUST_SHEET = os.path.join(EFFECTS, "dust", "dust.png")   # 每格 10x8、每动画 4 帧、25 列 15 行
+DUST_SHEET = os.path.join(EFFECTS, "dust", "dust.png")   # 1000x120，步长 10、内容 8x8，100 列 12 行共 1200 颗
 RAIN_SHEET = os.path.join(EFFECTS, "rain", "rain.png")   # 14 种颜色 x 3 帧，每帧 2x42
 # 被砍裂纹：TileCracks.png 108x72，4 行 x 6 列、每帧 18x18，行号越大裂纹越密
 CRACK_SHEET = os.path.join(EFFECTS, "cracks", "cracks.png")
