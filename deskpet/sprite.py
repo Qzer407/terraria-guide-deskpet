@@ -116,6 +116,8 @@ JUMP_TOP_TIME = 0.10
 MOUTH_FRAME = 19
 
 # mode: (帧序列, fps, 是否循环, pose 函数)
+# 各动作 fps 为桌面观感节奏：原版角色动画按游戏帧播，未公开逐动作帧率；下列 fps
+# 与对应场景节拍对齐（chop/mine 8fps↔SWING0.5、hurt 14fps↔0.34s），未照搬原版，待评估。
 # 帧号对应原版精灵表：0-1 站立 / 2-13 行走 / 14-19 挥手 / 20-25 伸手
 # 开机就要用到的动作：待机、走、跑、跳、落地、睡。其余按需现烘。
 PREBAKE = ("idle", "walk", "run", "jump", "jump_top", "jump_down", "land", "sleep")
