@@ -341,8 +341,8 @@ def takeover(pet, t, dt, ground_y):
          - (1 if (input_hook.VK_A in keys or input_hook.VK_LEFT in keys) else 0)
     if ax:
         pet.dir = ax
-        # 手操就是原版玩家跑速 3 px/tick
-        pet.x += ax * og.v(3.0, pet.zoom) * dt
+        # 手操就是原版玩家跑速 3 px/tick（PLAYER_VMAX）
+        pet.x += ax * og.v(og.PLAYER_VMAX, pet.zoom) * dt
 
     # 竖直：v -= g·dt；落回地面时压一下（精确积分，30fps 下跳高才不会少算）
     landed_other = False
