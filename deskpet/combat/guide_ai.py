@@ -13,6 +13,10 @@
     1. 进射程才开火，节奏固定 0.9 秒一箭（拉弓 0.52 + 收手 0.38，看着是一瞄一射）
     2. 目标贴到跟前就往另一侧散步挪半步（不是跑，跑起来像瞬移）
     3. 被接管 / 被拖拽 / 在坠落时彻底闭嘴，一下都不出手
+
+注意：原版城镇向导 NPC 不会射箭，这套战斗 AI 在原版没有对应行为。下列节拍与步长
+（shoot_gap / DRAW_DELAY / DRAW_HOLD / kite_cd / kite_step / kite_at /
+retreat_step / retreat_dur / range）都是桌面观感值，无原版数值可照搬，列入待评估。
 """
 from __future__ import annotations
 
