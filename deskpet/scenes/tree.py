@@ -34,7 +34,8 @@ from deskpet import sfx
 from deskpet.win32 import (KEY, make_click_through, place_at_bottom,
                            place_below, virtual_screen)
 
-# 一棵树砍几下倒
+# 一棵树砍几下倒。原版按斧力敲击破块，铜斧 35% 斧力；桌宠简化固定 3 斧，
+# 属桌面观感值，未照搬原版每块耐久敲击次数。
 CHOPS = 3
 # 铜斧出处：斧力 35%、伤 3、击退 4.5、暴击 4%；useTime 21 tick(0.35s)、
 # Use animation 30 tick(0.5s)（zenith）。桌宠 SWING 对齐挥砍动画 30 tick=0.5s；
@@ -57,7 +58,8 @@ BURST_N = 80               # 崩开时整棵树（每一格各一蓬）喷多少
 # （wiki：多数树 9-20 格、长成要 16 格净空）。原生贴图只有 8.9 格（76x142），
 # 所以树干按原版那 8 行「纯树干」一节一节往上接，树冠大小不动 —— 原版高树就是这么长的。
 TREE_GAME_H = 256
-# 砍完掉几颗苹果
+# 砍完掉几颗苹果。原版树砍倒掉橡实(acorn)，不掉苹果；苹果是桌宠素材替换的掉落，
+# 数量 3 为自造观感值，待木材/橡实收集闭环拍板。
 APPLES = 3
 
 
