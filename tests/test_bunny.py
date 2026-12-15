@@ -97,9 +97,11 @@ def main():
     b.t_next = time.perf_counter()
     pump(p, 0.1)
     check("到点就进入离场", b.leaving)
-    # 把它一路推出屏幕
+    # 把它一路推出屏幕。固定 rest 相位并对齐 hop 端点：不然 hop 中段 tick 会用
+    # 抛物线插值覆盖人为位移，出屏判定偶发不触发（测试推进口径问题，非产品退化）。
     for _ in range(40):
-        b.x = (b.x + (b.w + 40) * b.dir)
+        b.phase = "rest"
+        b.hop_from = b.hop_to = b.x = b.x + (b.w + 40) * b.dir
         pump(p, 0.02)
         if not b.active:
             break
