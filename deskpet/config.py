@@ -200,6 +200,12 @@ BOW_DMG = 4
 ARROW_AMMO_DMG = 5
 ARROW_DMG = BOW_DMG + ARROW_AMMO_DMG
 
+# 暴击：原版基础暴击率 4%（武器词条额外加成，木弓 +0），暴击伤害 ×2。
+# 来源：terrariazenith《Wooden Bow》Critical 4%（4% base + 0% item）；
+# 中文 wiki《暴击率》。桌宠暂无伤害数字，暴击只体现在伤害翻倍。
+CRIT_CHANCE = 0.04
+CRIT_MULT = 2.0
+
 # 向导死亡后隔多久复活（秒）。原版城镇 NPC 死亡后会重新生成，桌面取 30 秒。
 GUIDE_REVIVE_SECONDS = 30.0
 

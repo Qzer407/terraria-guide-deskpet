@@ -53,6 +53,7 @@ class Mob:
         self.hp = spec.hp
         self.flash = 0.0
         self.flash_col = spec.flash_color
+        self.crit = False
         self.cool = spec.spawn_cool if cool is None else cool
         self.item = None
         self._now = 0.0
@@ -235,14 +236,20 @@ class Mob:
         if self.dead or self.leaving:
             return
         attack = og.ARROW_DMG if damage is None else damage
+        # 基础暴击 4%：暴击在减防前把伤害翻倍（原版暴击伤害 ×2）。
+        self.crit = random.random() < og.CRIT_CHANCE
+        if self.crit:
+            attack *= og.CRIT_MULT
         self.hp -= og.reduce_damage(attack, self.spec.defense)
         self.flash = 1.0
         sfx.play("hit")
         cx, _ = self.pet_center()
         away = 1.0 if self.x >= cx else -1.0
         # 震退只退一点点。以前 0.55 身位，一箭就是一次看得见的瞬移，
-        # 而且下一步又走回来，整体像在原地抽搐。
-        self.x += away * self.w * 0.18
+        # 而且下一步又走回来，整体像在原地抽搐。位移按原版击退抗性折减：
+        # 高抗性怪（僵尸 50% / 宁芙 60%）只被推相应比例，低抗性的史莱姆吃满。
+        resist = float(getattr(self.spec, "kb_resist", 0.0) or 0.0)
+        self.x += away * self.w * 0.18 * (1.0 - resist)
         self.particles.flash(x - self.stage.vl, y - self.stage.vt,
                              max(4.0, self.w * 0.24))
         self.burst(x - self.stage.vl, y - self.stage.vt, 0.6)

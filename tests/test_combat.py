@@ -98,7 +98,7 @@ def main():
     p.invuln_until = 0.0
     first = p.hit_by_mob(-10)
     second = p.hit_by_mob(-10)
-    check_true("挨打后有半秒无敌（第二下被吞）", first and not second,
+    check_true("挨打后无敌帧内第二下被吞", first and not second,
                "first=%s second=%s" % (first, second))
     p.invuln_until = 0.0
 

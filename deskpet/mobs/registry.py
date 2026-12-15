@@ -35,6 +35,7 @@ SPECS: dict[str, MobSpec] = {
         behaviors=("contact", "drops", "gore"),
         hit_w=0.55, hit_h=0.95, hit_dy=0.55, aim_dy=0.75,
         contact_w=0.52, contact_pet=0.114, contact_air_only=True, hit_cool=2.2,
+        kb_resist=0.0,
         die_flash=0.0, die_drop=0.0, die_total=1.05,
         gore_cols=4, gore_rows=5,
         drops=(("coin", 1, 1, 1.00),),
@@ -52,6 +53,7 @@ SPECS: dict[str, MobSpec] = {
         behaviors=("contact", "drops", "gore"),
         hit_w=0.34, hit_h=0.82, hit_dy=0.60, aim_dy=0.62,
         contact_w=0.30, contact_pet=0.26, contact_pad=4.0, hit_cool=1.5,
+        kb_resist=0.50,
         die_flash=0.10, die_drop=0.40, die_total=1.10,
         gore_cols=4, gore_rows=5,
         drops=(("coin", 1, 2, 1.00), ("coin_silver", 1, 1, 0.08)),
@@ -74,6 +76,7 @@ SPECS: dict[str, MobSpec] = {
         behaviors=("contact", "drops", "gore"),
         hit_w=0.30, hit_h=0.58, hit_dy=0.48, aim_dy=0.53,
         contact_w=0.0, contact_pet=0.30, contact_pad=5.33, hit_cool=1.3,
+        kb_resist=0.60,
         # 宁芙原版没有攻击帧（14 帧全是走 / 站），接触伤害就是「撞上去」。
         # 蓄力 0.30 秒是给人一个「她要出手了」的眼神提示，命中率不靠缩短它 ——
         # 靠的是扑出去那 0.14 秒逐帧判定（以前只判起跳那一帧）。
