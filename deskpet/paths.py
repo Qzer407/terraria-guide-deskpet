@@ -108,10 +108,10 @@ SFX = {
 # 原版玩家语音（Content/Sounds）：男声/女声受伤 0..2、死亡；素材来自原版 wav。
 VOICE = os.path.join(AUDIO, "voice")
 VOICE_FILES = {
-    "hurt_male": [os.path.join(VOICE, "Player_Hit_%d.wav" % i) for i in range(3)],
-    "hurt_female": [os.path.join(VOICE, "Female_Hit_%d.wav" % i) for i in range(3)],
+    "hurt_male": [os.path.join(VOICE, "player_hit_%d.wav" % i) for i in range(3)],
+    "hurt_female": [os.path.join(VOICE, "female_hit_%d.wav" % i) for i in range(3)],
     "hurt_default": os.path.join(VOICE, "player_hit_default.wav"),
-    "killed": os.path.join(VOICE, "Player_Killed.wav"),
+    "killed": os.path.join(VOICE, "player_killed.wav"),
 }
 
 # ---------------- 道具：材料 ---------------- #

@@ -99,7 +99,7 @@ for key, arr in (("hurt_male", paths.VOICE_FILES["hurt_male"]),
                 check_true("%s 44.1k 16bit" % os.path.basename(p),
                            w.getframerate() == 44100 and w.getsampwidth() == 2,
                            "%d/%d" % (w.getframerate(), w.getsampwidth()))
-check_true("Player_Killed.wav 存在", os.path.isfile(paths.VOICE_FILES["killed"]))
+check_true("player_killed.wav 存在", os.path.isfile(paths.VOICE_FILES["killed"]))
 check("音高映射 +1", 0.7, sfx.voice_pitch_offset(1.0), 0.0001, "", "Remap(-1..1→-0.7..0.7)")
 check("音高映射 -1", -0.7, sfx.voice_pitch_offset(-1.0), 0.0001, "", "")
 check("音高映射越界夹紧", 0.7, sfx.voice_pitch_offset(5.0), 0.0001, "", "")
@@ -111,20 +111,20 @@ sfx._last.clear()
 class _R0:
     def randrange(self, n): return 0
 check_true("男声受伤可播放", sfx.play_voice_hurt(1, 0.0, rng=_R0(), bypass_throttle=True))
-check_true("男声选自原版 Player_Hit_0", played and os.path.basename(played[-1]) == "Player_Hit_0.wav",
+check_true("男声选自原版 Player_Hit_0", played and os.path.basename(played[-1]) == "player_hit_0.wav",
            str(played[-1:]))
 sfx._last.clear()
 check_true("女声受伤可播放", sfx.play_voice_hurt(2, 0.0, rng=_R0(), bypass_throttle=True))
-check_true("女声选自原版 Female_Hit_0", os.path.basename(played[-1]) == "Female_Hit_0.wav",
+check_true("女声选自原版 Female_Hit_0", os.path.basename(played[-1]) == "female_hit_0.wav",
            os.path.basename(played[-1]))
 sfx._last.clear()
 check_true("第三类语音可播放", sfx.play_voice_hurt(3, 0.0, rng=_R0(), bypass_throttle=True))
 check_true("第三类语音有原版素材兜底",
-           os.path.basename(played[-1]) in ("player_hit_default.wav", "Player_Hit_0.wav"),
+           os.path.basename(played[-1]) in ("player_hit_default.wav", "player_hit_0.wav"),
            os.path.basename(played[-1]))
 sfx._last.clear()
 check_true("死亡语音可播放", sfx.play_voice_death())
-check_true("死亡固定 Player_Killed", os.path.basename(played[-1]) == "Player_Killed.wav",
+check_true("死亡固定 Player_Killed", os.path.basename(played[-1]) == "player_killed.wav",
            os.path.basename(played[-1]))
 # 音高重采样：+1 → 2**0.7 倍速，帧数变短；-1 变长
 sfx._last.clear()
