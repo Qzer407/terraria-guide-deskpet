@@ -183,7 +183,7 @@ TOMBSTONE_LOOT_KINDS = ["tombstone"] + ["tombstone_%d" % i for i in range(1, 11)
 
 # ---------------- 用户数据 ---------------- #
 # 存档和开机自启脚本放在系统目录，不在仓库里；app.py 与 ui/actions.py 共用这份定义。
-APP_NAME = "向导桌宠"
+APP_NAME = "玩家桌宠"
 # 沿用旧目录名：改了会读不到已有存档（尺寸档、配色、亲密度都在里面）
 CONFIG_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "DeskPet")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "state.json")

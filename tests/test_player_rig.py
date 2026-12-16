@@ -7,8 +7,25 @@ from __future__ import annotations
 
 from harness import check_true as check, finish, pet
 
+from PIL import Image
 import deskpet.art as art
+import deskpet.character as character
+import deskpet.paths as paths
 import deskpet.player_rig as rig
+
+
+def _expected_body(src, size, mirror):
+    k = size * 0.875 / 56.0
+    w = max(1, int(round(40 * k)))
+    h = max(1, int(round(56 * k)))
+    im = src.resize((w, h), Image.NEAREST)
+    if mirror:
+        im = im.transpose(Image.FLIP_LEFT_RIGHT)
+    canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    x = (size - w) // 2
+    foot = int(round(2.0 * size / 64.0))
+    canvas.alpha_composite(im, (x, size - h + foot))
+    return canvas
 
 
 def main():
@@ -19,6 +36,44 @@ def main():
           pair[0].size == (40, 56) and pair[1].size == (40, 56))
     frame = art.frame(22, "ash")
     check("默认 22 帧是玩家骨架", frame.size == (40, 56) and frame.getbbox() is not None)
+
+    # ---- 朝向基准：向导皮肤帧表原生朝左，Player_0 玩家分层原生朝右 ----
+    saved_ch = character.current().to_dict()
+    try:
+        builtin = character.Character.default("ash")
+        builtin.custom = False
+        character.set_current(builtin)
+        src0, native_right0 = art._frame_source(0, "ash")
+        check("内置皮肤帧表原生朝左", native_right0 is False)
+        check("内置皮肤朝左不镜像",
+              art.render("ash", 0, size=96, flip=False).tobytes() ==
+              _expected_body(src0, 96, False).tobytes())
+        check("内置皮肤朝右才镜像",
+              art.render("ash", 0, size=96, flip=True).tobytes() ==
+              _expected_body(src0, 96, True).tobytes())
+
+        custom = character.Character.default("ash")
+        custom.custom = True
+        custom.hair = 1
+        custom.skin_variant = 0
+        custom.male = True
+        character.set_current(custom)
+        src1, native_right1 = art._frame_source(0, "ash")
+        check("自定义玩家分层原生朝右", native_right1 is True)
+        check("自定义玩家朝右不镜像（模型反了修正）",
+              art.render("ash", 0, size=96, flip=True).tobytes() ==
+              _expected_body(src1, 96, False).tobytes())
+        check("自定义玩家朝左才镜像",
+              art.render("ash", 0, size=96, flip=False).tobytes() ==
+              _expected_body(src1, 96, True).tobytes())
+    finally:
+        character.set_current(character.Character.from_dict(saved_ch))
+
+    # 内置皮肤的工具骨架 = Player_0 朝右身体 + 朝右翻正后的向导头
+    raw_head = Image.open(paths.GUIDE_SHEET).convert("RGBA").crop((0, 0, 40, 28))
+    check("内置皮肤骨架的向导头已翻成朝右匹配 Player_0",
+          rig._guide_head().tobytes() ==
+          raw_head.transpose(Image.FLIP_LEFT_RIGHT).tobytes())
 
     # ---- 工具动作的姿势列：原版 useStyle 分段 ----
     check("斧 21 抬起", art.action_pose(21, axe=True) == 3, str(art.action_pose(21, axe=True)))
@@ -42,7 +97,7 @@ def main():
         im = art.render("ash", 22, size=120, flip=flip, axe=True)
         check("斧 22 渲染非空 flip=%s" % flip, im.getbbox() is not None, str(im.size))
 
-    # ---- 菜单文案：一级「皮肤」，向导/霜色/赤岩在皮肤子菜单 ----
+    # ---- 菜单文案：一级「皮肤」，玩家/霜色/赤岩在皮肤子菜单 ----
     p = pet()
     labels = []
     for i in range(p.menu.index("end") + 1):
@@ -52,7 +107,7 @@ def main():
             pass
     check("一级菜单是「皮肤」", "皮肤" in labels and "配色" not in labels, str(labels[:6]))
     forms = [label for _key, label in art.all_forms() if not _key.startswith("skin:")]
-    check("皮肤里有向导/霜色/赤岩", forms == ["向导", "霜色", "赤岩"], str(forms))
+    check("皮肤里有玩家/霜色/赤岩", forms == ["玩家", "霜色", "赤岩"], str(forms))
 
     finish()
 

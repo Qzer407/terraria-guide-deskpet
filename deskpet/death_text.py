@@ -11,7 +11,7 @@
         其它（默认/无来源）：DeathText.Slain = "{0}被杀死了……"
   * 本地化文本取自 Terraria 的 zh-Hans 语言文件
     （_deps/Terraria.Localization.Content.zh-Hans.json 与 .NPCs.json）。
-桌宠玩家名固定为「向导」；世界名桌宠没有，占位用「向导桌宠」。
+桌宠玩家名固定为「玩家」；世界名桌宠没有，占位用「玩家桌宠」。
 """
 from __future__ import annotations
 
@@ -55,8 +55,8 @@ MOB_NAMES_ZH = {
     "lost_girl": "迷失女孩",
 }
 
-PLAYER_NAME = "向导"
-WORLD_NAME = "向导桌宠"
+PLAYER_NAME = "玩家"
+WORLD_NAME = "玩家桌宠"
 
 
 def death_message(killer_key=None, rng=random) -> str:

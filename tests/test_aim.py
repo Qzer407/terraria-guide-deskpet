@@ -88,8 +88,15 @@ def main():
         hx, hy = p.hand_pos()
         cx, cy = cx0 = (hx - p.x, hy - p.y - top)
         info("dir=%+d 弓 bbox" % d, "%s 手心算到 (%.1f, %.1f)" % (bb, cx, cy))
-        check("dir=%+d 箭口=弓心 x" % d, (bb[0] + bb[2]) / 2, cx, 2.0, "px")
         check("dir=%+d 箭口=弓心 y" % d, (bb[1] + bb[3]) / 2, cy, 2.0, "px")
+        # 弓的一部分可能压在完整的头和前臂后面（差值 bbox 只剩露出的弧），
+        # 所以 x 不拿可见 bbox 中心硬比；检查锚点落在可见弓弧范围内，
+        # 且左右必须在正确一侧（朝右弓心在右半，朝左在左半）。
+        check_true("dir=%+d 弓心落在弓的可见范围内" % d,
+                   bb[0] <= cx <= bb[2] + 4, "bbox=%s cx=%.1f" % (bb, cx))
+        check_true("dir=%+d 弓心在朝向一侧" % d,
+                   (cx > size / 2) if d > 0 else (cx < size / 2),
+                   "cx=%.1f size=%d" % (cx, size))
 
         # 弓的面积里有多少压在脸上：超过 6 平方像素就是明显挡脸
         ov = overlap(bb, face)

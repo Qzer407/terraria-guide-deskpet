@@ -71,7 +71,7 @@ CHOP_FRAMES = (21, 22, 23, 24)
 SWING_T = {21: 0.875, 22: 0.625, 23: 0.375, 24: 0.125}
 
 FORMS = {
-    "ash": dict(name="向导", label="向导"),
+    "ash": dict(name="玩家", label="玩家"),
     "snow": dict(name="霜色", label="霜色"),
     "peach": dict(name="赤岩", label="赤岩"),
 }
@@ -153,21 +153,32 @@ def _appearance_tag():
             tuple(tuple(ap.colors[k]) for k in character.COLOR_KEYS))
 
 
-def frame(index: int, form: str = "ash") -> Image.Image:
+def _frame_source(index: int, form: str = "ash"):
+    """返回 (原图, 素材是否原本朝右)。
+
+    向导皮肤帧表来自 NPC 立绘，原生朝左；
+    保存过自定义外观的 Player_0 分层、以及默认 21–24 帧的玩家骨架
+    都来自原版 Player_0 贴图（PlayerDrawSet：direction=1 不翻转），原生朝右。
+    render() 必须按这个基准决定是否镜像，不能一律当作朝左。
+    """
     index = max(0, min(N_FRAMES - 1, int(index)))
     # 保存过「角色外观」：整身走原版玩家分层（含发型/肤色/衣服颜色/体型）
     if _custom_active(form):
         got = player_rig.character_frame(character.current(), index)
         if got is not None:
-            return got
+            return got, True
     # 21–24 是工具/持弓/吃东西等动作帧：内置皮肤改用原版玩家分层骨架，
     # 不再用向导 NPC 的抬手帧；取不到分层素材时退回原图。
     pose = player_rig.DEFAULT_POSES.get(index)
     if pose is not None:
         got = rig_frame(pose, form)
         if got is not None:
-            return got
-    return sheet(form).crop((0, index * FH, FW, (index + 1) * FH))
+            return got, True
+    return sheet(form).crop((0, index * FH, FW, (index + 1) * FH)), False
+
+
+def frame(index: int, form: str = "ash") -> Image.Image:
+    return _frame_source(index, form)[0]
 
 
 _RIGS: dict[tuple, Image.Image] = {}
@@ -577,8 +588,14 @@ def render(
     # 的 21–24 帧“抬手/指手”。其它动作仍走当前皮肤的 26 帧表。
     pose = action_pose(frame_index, axe=axe, pick=pick, rod=rod, bow=bow)
     src = rig_frame(pose, form) if pose is not None else None
-    if src is None:
-        src = frame(frame_index, form)
+    if src is not None:
+        native_right = True          # 玩家骨架 / Player_0 分层默认朝右（direction=1 不翻转）
+    else:
+        src, native_right = _frame_source(frame_index, form)
+
+    # flip 表示「最终希望朝右」（不是字面镜像开关）：朝左时 flip=False。
+    # 朝右素材（玩家分层/自定义外观）要朝左才镜像；朝左素材（向导帧表）要朝右才镜像。
+    mirror = (not flip) if native_right else bool(flip)
 
     body_h = size * 0.875          # 人物高度占比（窗口上方留气泡空间）
     sy = (1.10 if hold else squash) * (1.0 - 0.26 * curl)
@@ -589,7 +606,7 @@ def render(
     h = max(1, int(round(FH * k)))
     img = src.resize((w, h), Image.NEAREST)
 
-    if flip:
+    if mirror:
         img = img.transpose(Image.FLIP_LEFT_RIGHT)
 
     # 前臂要压在道具上层（原版 DrawPlayer_28_ArmOverItemComposite）：
@@ -599,7 +616,7 @@ def render(
         pair = rig_layers(pose, form)
         if pair is not None:
             front_src = pair[1].resize((w, h), Image.NEAREST)
-            if flip:
+            if mirror:
                 front_src = front_src.transpose(Image.FLIP_LEFT_RIGHT)
 
     if abs(roll) > 0.2:
@@ -629,7 +646,7 @@ def render(
         bh = max(8, int(round(BOW_SRC_H * (img.height / float(FH)))))
         bim = bow_image(bh, flip)
         hxn, hyn = hand_tip(frame_index)
-        if flip:
+        if mirror:
             hxn = 1.0 - hxn
         bx = int(round(hxn * size - bim.width / 2))
         by = int(round(hyn * size - bim.height / 2)) + foot
@@ -755,6 +772,10 @@ def sleeping_frame(form: str = "ash", closed: bool = True) -> Image.Image:
     if got is not None:
         return got
     im = frame(0, form).copy()
+    # 自定义外观的 Player_0 分层原生朝右；render_lie 的旋转/闭眼框按朝左素材写，
+    # 先翻成朝左再处理，否则自定义玩家上床会头脚/鼻子方向反掉，闭眼也画到后脑。
+    if _custom_active(form):
+        im = im.transpose(Image.FLIP_LEFT_RIGHT)
     if closed:
         px = im.load()
         w, h = im.size

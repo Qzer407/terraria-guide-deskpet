@@ -28,7 +28,7 @@ import deskpet.character as character
 import deskpet.paths as paths
 
 FW, FH = 40, 56
-HEAD_ROWS = 20          # 向导头（头发+脸）占用的行数（旧内置皮肤路径用）
+HEAD_ROWS = 28          # 向导头（发+脸，帧内 y8..27）占用的行数；躯干/手臂从第 26 行起
 
 # 从向导立绘采样出的配色（RGB 乘数，原版遮罩是 0~255 灰度）
 GUIDE_PALETTE = {
@@ -355,9 +355,15 @@ def preview_row(appearance, row: int) -> Image.Image | None:
 # 旧内置皮肤（未自定义）的玩家骨架：工具姿态仍用向导头 + 向导配色
 # --------------------------------------------------------------------------- #
 def _guide_head() -> Image.Image | None:
+    """向导皮肤的头（帧内 y8..27 发+脸，原生朝左），Player_0 身体原生朝右。
+
+    以前只裁 y<20（只有头发没有脸/下巴）导致内置皮肤的工具姿态头身分离；
+    这里裁 y0..28 保留完整头部并水平翻成朝右，按原帧坐标贴回身体。
+    """
     try:
         sheet = Image.open(paths.GUIDE_SHEET).convert("RGBA")
-        return sheet.crop((0, 0, FW, HEAD_ROWS))
+        head = sheet.crop((0, 0, FW, HEAD_ROWS))
+        return head.transpose(Image.FLIP_LEFT_RIGHT)
     except Exception:
         return None
 

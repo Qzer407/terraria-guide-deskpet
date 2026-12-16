@@ -624,7 +624,9 @@ class DeskPet:
         """
         w, h = self._win_size()
         ax, ay = pet_art.hand_tip(pet_art.ATTACK_FRAME)
-        if self.dir > 0:                 # 原版精灵朝左，朝右时整帧镜像，手也跟着翻
+        # 持弓帧走原版玩家骨架，锚点是 Player_0 原生朝右坐标（见 HAND_OVERRIDE）；
+        # 朝左时整帧镜像，手也跟着翻。以前按向导帧表一律当原生朝左，结果左右反了。
+        if self.dir < 0:
             ax = 1.0 - ax
         top = h - w                      # 立绘顶边在窗口里的 y（立绘宽高相等）
         return self.x + ax * w, self.y + top + ay * w + int(round(2 * self.k))
