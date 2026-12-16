@@ -27,6 +27,7 @@ import deskpet.config as og
 import deskpet.hotkey as hotkey
 import deskpet.input_hook as input_hook
 import deskpet.art as pet_art
+import deskpet.character as character
 import deskpet.win32 as win32
 from deskpet import (action_priority, crash, death_text, fx, loot, perch, scenes,
                      sfx, sprite, states, store, world)
@@ -217,6 +218,12 @@ class DeskPet:
         self.form = pet_art.LEGACY_FORMS.get(form, form)
         if not pet_art.form_ok(self.form):
             self.form = "ash"      # 皮肤文件夹被删了：退回向导
+        # 角色外观（原版创建角色面板）：发色/肤色/衣服颜色/发型/衣服体型
+        self.character = character.Character.from_dict(state.get("character"))
+        # 老存档没有 character 字段：按当前皮肤给一套默认预设，不打开自定义
+        if "character" not in state:
+            self.character = character.Character.default(self.form if self.form in pet_art.FORMS else "ash")
+        character.set_current(self.character)
         self.sprite = sprite.SpriteView(self)
         self.particles = []
         self.food_item = None
@@ -1408,6 +1415,25 @@ class DeskPet:
 
     def switch_form(self, key: str, announce: bool = True):
         actions.switch_form(self, key, announce)
+
+    def open_character_creator(self):
+        """打开原版创建角色风格的外观面板（发型/肤色/衣服）。"""
+        from deskpet.ui import char_creation
+        char_creation.open_panel(self)
+
+    def apply_character(self, ch):
+        """外观面板点「保存」：切到玩家全身分层外观，清缓存并写档。"""
+        self.character = ch.copy().sanitize()
+        self.character.custom = True
+        character.set_current(self.character)
+        self.clips.clear()
+        if self.sprite_item is not None:
+            self.canvas.delete(self.sprite_item)
+            self.sprite_item = None
+        store.save(self)
+        self.set_mode("transform", 0.75)
+        self.spawn_sparks(10)
+        self._prebake()
 
     def feed(self):
         self.gate.hold("player", 8.0)

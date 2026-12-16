@@ -17,6 +17,7 @@ import math
 
 from PIL import Image, ImageDraw
 
+import deskpet.character as character
 import deskpet.paths as paths
 import deskpet.player_rig as player_rig
 import deskpet.skins as skins
@@ -141,8 +142,24 @@ def sheet(form: str = "ash") -> Image.Image:
     return _SHEETS[form]
 
 
+def _custom_active(form: str) -> bool:
+    return (form in FORMS and getattr(character.current(), "custom", False)
+            and player_rig.custom_available())
+
+
+def _appearance_tag():
+    ap = character.current()
+    return (int(ap.hair), int(ap.skin_variant), bool(ap.male),
+            tuple(tuple(ap.colors[k]) for k in character.COLOR_KEYS))
+
+
 def frame(index: int, form: str = "ash") -> Image.Image:
     index = max(0, min(N_FRAMES - 1, int(index)))
+    # 保存过「角色外观」：整身走原版玩家分层（含发型/肤色/衣服颜色/体型）
+    if _custom_active(form):
+        got = player_rig.character_frame(character.current(), index)
+        if got is not None:
+            return got
     # 21–24 是工具/持弓/吃东西等动作帧：内置皮肤改用原版玩家分层骨架，
     # 不再用向导 NPC 的抬手帧；取不到分层素材时退回原图。
     pose = player_rig.DEFAULT_POSES.get(index)
@@ -153,15 +170,16 @@ def frame(index: int, form: str = "ash") -> Image.Image:
     return sheet(form).crop((0, index * FH, FW, (index + 1) * FH))
 
 
-_RIGS: dict[tuple[int, str], Image.Image] = {}
-_RIG_LAYERS: dict[tuple[int, str], tuple[Image.Image, Image.Image]] = {}
+_RIGS: dict[tuple, Image.Image] = {}
+_RIG_LAYERS: dict[tuple, tuple[Image.Image, Image.Image]] = {}
 
 
 def rig_layers(pose_col: int, form: str = "ash"):
-    """(身体+头, 前臂) 两层原版玩家分层，已按当前内置皮肤调色。"""
+    """(身体+头(+前发), 前臂) 两层原版玩家分层。"""
     if form not in FORMS:
         return None
-    key = (int(pose_col), form)
+    custom = _custom_active(form)
+    key = (int(pose_col), form, _appearance_tag() if custom else None)
     got = _RIG_LAYERS.get(key)
     if got is not None:
         return got
@@ -169,7 +187,7 @@ def rig_layers(pose_col: int, form: str = "ash"):
     if pair is None:
         return None
     back, arm = pair
-    if form != "ash":
+    if form != "ash" and not custom:
         kw = RECOLOR[form]
         back = _recolor(back, **kw)
         arm = _recolor(arm, **kw)
@@ -185,7 +203,8 @@ def rig_frame(pose_col: int, form: str = "ash") -> Image.Image | None:
     """
     if form not in FORMS:
         return None
-    key = (int(pose_col), form)
+    custom = _custom_active(form)
+    key = (int(pose_col), form, _appearance_tag() if custom else None)
     got = _RIGS.get(key)
     if got is not None:
         return got

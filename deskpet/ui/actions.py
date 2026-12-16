@@ -17,6 +17,7 @@ from PIL import ImageTk
 from tkinter import messagebox
 
 import deskpet.art as pet_art
+import deskpet.character as character
 import deskpet.world as world
 from deskpet import store
 from deskpet.paths import APP_NAME, AUTOSTART_VBS, CONFIG_PATH
@@ -197,6 +198,10 @@ def switch_form(pet, key: str, announce: bool = True):
         return
     pet.form = key
     pet.form_var.set(key)
+    # 内置皮肤是一套完整外观预设：切过来就恢复该皮肤的初始配色/发型（退出自定义外观）
+    if key in pet_art.FORMS:
+        pet.character = character.Character.default(key, custom=False)
+        character.set_current(pet.character)
     pet.clips.clear()
     pet.sprite_item and pet.canvas.delete(pet.sprite_item)
     pet.sprite_item = None

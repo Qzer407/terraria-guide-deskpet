@@ -37,6 +37,9 @@ def build_menu(pet):
         form_menu.add_radiobutton(
             label=label, value=key,
             variable=pet.form_var, command=lambda k=key: pet.switch_form(k))
+    form_menu.add_separator()
+    # 原版创建角色面板：换发型 / 肤色 / 衣服颜色 / 衣服体型
+    form_menu.add_command(label="角色外观…", command=pet.open_character_creator)
     pet.menu.add_separator()
 
     # ---------- 动作 ----------

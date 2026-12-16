@@ -1,0 +1,249 @@
+# -*- coding: utf-8 -*-
+"""角色外观：数据模型 / 原版 HSL / 玩家全身分层 / 创建角色面板。
+
+跑：python tests\test_character_creator.py
+"""
+from __future__ import annotations
+
+from harness import check_true as check, finish
+
+import deskpet.art as art
+import deskpet.character as ch
+import deskpet.player_rig as rig
+
+
+def main():
+    # ---------------- 数据模型 ----------------
+    a = ch.Character.default("ash")
+    check("默认向导外观 不自定义", a.hair == 0 and a.custom is False)
+    check("默认颜色 7 项齐全", set(a.colors) == set(ch.COLOR_KEYS) and
+          len(ch.COLOR_KEYS) == 7)
+    s = ch.Character.default("snow", custom=True)
+    check("霜色预设和向导不同", s.colors["skin_color"] != a.colors["skin_color"] and s.custom)
+    b = a.copy().sanitize()
+    b.hair = 9999
+    b.skin_variant = 123
+    b.colors["skin_color"] = (999, -5, 12.6)
+    b.sanitize()
+    check("sanitize 夹紧发型", b.hair == ch.MAX_HAIR, str(b.hair))
+    check("sanitize 非法体型回 0", b.skin_variant == 0, str(b.skin_variant))
+    check("sanitize 颜色夹紧", b.colors["skin_color"] == (255, 0, 13),
+          str(b.colors["skin_color"]))
+    back = ch.Character.from_dict(b.to_dict())
+    check("序列化往返不丢", back.to_dict() == b.to_dict())
+    check("坏存档回默认", ch.Character.from_dict("bad").hair == ch.Character.default().hair)
+
+    # ---------------- 发型表（原版 HairstyleUnlocksHelper） ----------------
+    styles = ch.available_hair_styles()
+    check("创建角色可选发型 213 个", len(styles) == 213, str(len(styles)))
+    check("发型表无重复", len(set(styles)) == len(styles))
+    check("包含 0 光头 / 1 / 227", all(x in styles for x in (0, 1, 51, 122, 136, 166, 227)))
+    check("不包含高解锁发型 123", 123 not in styles)
+    check("每个可选发型都有贴图或光头", all(
+        st == 0 or rig.hair_available(st) for st in styles))
+    check("衣服体型 10 套（原版顺序）",
+          ch.CLOTH_STYLES == (0, 2, 1, 3, 8, 9, 7, 5, 6, 4))
+
+    # ---------------- 原版缩放 HSL ----------------
+    check("ScaledHslToRgb 红", ch.scaled_hsl_to_rgb(0.0, 1.0, 0.5) ==
+          ch.hsl_to_rgb(0.0, 1.0, 0.575))
+    for rgb in ((215, 90, 55), (255, 125, 90), (105, 90, 75), (0, 255, 0)):
+        hsl = ch.rgb_to_scaled_hsl(rgb)
+        back_rgb = ch.scaled_hsl_to_rgb(*hsl)
+        ok = all(abs(x - y) <= 3 for x, y in zip(rgb, back_rgb))
+        check("HSL 往返近似 %s" % (rgb,), ok, str((hsl, back_rgb)))
+
+    # ---------------- 玩家全身分层（自定义外观） ----------------
+    check("头部/眼睛层可用", rig.custom_available())
+    ap = ch.Character(hair=1, skin_variant=0, male=True,
+                      colors=dict(ch.GUIDE_COLORS), custom=True)
+    f = rig.compose_custom_frame(ap, body_row=6)
+    check("自定义外观出 40x56 帧", f is not None and f.size == (40, 56) and f.getbbox())
+    bald = ap.copy()
+    bald.hair = 0
+    check("发型 0（光头）和发型 1 不同",
+          rig.compose_custom_frame(bald, 6).tobytes() != f.tobytes())
+    red = ap.copy()
+    red.colors["hair_color"] = (10, 200, 30)
+    check("换发色改变画面",
+          rig.compose_custom_frame(red, 6).tobytes() != f.tobytes())
+    var = ap.copy()
+    var.skin_variant = 1
+    check("换衣服体型改变画面",
+          rig.compose_custom_frame(var, 6).tobytes() != f.tobytes())
+    walk = [rig.preview_row(ap, row) for row in range(6, 20)]
+    check("预览 6..19 行走帧 14 张都有像素",
+          all(im is not None and im.size == (40, 56) and im.getbbox() for im in walk))
+    check("行走帧不是 14 张同一张", len({im.tobytes() for im in walk}) >= 10)
+    check("后发判定：1 否 / 6 是 / 163 否",
+          rig.back_hair_draw(1) is False and rig.back_hair_draw(6) is True and
+          rig.back_hair_draw(163) is False)
+
+    # ---------------- 接入 art.frame / render ----------------
+    ch.set_current(ap)
+    try:
+        c0 = art.frame(0, "ash")
+        check("自定义外观接入 art.frame", c0.size == (40, 56) and c0.getbbox())
+        check("自定义外观下皮肤调色不覆盖角色色",
+              art.frame(0, "ash").tobytes() == art.frame(0, "snow").tobytes())
+        for flip in (False, True):
+            im = art.render("ash", 22, size=120, flip=flip, pick=True)
+            check("自定义外观挥镐渲染非空 flip=%s" % flip, im.getbbox() is not None)
+        # 切换内置皮肤时恢复预设并退出自定义
+        ch.set_current(ch.Character.default("snow", custom=False))
+        check("退出自定义后皮肤又区分",
+              art.frame(0, "ash").tobytes() != art.frame(0, "snow").tobytes())
+    finally:
+        ch.set_current(ch.Character.default("ash", custom=False))
+
+    # ---------------- 面板纯函数 / 布局 ----------------
+    from deskpet.ui import char_creation as cc
+    check("原版 HEX 解析：00FF00", cc.parse_hex_original("00FF00") == (0, 255, 0))
+    check("原版 HEX 解析：带 #", cc.parse_hex_original("#FF8000") == (255, 128, 0))
+    check("原版 HEX 解析：短串按整数（FFF=000FFF）",
+          cc.parse_hex_original("FFF") == (0, 15, 255),
+          str(cc.parse_hex_original("FFF")))
+    check("原版 HEX 解析：非法返回 None",
+          cc.parse_hex_original("XYZ") is None and cc.parse_hex_original("") is None)
+    check("滑块颜色：Hue 取 x, s=1, l=0.5",
+          cc.get_slider_color_at([0.2, 0.3, 0.4], 0, 0.7) ==
+          ch.scaled_hsl_to_rgb(0.7, 1.0, 0.5))
+    check("滑块颜色：Sat 取当前 h/l",
+          cc.get_slider_color_at([0.2, 0.3, 0.4], 1, 0.8) ==
+          ch.scaled_hsl_to_rgb(0.2, 0.8, 0.4))
+    check("滑块颜色：Lum 取当前 h/s",
+          cc.get_slider_color_at([0.2, 0.3, 0.4], 2, 0.9) ==
+          ch.scaled_hsl_to_rgb(0.2, 0.3, 0.9))
+    check("HSL 分量写回", cc.set_hsl_component([0.2, 0.3, 0.4], 1, 1.5) == [0.2, 1.0, 0.4])
+
+    panel_img = cc.make_panel(500, 230)
+    check("UIPanel 尺寸", panel_img.size == (500, 230))
+    check("UIPanel 中心是 (33,43,79)*0.8 不透明", panel_img.getpixel((250, 115)) ==
+          (33, 43, 79, 204), str(panel_img.getpixel((250, 115))))
+    check("UIPanel 四角圆角透明", panel_img.getpixel((0, 0))[3] == 0)
+    check("UIPanel 有明显的黑色边框", panel_img.getpixel((250, 0))[3] > 0 and
+          panel_img.getpixel((250, 0))[:3] == (0, 0, 0),
+          str(panel_img.getpixel((250, 0))))
+
+    class Geo(cc.CharacterCreatorPanel):
+        def __init__(self):
+            pass
+    g = Geo()
+    g.hair_styles = ch.available_hair_styles()
+    rects = [g.category_rect(i) for i in range(10)]
+    check("10 个分类按钮 44x44、步距 48",
+          all(r[2:] == (44, 44) for r in rects) and
+          [r[0] for r in rects] == [10 + i * 48 for i in range(10)])
+    cloth = [g.cloth_rect(i) for i in range(10)]
+    check("10 个衣服体型按钮 44x80 且不越界",
+          all(r[2:] == (44, 80) and r[0] >= 0 and r[0] + r[2] <= 500 for r in cloth))
+    hstyles = ch.available_hair_styles()
+    check("发型网格 10 列 44x44 不越出可视区",
+          all(g.hair_button_rect(i)[0] + 44 <= g.hair_view()[0] + g.hair_view()[2]
+              and g.hair_button_rect(i)[2:] == (44, 44)
+              for i in range(len(hstyles))))
+    check("发型内容高度 = 48*ceil(n/10)",
+          g.hair_content_height() == 48 * ((len(hstyles) + 9) // 10))
+    check("底部两个 240x50 按钮", g.bottom_rect(0) == (0, cc.BOTTOM_Y, 240, 50) and
+          g.bottom_rect(1) == (260, cc.BOTTOM_Y, 240, 50))
+
+    # ---------------- 面板交互 smoke（需要 Tk 窗口） ----------------
+    try:
+        import tkinter as tk
+        root = tk.Tk()
+        root.withdraw()
+    except Exception as e:
+        print("[skip] Tk 不可用，跳过面板交互 smoke：%s" % e)
+        finish()
+        return
+
+    class FakePet:
+        def __init__(self):
+            self.root = root
+            self.ui = 1.0
+            self.form = "ash"
+            self.character = ch.Character.default("ash")
+            self._char_creator_panel = None
+            self.applied = None
+
+        def apply_character(self, c):
+            self.applied = c
+
+    def click(panel, x, y):
+        ev = type("E", (), {"x": panel.S(x), "y": panel.S(y)})()
+        panel._on_click(ev)
+
+    p = FakePet()
+    try:
+        panel = cc.open_panel(p)
+        root.update()
+        check("面板窗口 500x412", panel.win.winfo_width() == 500 and
+              panel.win.winfo_height() == 412,
+              "%sx%s" % (panel.win.winfo_width(), panel.win.winfo_height()))
+        # 点发型分类 → 选第 2 个发型（非默认）
+        x, y, w, h = panel.category_rect(cc.CAT_HAIR)
+        click(panel, x + w / 2, y + h / 2)
+        check("点击分类切到发型页", panel.page == cc.CAT_HAIR)
+        target_i = 1
+        bx, by, bw, bh = panel.hair_button_rect(target_i)
+        click(panel, bx + bw / 2, by + bh / 2)
+        check("点击发型按钮改发型", panel.draft.hair == panel.hair_styles[target_i],
+              "%s vs %s" % (panel.draft.hair, panel.hair_styles[target_i]))
+        # 滚轮翻页
+        ev = type("E", (), {"delta": -120})()
+        panel._on_wheel(ev)
+        check("滚轮翻页", panel.scroll_y == 48.0, str(panel.scroll_y))
+        # 颜色页：点发色分类 → 拖 H 滑块 → 粘贴 00FF00
+        x, y, w, h = panel.category_rect(cc.CAT_HAIRCOLOR)
+        click(panel, x + w / 2, y + h / 2)
+        check("点击分类切到发色页", panel.page == cc.CAT_HAIRCOLOR)
+        sx, sy, sw, sh = panel.slider_rect(0)
+        click(panel, sx + sw / 2, sy + sh / 2)
+        check("拖动/点击滑块改发色", panel.draft.colors["hair_color"] != (215, 90, 55),
+              str(panel.draft.colors["hair_color"]))
+        panel._on_release(None)
+        try:
+            panel.win.clipboard_clear()
+            panel.win.clipboard_append("#00FF00")
+            root.update()
+            px, py, pw, ph = panel.small_rect(1)
+            click(panel, px + pw / 2, py + ph / 2)
+            check("粘贴 HEX 改发色", panel.draft.colors["hair_color"] == (0, 255, 0),
+                  str(panel.draft.colors["hair_color"]))
+        except Exception as e:
+            print("[warn] 剪贴板测试跳过：%s" % e)
+        # 随机按钮：hsl 3 个分量都随机
+        rnd0 = tuple(panel.hsl)
+        rx, ry, rw, rh = panel.small_rect(2)
+        runs = 0
+        while tuple(panel.hsl) == rnd0 and runs < 5:
+            click(panel, rx + rw / 2, ry + rh / 2)
+            runs += 1
+        check("随机颜色按钮生效", tuple(panel.hsl) != rnd0)
+        # 衣服页：选第 3 套体型
+        x, y, w, h = panel.category_rect(cc.CAT_CLOTH)
+        click(panel, x + w / 2, y + h / 2)
+        check("点击分类切到衣服页", panel.page == cc.CAT_CLOTH)
+        cx, cy, cw, chh = panel.cloth_rect(2)
+        click(panel, cx + cw / 2, cy + chh / 2)
+        check("点击衣服体型按钮", panel.draft.skin_variant == ch.CLOTH_STYLES[2],
+              str(panel.draft.skin_variant))
+        # 保存
+        x, y, w, h = panel.bottom_rect(1)
+        click(panel, x + w / 2, y + h / 2)
+        root.update()
+        check("保存后应用自定义外观", p.applied is not None and
+              p.applied.custom is True and p.applied.hair == panel.hair_styles[target_i] and
+              p.applied.skin_variant == ch.CLOTH_STYLES[2])
+        check("面板保存后关闭", panel._closed)
+    finally:
+        try:
+            root.destroy()
+        except Exception:
+            pass
+        ch.set_current(ch.Character.default("ash", custom=False))
+    finish()
+
+
+if __name__ == "__main__":
+    main()

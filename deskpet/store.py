@@ -31,6 +31,8 @@ def save(pet):
         "x": int(pet.x), "y": int(pet.y),
         "scale_name": pet.scale_name,
         "form": pet.form,
+        "character": (pet.character.to_dict()
+                      if getattr(pet, "character", None) is not None else None),
         "follow": pet.follow,
         "topmost": bool(pet.root.attributes("-topmost")),
         "hunger": round(pet.hunger, 1),

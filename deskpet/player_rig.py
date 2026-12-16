@@ -1,41 +1,34 @@
 # -*- coding: utf-8 -*-
-"""原版《泰拉瑞亚》玩家的分层身体（用于工具/攻击姿态）。
+"""原版《泰拉瑞亚》玩家的分层身体：默认工具姿态 + 可自定义角色外观。
 
-以前角色动作直接借向导 NPC 的 21–24 帧（抬手、指手），那不是玩家的挥臂。
-这里改成按原版玩家贴图的分层与帧格合成：
+有两套取图路径：
+1. 内置皮肤未自定义（character.current().custom == False）：
+   沿用上一轮做法——身体用 Player_0_* 分层 + 向导头，工具 21–24 走
+   useStyle==1 的前臂 col3/4/5。
+2. 角色外观编辑器保存过（custom == True）：
+   完整按原版玩家分层合成：Player_0/变体 的 0头/1眼白/2瞳孔/3躯干皮肤/
+   4内衬/6上衣/7手臂皮肤/8袖子/10腿皮肤/11裤子/12鞋 + Player_Hair_N 遮罩，
+   颜色全部取 character.Character。
 
-    assets/characters/player/Player_0_*.png  原版玩家 0 号肤色的灰度遮罩
-        Player_0_3   躯干皮肤          Player_0_4   内衬/背心
-        Player_0_6   上衣              Player_0_7   手臂皮肤
-        Player_0_8   袖子              Player_0_10  腿皮肤
-        Player_0_11  裤子              Player_0_12  鞋
-
-每个遮罩乘上当前皮肤配色（皮肤/上衣/裤子/鞋），再按原版
-`PlayerDrawSet.CreateCompositeData` 的 9×4 帧格取格子：
-
-    (col, row=0)  前臂：col 3 抬起 / col 4 中段 / col 5 落下（持握）
-    (col, row=2)  后臂：与当前身体姿势同一列
-
-原版玩家挥工具（useStyle==1）时 `bodyFrame.Y` 按 itemAnimation 分三段：
-    >= 2/3 → 第 1 行 → 前臂 col3（举手过头）
-    >= 1/3 → 第 2 行 → 前臂 col4（挥到身前）
-    <  1/3 → 第 3 行 → 前臂 col5（收势向下）
-持握（holdStyle==1 / 站定持弓）则固定第 3 行 → 前臂 col5。
-
-头部直接沿用「向导皮肤」自己的头（从 guide_sheet 第 0 帧裁 y<20 的
-头发+脸），身体和手臂是原版玩家分层：这样向导只是外观皮肤，动作
-由玩家骨架驱动，走路/站立仍然无缝衔接。
+帧格依据（反编译源 11NU0/Terraria-1.4.5.8-decomp-recomp）：
+    PlayerDrawSet.CreateCompositeData：9×4 合成帧格（躯干/手臂），
+        前臂行 0/1，后臂行 2/3；步行 0..19 的帧号映射见 COMPOSITE_FRONT。
+    PlayerDrawSet：hairFrontFrame.Y = bodyFrame.Y - 336（即步行行号-6），
+        backHairDraw 的发型前发只画顶部 26px、后发整片垫在身体后面。
+    PlayerDrawLayers.DrawPlayer_28_ArmOverItemComposite：前臂压在道具上层。
 """
 from __future__ import annotations
 
 import os
+from functools import lru_cache
 
 from PIL import Image
 
+import deskpet.character as character
 import deskpet.paths as paths
 
 FW, FH = 40, 56
-HEAD_ROWS = 20          # 向导头（头发+脸）占用的行数；躯干/手臂从第 20 行往下
+HEAD_ROWS = 20          # 向导头（头发+脸）占用的行数（旧内置皮肤路径用）
 
 # 从向导立绘采样出的配色（RGB 乘数，原版遮罩是 0~255 灰度）
 GUIDE_PALETTE = {
@@ -60,31 +53,71 @@ DEFAULT_POSES = {21: POSE_UP, 22: POSE_DOWN, 23: POSE_MID, 24: POSE_DOWN}
 HOLD_POSE = POSE_DOWN     # holdStyle==1：原版 bodyFrame 第 3 行 → 前臂 col5
 BOW_POSE = POSE_DOWN      # 站定持弓：useStyle==5，默认 bodyFrame 第 3 行 → col5
 
-_LAYERS: dict[int, Image.Image] | None = None
+# CreateCompositeData 里 bodyFrame.Y/56 = num → 前臂格 (x, y)；后臂 = (x, y+2)
+COMPOSITE_FRONT = {
+    0: (2, 0), 1: (3, 0), 2: (4, 0), 3: (5, 0), 4: (6, 0),
+    5: (2, 1), 6: (3, 1), 7: (4, 1), 8: (4, 1), 9: (4, 1), 10: (4, 1),
+    11: (3, 1), 12: (3, 1), 13: (3, 1), 14: (5, 1), 15: (6, 1),
+    16: (6, 1), 17: (5, 1), 18: (3, 1), 19: (3, 1),
+}
+
+_BASE_LAYERS: dict[int, Image.Image] | None = None
+_EXTRA_LAYERS: dict[tuple[int, int], Image.Image | None] = {}
 
 
-def _load_layers() -> dict[int, Image.Image]:
-    global _LAYERS
-    if _LAYERS is not None:
-        return _LAYERS
+def _base_layers() -> dict[int, Image.Image]:
+    global _BASE_LAYERS
+    if _BASE_LAYERS is not None:
+        return _BASE_LAYERS
     out: dict[int, Image.Image] = {}
-    for n in (3, 4, 6, 7, 8, 10, 11, 12):
-        p = os.path.join(paths.PLAYER_DIR, "player_0_%d.png" % n)
-        if os.path.isfile(p):
-            try:
-                out[n] = Image.open(p).convert("RGBA")
-            except Exception:
-                pass
-    _LAYERS = out
+    for n in (0, 1, 2, 3, 4, 6, 7, 8, 10, 11, 12):
+        candidates = [
+            os.path.join(paths.PLAYER_DIR, "player_0_%d.png" % n),
+            # 头部/眼白/瞳孔层只放在 variants 目录里（player_0_0/1/2）
+            os.path.join(paths.PLAYER_VARIANT_DIR, "player_0_%d.png" % n),
+        ]
+        for p in candidates:
+            if os.path.isfile(p):
+                try:
+                    out[n] = Image.open(p).convert("RGBA")
+                    break
+                except Exception:
+                    pass
+    _BASE_LAYERS = out
     return out
 
 
+def _load_layer(n: int, variant: int = 0) -> Image.Image | None:
+    base = _base_layers()
+    if variant:
+        key = (variant, n)
+        if key not in _EXTRA_LAYERS:
+            p = os.path.join(paths.PLAYER_VARIANT_DIR, "player_%d_%d.png" % (variant, n))
+            im = None
+            if os.path.isfile(p):
+                try:
+                    im = Image.open(p).convert("RGBA")
+                except Exception:
+                    im = None
+            _EXTRA_LAYERS[key] = im
+        got = _EXTRA_LAYERS[key]
+        if got is not None:
+            return got
+    return base.get(n)
+
+
 def available() -> bool:
-    return len(_load_layers()) == 8
+    base = _base_layers()
+    return all(n in base for n in (3, 4, 6, 7, 8, 10, 11, 12))
 
 
-def _cell(layer: int, col: int, row: int) -> Image.Image:
-    im = _load_layers()[layer]
+def custom_available() -> bool:
+    base = _base_layers()
+    return available() and all(n in base for n in (0, 1, 2))
+
+
+def _cell_raw(layer: int, col: int, row: int) -> Image.Image:
+    im = _base_layers()[layer]
     return im.crop((col * FW, row * FH, col * FW + FW, row * FH + FH))
 
 
@@ -96,7 +129,232 @@ def _tint(im: Image.Image, rgb: tuple[int, int, int]) -> Image.Image:
     return Image.merge("RGBA", (r, g, b, a))
 
 
-def _head() -> Image.Image | None:
+@lru_cache(maxsize=2048)
+def _cell_t(n: int, col: int, row: int, rgb: tuple, variant: int = 0) -> Image.Image:
+    im = _load_layer(n, variant)
+    if im is None:
+        return Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
+    got = im.crop((col * FW, row * FH, col * FW + FW, row * FH + FH))
+    return _tint(got, rgb)
+
+
+@lru_cache(maxsize=2048)
+def _strip_t(n: int, row: int, rgb: tuple, variant: int = 0) -> Image.Image:
+    im = _load_layer(n, variant)
+    if im is None:
+        return Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
+    y = row * FH
+    got = im.crop((0, y, FW, y + FH))
+    if got.width != FW or got.height != FH:
+        fixed = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
+        fixed.alpha_composite(got, (0, 0))
+        got = fixed
+    return _tint(got, rgb)
+
+
+# --------------------------------------------------------------------------- #
+# 发型
+# --------------------------------------------------------------------------- #
+@lru_cache(maxsize=512)
+def _hair_frame(style: int, row: int) -> Image.Image | None:
+    """Player_Hair_N.png 是竖排 14 帧（40x784），行号 0..13 = 步行行号 - 6。"""
+    if style <= 0 or style > character.MAX_HAIR:
+        return None
+    p = os.path.join(paths.PLAYER_HAIR_DIR, "player_hair_%d.png" % int(style))
+    if not os.path.isfile(p):
+        return None
+    try:
+        im = Image.open(p).convert("RGBA")
+    except Exception:
+        return None
+    row = max(0, min(13, int(row)))
+    y = row * FH
+    got = im.crop((0, y, FW, y + FH))
+    if got.width != FW or got.height != FH:
+        fixed = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
+        fixed.alpha_composite(got, (0, 0))
+        got = fixed
+    return got
+
+
+def hair_available(style: int) -> bool:
+    if style <= 0:
+        return True
+    return os.path.isfile(os.path.join(paths.PLAYER_HAIR_DIR, "player_hair_%d.png" % int(style)))
+
+
+def back_hair_draw(style: int) -> bool:
+    """Player.GetHairSettings 的 backHairDraw 条件（1.4.5.8）。"""
+    n = int(style)
+    flag = (n > 50 and (n < 56 or n > 63) and (n < 74 or n > 77)
+            and (n < 88 or n > 89) and n != 94 and n != 100
+            and n != 104 and n != 112 and n < 116)
+    if n in (133, 134, 146, 162, 6):
+        flag = True
+    return flag
+
+
+def _hair_tinted(style: int, row: int, color: tuple, front: bool) -> tuple[Image.Image, tuple[int, int]] | None:
+    frame = _hair_frame(style, row)
+    if frame is None:
+        return None
+    if back_hair_draw(style):
+        h = 26 if front else 54
+    else:
+        if not front:
+            return None
+        h = 54
+    got = frame.crop((0, 0, FW, h))
+    dx = dy = 0
+    if style == 163:
+        dy = -2
+    elif style == 164:
+        dx = -2
+    return _tint(got, color), (dx, dy)
+
+
+# --------------------------------------------------------------------------- #
+# 自定义角色（完整玩家分层）
+# --------------------------------------------------------------------------- #
+@lru_cache(maxsize=256)
+def _compose_custom_impl(hair: int, variant: int, male: bool,
+                         hair_color: tuple, eye_color: tuple, skin_color: tuple,
+                         shirt_color: tuple, under_color: tuple,
+                         pants_color: tuple, shoes_color: tuple,
+                         body_row: int, leg_row: int, hair_row: int,
+                         front_col: int, front_row: int,
+                         back_col: int, back_row: int,
+                         torso_col: int, torso_row: int):
+    back = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
+    # 1. 后发垫底
+    bh = _hair_tinted(hair, hair_row, hair_color, front=False)
+    if bh is not None:
+        im, off = bh
+        back.alpha_composite(im, off)
+
+    # 2. 后臂：皮肤 7 → 内衬袖 8 → 上衣袖 6
+    back.alpha_composite(_cell_t(7, back_col, back_row, skin_color, variant))
+    back.alpha_composite(_cell_t(8, back_col, back_row, under_color, variant))
+    back.alpha_composite(_cell_t(6, back_col, back_row, shirt_color, variant))
+    # 3. 躯干：皮肤 3 → 内衬 4 → 上衣 6
+    back.alpha_composite(_cell_t(3, torso_col, torso_row, skin_color, variant))
+    back.alpha_composite(_cell_t(4, torso_col, torso_row, under_color, variant))
+    back.alpha_composite(_cell_t(6, torso_col, torso_row, shirt_color, variant))
+    # 4. 腿：皮肤 10 → 裤子 11 → 鞋 12
+    back.alpha_composite(_strip_t(10, leg_row, skin_color, variant))
+    back.alpha_composite(_strip_t(11, leg_row, pants_color, variant))
+    back.alpha_composite(_strip_t(12, leg_row, shoes_color, variant))
+    # 5. 头：皮肤 0 → 眼白 1（原版 Color.White）→ 瞳孔 2
+    back.alpha_composite(_strip_t(0, body_row, skin_color, variant))
+    back.alpha_composite(_strip_t(1, body_row, (255, 255, 255), variant))
+    back.alpha_composite(_strip_t(2, body_row, eye_color, variant))
+    # 6. 前发（长后发只画顶部 26px，其余已在体后）
+    fh = _hair_tinted(hair, hair_row, hair_color, front=True)
+    if fh is not None:
+        im, off = fh
+        back.alpha_composite(im, off)
+
+    # 7. 前臂单独一层（工具/弓要夹在它和身体之间）
+    arm = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
+    arm.alpha_composite(_cell_t(7, front_col, front_row, skin_color, variant))
+    arm.alpha_composite(_cell_t(8, front_col, front_row, under_color, variant))
+    arm.alpha_composite(_cell_t(6, front_col, front_row, shirt_color, variant))
+    return back, arm
+
+
+def compose_custom_layers(appearance, body_row: int = 6, leg_row: int | None = None,
+                          hair_row: int | None = None,
+                          front_col: int | None = None, front_row: int = 0,
+                          back_col: int | None = None, back_row: int | None = None,
+                          torso_cell: tuple[int, int] | None = None):
+    """按 Character 合成任意一帧，返回 (身体+头+前发, 前臂) 两层 40x56。"""
+    if appearance is None:
+        appearance = character.current()
+    if not custom_available():
+        return None
+    ap = appearance.sanitize() if hasattr(appearance, "sanitize") else appearance
+    if leg_row is None:
+        leg_row = body_row
+    if hair_row is None:
+        hair_row = max(0, body_row - 6)
+    # 帧格：不指定手臂时按步行帧号查原版 COMPOSITE_FRONT
+    if front_col is None:
+        fc = COMPOSITE_FRONT.get(int(body_row), (3, 1))
+        front_col, front_row = fc
+        if back_col is None:
+            back_col, back_row = front_col, front_row + 2
+    if back_col is None:
+        back_col = front_col
+    if back_row is None:
+        back_row = 2
+    if torso_cell is None:
+        torso_cell = (1, 0) if body_row == 5 else (0, 0)
+    torso_col, torso_row = torso_cell
+    if not ap.male:
+        torso_row = min(3, torso_row + 2)
+    c = ap.colors
+    return _compose_custom_impl(
+        int(ap.hair), int(ap.skin_variant), bool(ap.male),
+        tuple(c["hair_color"]), tuple(c["eye_color"]), tuple(c["skin_color"]),
+        tuple(c["shirt_color"]), tuple(c["under_shirt_color"]),
+        tuple(c["pants_color"]), tuple(c["shoe_color"]),
+        int(body_row), int(leg_row), int(hair_row),
+        int(front_col), int(front_row), int(back_col), int(back_row),
+        int(torso_col), int(torso_row))
+
+
+def compose_custom_frame(appearance, body_row: int = 6, leg_row: int | None = None,
+                         hair_row: int | None = None,
+                         front_col: int | None = None, front_row: int = 0,
+                         back_col: int | None = None, back_row: int | None = None,
+                         torso_cell: tuple[int, int] | None = None) -> Image.Image | None:
+    got = compose_custom_layers(appearance, body_row, leg_row, hair_row,
+                                front_col, front_row, back_col, back_row, torso_cell)
+    if got is None:
+        return None
+    back, arm = got
+    out = back.copy()
+    out.alpha_composite(arm)
+    return out
+
+
+# 宠物 26 帧 → 玩家分层参数
+# 0-1 站立（行 6）、2-13 行走（行 7..18）、14-19 挥手（站立 + 举手手臂）、
+# 20-25 伸手/动作（沿用工具段默认前臂列）
+WAVE_POSE_COLS = (3, 3, 4, 4)
+DEFAULT_POSE_COLS = {20: 4, 21: 3, 22: 5, 23: 4, 24: 5, 25: 4}
+
+
+def character_frame(appearance, frame_index: int) -> Image.Image | None:
+    """自定义外观的 26 帧整身帧（40x56）。"""
+    if appearance is None or not custom_available():
+        return None
+    idx = max(0, min(25, int(frame_index)))
+    if idx <= 1:
+        return compose_custom_frame(appearance, body_row=6)
+    if idx <= 13:
+        row = 7 + (idx - 2) % 12
+        return compose_custom_frame(appearance, body_row=row)
+    if idx <= 19:
+        col = WAVE_POSE_COLS[(idx - 14) % len(WAVE_POSE_COLS)]
+        return compose_custom_frame(appearance, body_row=6,
+                                    front_col=col, front_row=0,
+                                    back_col=col, back_row=2)
+    col = DEFAULT_POSE_COLS.get(idx, 4)
+    return compose_custom_frame(appearance, body_row=6,
+                                front_col=col, front_row=0,
+                                back_col=col, back_row=2)
+
+
+def preview_row(appearance, row: int) -> Image.Image | None:
+    """角色创建预览：原版 UICharacter 按 6..19 行逐帧走（行-6 = 发型帧）。"""
+    return compose_custom_frame(appearance, body_row=int(row))
+
+
+# --------------------------------------------------------------------------- #
+# 旧内置皮肤（未自定义）的玩家骨架：工具姿态仍用向导头 + 向导配色
+# --------------------------------------------------------------------------- #
+def _guide_head() -> Image.Image | None:
     try:
         sheet = Image.open(paths.GUIDE_SHEET).convert("RGBA")
         return sheet.crop((0, 0, FW, HEAD_ROWS))
@@ -104,44 +362,57 @@ def _head() -> Image.Image | None:
         return None
 
 
-def base_layers(pose_col: int) -> tuple[Image.Image, Image.Image] | None:
-    """返回 (身体+头, 前臂) 两层 40x56。
-
-    原版 `DrawPlayer_28_ArmOverItemComposite` 是「前臂压在道具上面」：
-    工具/钓竿/弓要夹在身体与这条前臂之间，手才会握住柄而不是被柄盖住。
-    """
-    if not available():
-        return None
+def _base_layers_guide(pose_col: int) -> tuple[Image.Image, Image.Image]:
     c = GUIDE_PALETTE
     back = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
     # 后臂（原版帧格 row=2，与当前姿势同列）
-    back.alpha_composite(_tint(_cell(7, pose_col, 2), c["skin"]))
-    back.alpha_composite(_tint(_cell(8, pose_col, 2), c["under"]))
+    back.alpha_composite(_tint(_cell_raw(7, pose_col, 2), c["skin"]))
+    back.alpha_composite(_tint(_cell_raw(8, pose_col, 2), c["under"]))
     # 躯干皮肤 + 内衬 + 上衣
-    back.alpha_composite(_tint(_cell(3, 0, 0), c["skin"]))
-    back.alpha_composite(_tint(_cell(4, 0, 0), c["under"]))
-    back.alpha_composite(_tint(_cell(6, 0, 0), c["shirt"]))
+    back.alpha_composite(_tint(_cell_raw(3, 0, 0), c["skin"]))
+    back.alpha_composite(_tint(_cell_raw(4, 0, 0), c["under"]))
+    back.alpha_composite(_tint(_cell_raw(6, 0, 0), c["shirt"]))
     # 腿 + 裤子 + 鞋
-    back.alpha_composite(_tint(_cell(10, 0, 0), c["skin"]))
-    back.alpha_composite(_tint(_cell(11, 0, 0), c["pants"]))
-    back.alpha_composite(_tint(_cell(12, 0, 0), c["shoes"]))
+    back.alpha_composite(_tint(_cell_raw(10, 0, 0), c["skin"]))
+    back.alpha_composite(_tint(_cell_raw(11, 0, 0), c["pants"]))
+    back.alpha_composite(_tint(_cell_raw(12, 0, 0), c["shoes"]))
     # 向导皮肤的头（头发+脸）
-    head = _head()
+    head = _guide_head()
     if head is not None:
         back.alpha_composite(head, (0, 0))
     # 前臂皮肤 + 袖子（原版帧格 row=0）
     arm = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
-    arm.alpha_composite(_tint(_cell(7, pose_col, 0), c["skin"]))
-    arm.alpha_composite(_tint(_cell(8, pose_col, 0), c["under"]))
+    arm.alpha_composite(_tint(_cell_raw(7, pose_col, 0), c["skin"]))
+    arm.alpha_composite(_tint(_cell_raw(8, pose_col, 0), c["under"]))
     return back, arm
 
 
-def base_frame(pose_col: int) -> Image.Image | None:
-    """用向导配色 + 原版玩家分层合成一帧 40x56（未经过其它皮肤调色）。
+def base_layers(pose_col: int, appearance=None) -> tuple[Image.Image, Image.Image] | None:
+    """返回 (身体+头+前发, 前臂) 两层 40x56。
 
-    pose_col：3 抬手 / 4 身前 / 5 落下（持握）。
+    原版 `DrawPlayer_28_ArmOverItemComposite` 是「前臂压在道具上面」：
+    工具/钓竿/弓要夹在身体与这条前臂之间，手才会握住柄而不是被柄盖住。
+    appearance 为空时看 character.current()：保存过自定义外观就按完整玩家
+    分层（含发型/换色），否则走旧内置皮肤（向导头）。
     """
-    got = base_layers(pose_col)
+    if not available():
+        return None
+    if appearance is None:
+        cur = character.current()
+        if getattr(cur, "custom", False):
+            appearance = cur
+    if appearance is not None:
+        got = compose_custom_layers(appearance, body_row=6,
+                                    front_col=pose_col, front_row=0,
+                                    back_col=pose_col, back_row=2)
+        if got is not None:
+            return got
+    return _base_layers_guide(pose_col)
+
+
+def base_frame(pose_col: int, appearance=None) -> Image.Image | None:
+    """合成一帧 40x56（未经过其它皮肤调色）。pose_col：3 抬手 / 4 身前 / 5 落下。"""
+    got = base_layers(pose_col, appearance)
     if got is None:
         return None
     back, arm = got
@@ -158,7 +429,7 @@ def hand_pixel(pose_col: int) -> tuple[float, float] | None:
     """
     if not available():
         return None
-    arm = _cell(7, pose_col, 0)
+    arm = _cell_raw(7, pose_col, 0)
     bb = arm.getbbox()
     if not bb:
         return None

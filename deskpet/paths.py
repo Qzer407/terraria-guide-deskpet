@@ -45,6 +45,10 @@ ITEMS = os.path.join(ASSETS, "items")
 GUIDE_SHEET = os.path.join(CHARACTERS, "guide", "guide_sheet.png")
 # 原版玩家分层（Player_0_*.png 灰度遮罩）：玩家逻辑的工具/挥臂姿态从这里合成
 PLAYER_DIR = os.path.join(CHARACTERS, "player")
+# 原版发型遮罩（Player_Hair_1..227.png）、衣服体型变体（Player_n_l.png）、创建角色 UI 贴图
+PLAYER_HAIR_DIR = os.path.join(PLAYER_DIR, "hair")
+PLAYER_VARIANT_DIR = os.path.join(PLAYER_DIR, "variants")
+PLAYER_UI_DIR = os.path.join(PLAYER_DIR, "creation_ui")
 # 兔子：30x28 一帧、横排 7 帧（原版 Bunny 的跑跳循环，从 wiki 的动画图切出来）
 BUNNY_SHEET = os.path.join(CHARACTERS, "bunny", "bunny_sheet.png")
 GUIDE_SVG = os.path.join(CHARACTERS, "guide", "guide.svg")
