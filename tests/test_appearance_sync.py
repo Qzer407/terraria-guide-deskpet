@@ -40,6 +40,7 @@ def main():
             draft.name = "测试玩家"
             p.apply_character(draft)
             pump(p, 0.2)
+            check("保存角色后回到玩家形态", p.form == "ash", p.form)
             p.switch_form("snow", announce=False)
             check("切霜色不丢发型", p.character.hair == 12, str(p.character.hair))
             check("切霜色不丢体型", p.character.skin_variant == 4, str(p.character.skin_variant))

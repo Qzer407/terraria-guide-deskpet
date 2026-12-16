@@ -1428,6 +1428,10 @@ class DeskPet:
         self.character = ch.copy().sanitize()
         self.character.custom = True
         character.set_current(self.character)
+        # 保存角色后回到「玩家」内置形态；否则在文件夹皮肤下自定义分层不会被启用。
+        self.form = "ash"
+        if hasattr(self, "form_var"):
+            self.form_var.set("ash")
         pet_art.invalidate_appearance()
         self.clips.clear()
         if self.sprite_item is not None:
