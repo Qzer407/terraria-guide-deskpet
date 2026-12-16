@@ -127,6 +127,9 @@ class Character:
     custom: bool = False
     # 原版角色名（UIVirtualKeyboard / Click_Naming）：最多 20 字符，保存时 trim
     name: str = ""
+    # 原版 PlayerVoiceID.VariantOrder 与音调；桌宠音效暂未消费，先随角色存档
+    voice_variant: int = 1
+    voice_pitch: float = 0.0
 
     @classmethod
     def default(cls, form: str = "ash", custom: bool = False) -> "Character":
@@ -136,7 +139,8 @@ class Character:
 
     def copy(self) -> "Character":
         return Character(self.hair, self.skin_variant, self.male,
-                         dict(self.colors), self.custom, self.name)
+                         dict(self.colors), self.custom, self.name,
+                         self.voice_variant, self.voice_pitch)
 
     def sanitize(self) -> "Character":
         self.hair = max(0, min(MAX_HAIR, int(self.hair)))
@@ -149,6 +153,13 @@ class Character:
         self.colors = cols
         self.custom = bool(self.custom)
         self.name = str(getattr(self, "name", "") or "").strip()[:20]
+        self.voice_variant = int(self.voice_variant)
+        if self.voice_variant not in (1, 2, 3):
+            self.voice_variant = 1
+        try:
+            self.voice_pitch = max(-1.0, min(1.0, float(self.voice_pitch)))
+        except Exception:
+            self.voice_pitch = 0.0
         return self
 
     def to_dict(self) -> dict:
@@ -159,6 +170,8 @@ class Character:
             "colors": {k: [int(x) for x in self.colors[k]] for k in COLOR_KEYS},
             "custom": bool(self.custom),
             "name": str(self.name),
+            "voice_variant": int(self.voice_variant),
+            "voice_pitch": float(self.voice_pitch),
         }
 
     @classmethod
@@ -181,6 +194,8 @@ class Character:
             ch.name = str(data.get("name", "") or "")
         except Exception:
             ch.name = ""
+        ch.voice_variant = int(data.get("voice_variant", 1))
+        ch.voice_pitch = float(data.get("voice_pitch", 0.0))
         ch = ch.sanitize()
         # 原版没有独立性别存档：Male 由 skinVariant 派生
         ch.male = is_male_variant(ch.skin_variant)

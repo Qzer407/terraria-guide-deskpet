@@ -153,6 +153,19 @@ def _appearance_tag():
             tuple(tuple(ap.colors[k]) for k in character.COLOR_KEYS))
 
 
+def invalidate_appearance() -> None:
+    """换角色外观后清掉所有外观相关缓存。
+
+    `_RIGS/_RIG_LAYERS` 的 key 已带外观 tag，这里一并清掉更稳；
+    睡觉帧、拳头/嘴部锚点历史上是全局单例缓存，不清会沿用上一版外观。
+    """
+    _RIGS.clear()
+    _RIG_LAYERS.clear()
+    _SLEEP_FRAMES.clear()
+    _HANDS.clear()
+    _MOUTHS.clear()
+
+
 def _frame_source(index: int, form: str = "ash"):
     """返回 (原图, 素材是否原本朝右)。
 
@@ -761,22 +774,24 @@ EYE_BOX = (18, 20, 19, 23)
 def sleeping_frame(form: str = "ash", closed: bool = True) -> Image.Image:
     """睡觉躺着用的那一帧。`closed=False` 就是睁着眼（刚躺下、还没睡着）。
 
-    原版睡觉时眼睛是闭着的（wiki《床》：入睡由眼睛闭上表明），但向导精灵表
-    26 帧里没有闭眼帧，所以就地改一只：把固定眼框盒填成脸部肤色，底行压一条
-    眼眶深色，缩到桌宠尺寸就是一条闭上的眼缝。
-
-    眼框位置写死、不按「亮白像素」动态扩框：霜色配色被提亮去饱和后，浅色皮肤
-    也会满足亮白阈值，动态框会从 8 像素扩成 80 多像素、把整片脸填成灰方块。
+    自定义玩家走原版 Player_*_15 眼皮层第 2 行（闭眼）；旧向导帧表没有闭眼层，
+    仍在固定眼框盒填肤色并压一条深色眼缝。
     """
-    got = _SLEEP_FRAMES.get((form, bool(closed)))
+    custom = _custom_active(form)
+    key = (form, bool(closed), _appearance_tag() if custom else None)
+    got = _SLEEP_FRAMES.get(key)
     if got is not None:
         return got
     im = frame(0, form).copy()
-    # 自定义外观的 Player_0 分层原生朝右；render_lie 的旋转/闭眼框按朝左素材写，
-    # 先翻成朝左再处理，否则自定义玩家上床会头脚/鼻子方向反掉，闭眼也画到后脑。
-    if _custom_active(form):
+    if custom:
+        if closed:
+            lid = player_rig.eyelid_frame(character.current().skin_variant, 2,
+                                          tuple(character.current().colors["skin_color"]))
+            if lid is not None:
+                im.alpha_composite(lid)
+        # 自定义外观的 Player_0 分层原生朝右；render_lie 的旋转按朝左素材写，先翻成朝左。
         im = im.transpose(Image.FLIP_LEFT_RIGHT)
-    if closed:
+    elif closed:
         px = im.load()
         w, h = im.size
         x0, y0, x1, y1 = EYE_BOX
@@ -793,7 +808,7 @@ def sleeping_frame(form: str = "ash", closed: bool = True) -> Image.Image:
                 px[x, y] = skin
         for x in range(x0, x1 + 1):
             px[x, y1] = lid
-    _SLEEP_FRAMES[(form, bool(closed))] = im
+    _SLEEP_FRAMES[key] = im
     return im
 
 
@@ -892,23 +907,44 @@ def loot_image(kind: str, size: int) -> Image.Image:
     return im
 
 
-_HANDS: dict[int, tuple[float, float]] = {}
+_HANDS: dict[tuple, tuple[float, float]] = {}
+
+
+def _rig_hand_canvas(pose_col: int) -> tuple[float, float] | None:
+    """把玩家前臂层的手端本地坐标换算成立绘正方形归一化坐标。"""
+    hp = player_rig.hand_pixel(int(pose_col))
+    if hp is None:
+        return None
+    size = MEASURE
+    body_h = size * 0.875
+    k = body_h / FH
+    w = FW * k
+    x0 = (size - w) // 2
+    h = FH * k
+    foot = int(round(2.0 * size / BASE))
+    y_top = size - h + foot
+    return ((x0 + hp[0] * FW * k) / size, (y_top + hp[1] * FH * k) / size)
 
 
 def hand_tip(frame: int) -> tuple[float, float]:
     """拳头位置（归一化 0-1，按立绘正方形边长算）。
 
-    按肤色像素找：头发、衣服、袖子都不是肤色，脸是（所以把 y < 0.36 的头
-    截掉），剩下的最靠外的肤色团就是伸出手的那只拳头。
-    伸手帧 24/23/22 分别停在腰侧、胸口、下巴边，正好是一路抬到嘴前。
-
-    注意：自动找的是「最靠外的肤色团」，那是拳头没错，但有时它已经贴到身体
-    外缘（帧 22 就是），拿它当弓心会让弓弧切到脸 —— 这类帧在 HAND_OVERRIDE 里手工标。
+    自定义玩家优先取原版前臂层手端；旧向导皮肤没有分层手位，再按肤色像素质心找。
     """
-    if frame in HAND_OVERRIDE:
+    custom = _custom_active("ash")
+    if not custom and frame in HAND_OVERRIDE:
         return HAND_OVERRIDE[frame]
-    if frame in _HANDS:
-        return _HANDS[frame]
+    tag = _appearance_tag() if custom else None
+    key = (int(frame), tag)
+    if key in _HANDS:
+        return _HANDS[key]
+
+    if custom:
+        rig_hand = _rig_hand_canvas(player_rig.BOW_POSE)
+        if rig_hand is not None:
+            _HANDS[key] = rig_hand
+            return rig_hand
+
     im = render("ash", frame, size=MEASURE).convert("RGBA")
     px = im.load()
 
@@ -919,18 +955,19 @@ def hand_tip(frame: int) -> tuple[float, float]:
     top = int(MEASURE * 0.36)
     pts = [(x, y) for y in range(top, MEASURE) for x in range(MEASURE) if skin(px[x, y])]
     if not pts:
-        _HANDS[frame] = (0.27, 0.62)
-        return _HANDS[frame]
+        _HANDS[key] = (0.27, 0.62)
+        return _HANDS[key]
     pts.sort()
     x0, y0 = pts[0]
     blob = [(x, y) for x, y in pts if abs(x - x0) < 26 and abs(y - y0) < 26]
     cx = sum(p[0] for p in blob) / len(blob)
     cy = sum(p[1] for p in blob) / len(blob)
-    _HANDS[frame] = (cx / float(MEASURE), cy / float(MEASURE))
-    return _HANDS[frame]
+    _HANDS[key] = (cx / float(MEASURE), cy / float(MEASURE))
+    return _HANDS[key]
 
 
-_MOUTH: tuple[float, float] | None = None
+_MOUTHS: dict[tuple, tuple[float, float]] = {}
+
 
 def mouth_point() -> tuple[float, float]:
     """嘴的位置（归一化 0-1，按立绘正方形边长算）。
@@ -938,23 +975,26 @@ def mouth_point() -> tuple[float, float]:
     张嘴帧 19 与闭嘴帧 0 只差嘴巴那一小块，把两张图做差分取变化像素的质心，
     就是嘴。不用「暗红像素质心」——那会把帽檐、围巾一起算进去，偏到眼睛上。
     """
-    global _MOUTH
-    if _MOUTH is None:
-        closed = render("ash", 0, size=MEASURE).convert("RGB")
-        opened = render("ash", 19, size=MEASURE).convert("RGB")
-        pc, po = closed.load(), opened.load()
-        xs, ys = [], []
-        for y in range(MEASURE):
-            for x in range(MEASURE):
-                c, o = pc[x, y], po[x, y]
-                if abs(c[0] - o[0]) + abs(c[1] - o[1]) + abs(c[2] - o[2]) > 36:
-                    xs.append(x)
-                    ys.append(y)
-        if xs:
-            _MOUTH = (sum(xs) / len(xs) / float(MEASURE), sum(ys) / len(ys) / float(MEASURE))
-        else:
-            _MOUTH = (0.435, 0.548)
-    return _MOUTH
+    custom = _custom_active("ash")
+    key = _appearance_tag() if custom else None
+    if key in _MOUTHS:
+        return _MOUTHS[key]
+    closed = render("ash", 0, size=MEASURE).convert("RGB")
+    opened = render("ash", 19, size=MEASURE).convert("RGB")
+    pc, po = closed.load(), opened.load()
+    xs, ys = [], []
+    for y in range(MEASURE):
+        for x in range(MEASURE):
+            c, o = pc[x, y], po[x, y]
+            if abs(c[0] - o[0]) + abs(c[1] - o[1]) + abs(c[2] - o[2]) > 36:
+                xs.append(x)
+                ys.append(y)
+    if xs:
+        _MOUTHS[key] = (sum(xs) / len(xs) / float(MEASURE),
+                        sum(ys) / len(ys) / float(MEASURE))
+    else:
+        _MOUTHS[key] = (0.435, 0.548)
+    return _MOUTHS[key]
 
 
 

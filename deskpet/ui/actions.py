@@ -17,7 +17,6 @@ from PIL import ImageTk
 from tkinter import messagebox
 
 import deskpet.art as pet_art
-import deskpet.character as character
 import deskpet.world as world
 from deskpet import store
 from deskpet.paths import APP_NAME, AUTOSTART_VBS, CONFIG_PATH
@@ -193,15 +192,17 @@ def wake(pet, reason=""):
 
 
 def switch_form(pet, key: str, announce: bool = True):
-    """换皮肤：向导/霜色/赤岩三款内置皮肤 + assets/skins 下的自定义皮肤。"""
+    """换皮肤：玩家/霜色/赤岩三款内置皮肤 + assets/skins 下的自定义皮肤。
+
+    保存过的角色外观（发型/肤色/衣服/体型/名字）不随皮肤切换被清掉；旧做法在选
+    内置皮肤时重置 Character，会把面板里创建好的玩家外观覆盖成默认预设。
+    """
     if key == pet.form or not pet_art.form_ok(key):
         return
     pet.form = key
     pet.form_var.set(key)
-    # 内置皮肤是一套完整外观预设：切过来就恢复该皮肤的初始配色/发型（退出自定义外观）
-    if key in pet_art.FORMS:
-        pet.character = character.Character.default(key, custom=False)
-        character.set_current(pet.character)
+    # 外观缓存随皮肤切换失效；内置皮肤下是否套自定义外观由 art._custom_active 判断。
+    pet_art.invalidate_appearance()
     pet.clips.clear()
     pet.sprite_item and pet.canvas.delete(pet.sprite_item)
     pet.sprite_item = None

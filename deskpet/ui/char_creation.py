@@ -449,8 +449,8 @@ class CharacterCreatorPanel:
         self.info_difficulty = 0
         self.anim_row = 6
         # 原版：男性默认语音类型 1（CornflowerBlue），女性默认 2（HotPink）
-        self.voice_variant = 1 if self.draft.male else 2
-        self.pitch_pos = 0.5          # 原版 _pitchAmount=0 → 滑块位置 0.5
+        self.voice_variant = int(getattr(base, "voice_variant", 1) or 1)
+        self.pitch_pos = 0.5 + float(getattr(base, "voice_pitch", 0.0)) / 2.0
         self.armor_preview = 0        # 套装预览选择（仅记录状态）
         self.voice_play_count = 0
         self.mouse_xy = (0.0, 0.0)
@@ -600,6 +600,8 @@ class CharacterCreatorPanel:
         draft = self.draft.copy().sanitize()
         draft.custom = True
         draft.name = str(getattr(self, "player_name", "") or "").strip()[:20]
+        draft.voice_variant = int(self.voice_variant)
+        draft.voice_pitch = round((self.pitch_pos - 0.5) * 2.0, 4)
         try:
             self.pet.apply_character(draft)
         finally:

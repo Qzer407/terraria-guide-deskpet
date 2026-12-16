@@ -478,6 +478,23 @@ def base_frame(pose_col: int, appearance=None) -> Image.Image | None:
     return out
 
 
+def eyelid_frame(variant: int = 0, frame: int = 2,
+                 skin_rgb: tuple[int, int, int] | None = None) -> Image.Image | None:
+    """原版 Player_*_15 眼皮层（1 列 3 行，40x56）。
+
+    PlayerDrawLayers.DrawPlayer_21_Head_TheFace_Eyelid 用 EyeFrameToShow 选行；
+    0 为空、1 是半眨、2 是闭眼。睡觉闭眼取第 2 行，颜色按原版 colorHead 叠肤色。
+    """
+    im = _load_layer(15, variant)
+    if im is None:
+        return None
+    frame = max(0, min(2, int(frame)))
+    got = im.crop((0, frame * FH, FW, (frame + 1) * FH))
+    if skin_rgb is not None:
+        got = _tint(got, skin_rgb)
+    return got
+
+
 def hand_pixel(pose_col: int) -> tuple[float, float] | None:
     """前臂 col 对应的手（拳头）在 40x56 帧里的像素中心，0~1 归一化。
 

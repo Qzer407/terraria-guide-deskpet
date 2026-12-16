@@ -42,6 +42,7 @@ CASES = [
     ("钓鱼/挖矿/昼夜", "test_work.py"),
     ("音效", "test_sfx.py"),
     ("玩家骨架与皮肤", "test_player_rig.py"),
+    ("角色外观同步", "test_appearance_sync.py"),
     ("角色外观面板", "test_character_creator.py"),
 ]
 

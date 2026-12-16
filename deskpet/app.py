@@ -1428,6 +1428,7 @@ class DeskPet:
         self.character = ch.copy().sanitize()
         self.character.custom = True
         character.set_current(self.character)
+        pet_art.invalidate_appearance()
         self.clips.clear()
         if self.sprite_item is not None:
             self.canvas.delete(self.sprite_item)
