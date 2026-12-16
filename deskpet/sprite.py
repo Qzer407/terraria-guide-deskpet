@@ -31,14 +31,9 @@ def pose_none(i, n):
 
 
 def pose_sleep(i, n):
-    # 躺床上睡：整张图（床 + 人）由 art.render_lie 烘，这里只给呼吸的上下 1px
-    ph = 2 * math.pi * i / n
-    return dict(lie=True, breath=-0.8 * math.sin(ph))
-
-
-# 躺下多久之后才闭眼（秒）。刚躺下先睁着眼，隔一会儿眼皮才合上 —— 直接闭眼
-# 看着像「一沾床就断电」，没有入睡的过程。
-SLEEP_EYES = 1.6
+    # 原版床内玩家：整身保持站立帧、由 PlayerSleepingHelper 旋转 ±90°并平移到
+    # 床锚点，不上下呼吸缩放；眼皮由 PlayerEyeHelper.InBed 的 60/120 tick 驱动。
+    return dict(lie=True)
 
 
 def pose_curl(i, n):

@@ -24,19 +24,9 @@ from PIL import Image, ImageTk
 import deskpet.art as pet_art
 import deskpet.paths as pet_paths
 
-# ---- 睡觉时头顶那个 Zzz 的贴图参数 ----
-# 水平：负数往床头/左，正数往床尾/右。0 = 图标中心压在脑袋中线上。
-ZZZ_DX_DEFAULT = 0.0
-# 垂直：正数往下压（游戏像素），让图标贴着/轻压头顶，而不是浮着一条缝。
-ZZZ_SINK_DEFAULT = 5.0
-ZZZ_SINK = ZZZ_SINK_DEFAULT
-# 闭眼之后安静这么久才冒出来（秒）。**必须大于 sprite.SLEEP_EYES(1.6)**：
-# 那是睁眼→闭眼的时刻，等于 1.6 的话就成了「一闭眼 Zzz 就跳出来」，
-# 这里再多等 1.2 秒，看着才是睡沉了才飘出来。
-ZZZ_DELAY = 2.8
-# 上下浮动的角频率（rad/s）：3.0 → 周期约 2.1 秒（原来 1.2 → 5.2 秒，几乎看不出在动）
-ZZZ_BOB_HZ = 3.0
-
+# 原版 PC 1.4.5.8 源码里 Sleeping Icon(ItemID 5013)只作为床的鼠标悬停光标
+# （Player.cs: cursorItemIconID = 5013），不悬浮在床内玩家头顶；因此桌宠睡觉时
+# 不再绘制头顶 Zzz，也不再做上下浮动。
 
 def sparks(pet, n=10):
     """换配色时从脚下升起的光点。"""
@@ -188,59 +178,12 @@ def _sleep_image(width: int) -> Image.Image:
     return im
 
 
-def zzz(pet):
-    """睡着时脑袋正上方挂原版的 Zzz 图标。
-
-    原版只有一个图标（Sleeping Icon，32x18），是床头上方的两格宽；
-    它不是一串各自变大的字母，也不跟着呼吸变形。桌宠窗口里按原版
-    「半张床」挂会压过脑袋，这里取 1/3 张床、保留 32:18 的比例和像素边，
-    浮在脑袋上方一像素、轻轻上下浮 1 像素，醒来就收掉。
-    """
-    for p in getattr(pet, "particles", []):
-        if p.get("sleep_icon"):
-            return
-    w, h = pet._win_size()
-    m = pet_art.lie_metrics(w)
-    # 原版 Sleeping Icon 是 32x18（斜排三个 Z）。原来按「半个床宽」放大到 40 像素，
-    # 结果整个压在枕头那一头、左边贴着窗口边，看着跟脑袋不是一伙的；缩到床宽 40%
-    # （约 32 像素）正好跟头的宽度相当，贴着头顶挂。
-    width = max(10, int(round(m["bed_w"] * 40 / 100.0)))
-    img = _sleep_image(width)
-    photo = ImageTk.PhotoImage(pet._to_photo(img))
-    # 水平位置对「头」而不对「整张床」：床头 + 帧顶透明边 + 半个头，图标的中心就压在
-    # 脑袋正上方（以前额外又往右推了 2 个游戏像素，等于挂到了肩膀上空）。
-    dx = ZZZ_DX_DEFAULT
-    head_cx = (w * 0.5 - m["bed_w"] * 0.5 + m["head_pad"] + m["head_len"] * 0.5
-               + dx * m["unit"])
-    sink = ZZZ_SINK
-    # 正数往下压：让图标底边贴着（甚至轻压）头顶，而不是浮在上方留一条缝
-    y = (h - m["surface"] - m["body_t"] - img.height / 2.0 - m["unit"]
-         + sink * m["unit"])
-    item = pet.canvas.create_image(head_cx, y, image=photo, anchor="center")
-    pet.particles.append({
-        "item": item, "photo": photo, "x": head_cx, "y": y,
-        "vx": 0.0, "vy": 0.0, "g": 0.0,
-        "life": 1e9, "decay": 0.0, "sleep_icon": True,
-        "born": time.time(), "ph": random.uniform(0, math.tau),
-    })
-
-
 def step(pet, dt):
     """推进一帧：活着的挪位置、到期的从画布上删掉。"""
     alive = []
     k = dt * 25.0          # 旧速度是按 40ms 一帧写的
     now = time.time()
     for p in pet.particles:
-        if p.get("sleep_icon"):
-            # 醒来的那一帧就收掉，不留在头顶
-            if pet.mode != "sleep":
-                pet.canvas.delete(p["item"])
-                continue
-            age = now - p["born"]
-            bob = math.sin(p["ph"] + age * ZZZ_BOB_HZ) * 0.27 * pet.k
-            pet.canvas.coords(p["item"], p["x"], p["y"] + bob)
-            alive.append(p)
-            continue
         p["life"] -= dt * p.get("decay", 0.55)
         if p["life"] <= 0:
             pet.canvas.delete(p["item"])
