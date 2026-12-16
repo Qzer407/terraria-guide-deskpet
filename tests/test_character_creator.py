@@ -118,8 +118,12 @@ def main():
 
     panel_img = cc.make_panel(500, 230)
     check("UIPanel 尺寸", panel_img.size == (500, 230))
-    check("UIPanel 中心是 (33,43,79)*0.8 不透明", panel_img.getpixel((250, 115)) ==
-          (33, 43, 79, 204), str(panel_img.getpixel((250, 115))))
+    check("UIPanel 默认中心是 (63,82,151)*0.7", panel_img.getpixel((250, 115)) ==
+          (44, 57, 105, 178), str(panel_img.getpixel((250, 115))))
+    main_img = cc.make_panel(500, 230, bg_rgb=cc.MAIN_PANEL_RGB,
+                             bg_alpha=cc.MAIN_PANEL_ALPHA)
+    check("主面板中心是 (33,43,79)*0.8", main_img.getpixel((250, 115)) ==
+          (26, 34, 63, 204), str(main_img.getpixel((250, 115))))
     check("UIPanel 四角圆角透明", panel_img.getpixel((0, 0))[3] == 0)
     check("UIPanel 有明显的黑色边框", panel_img.getpixel((250, 0))[3] > 0 and
           panel_img.getpixel((250, 0))[:3] == (0, 0, 0),
@@ -129,6 +133,7 @@ def main():
         def __init__(self):
             pass
     g = Geo()
+    g.scroll_y = 0.0
     g.hair_styles = ch.available_hair_styles()
     rects = [g.category_rect(i) for i in range(10)]
     check("10 个分类按钮 44x44、步距 48",
@@ -144,6 +149,35 @@ def main():
               for i in range(len(hstyles))))
     check("发型内容高度 = 48*ceil(n/10)",
           g.hair_content_height() == 48 * ((len(hstyles) + 9) // 10))
+    check("UIList 可见区是 (5,143,472,151)",
+          g.hair_view() == (5, 143, 472, 151), str(g.hair_view()))
+    check("发型按钮首格 (15,148,44,44)",
+          g.hair_button_rect(0) == (15, 148, 44, 44), str(g.hair_button_rect(0)))
+    check("滚动条元素/内区/手柄几何按原版",
+          g.hair_scrollbar_rect() == (475, 153, 20, 127) and
+          g.hair_scrollbar_inner_rect() == (475, 158, 20, 117) and
+          g.hair_handle_rect()[0] == 475 and g.hair_handle_rect()[1] == 155,
+          "%s %s %s" % (g.hair_scrollbar_rect(), g.hair_scrollbar_inner_rect(),
+                        g.hair_handle_rect()))
+    check("滑块条框/命中框/HEX/小按钮按原版坐标",
+          g.slider_bar_rect(0) == (162, 160, 178, 16) and
+          g.slider_hit_rect(0) == (165, 164, 174, 8) and
+          g.hex_rect() == (260, 263, 100, 32) and
+          g.small_rect(0) == (140, 263, 32, 32))
+    check("信息页名字/难度/描述几何按原版",
+          g.info_name_rect() == (10, 137, 480, 40) and
+          g.info_desc_rect() == (206, 187, 280, 107) and
+          g.info_difficulty_rect(3) == (10, 187, 188, 26) and
+          g.info_difficulty_rect(0) == (10, 213, 188, 26) and
+          g.info_difficulty_rect(1) == (10, 240, 188, 26) and
+          g.info_difficulty_rect(2) == (10, 267, 188, 26))
+    check("原版滑块/滚动条贴图已就位",
+          cc.ui_tex("colorbar.png").size == (178, 16) and
+          cc.ui_tex("colorblip.png").size == (2, 8) and
+          cc.ui_tex("colorslider.png").size == (11, 25) and
+          cc.ui_tex("slider_highlight.png").size == (178, 16) and
+          cc.ui_tex("scrollbar.png").size == (20, 16) and
+          cc.ui_tex("scrollbarinner.png").size == (20, 16))
     check("底部两个 240x50 按钮", g.bottom_rect(0) == (0, cc.BOTTOM_Y, 240, 50) and
           g.bottom_rect(1) == (260, cc.BOTTOM_Y, 240, 50))
 
@@ -180,6 +214,13 @@ def main():
         check("面板窗口 500x412", panel.win.winfo_width() == 500 and
               panel.win.winfo_height() == 412,
               "%sx%s" % (panel.win.winfo_width(), panel.win.winfo_height()))
+        # 信息页：点难度按钮切换描述
+        dx, dy, dw, dh = panel.info_difficulty_rect(1)
+        click(panel, dx + dw / 2, dy + dh / 2)
+        check("信息页点难度按钮", panel.info_difficulty == 1, str(panel.info_difficulty))
+        dx, dy, dw, dh = panel.info_difficulty_rect(0)
+        click(panel, dx + dw / 2, dy + dh / 2)
+        check("信息页点回经典难度", panel.info_difficulty == 0)
         # 点发型分类 → 选第 2 个发型（非默认）
         x, y, w, h = panel.category_rect(cc.CAT_HAIR)
         click(panel, x + w / 2, y + h / 2)
@@ -189,14 +230,28 @@ def main():
         click(panel, bx + bw / 2, by + bh / 2)
         check("点击发型按钮改发型", panel.draft.hair == panel.hair_styles[target_i],
               "%s vs %s" % (panel.draft.hair, panel.hair_styles[target_i]))
+        head = panel._head_icon(1)
+        check("发型头图标原尺寸 40x56 第 0 帧", head.size == (40, 56),
+              str(head.size))
         # 滚轮翻页
         ev = type("E", (), {"delta": -120})()
         panel._on_wheel(ev)
         check("滚轮翻页", panel.scroll_y == 48.0, str(panel.scroll_y))
+        # 拖动滚动条手柄（原版 UIScrollbar）
+        hx, hy, hw, hh = panel.hair_handle_rect()
+        click(panel, hx + hw / 2, hy + hh / 2)
+        check("按住滚动条手柄", panel.drag_scroll is True)
+        panel._drag_scroll_to(200.0)
+        check("拖动滚动条改变内容位置", panel.scroll_y > 48.0, str(panel.scroll_y))
+        panel._on_release(None)
         # 颜色页：点发色分类 → 拖 H 滑块 → 粘贴 00FF00
         x, y, w, h = panel.category_rect(cc.CAT_HAIRCOLOR)
         click(panel, x + w / 2, y + h / 2)
         check("点击分类切到发色页", panel.page == cc.CAT_HAIRCOLOR)
+        simg = panel._slider_image(0)
+        colors = {simg.getpixel((x, 20))[:3] for x in range(30, 190, 20)}
+        check("滑块用原版 ColorBar+ColorBlip 渐变", simg.size == (210, 34) and
+              len(colors) >= 4, str(len(colors)))
         sx, sy, sw, sh = panel.slider_rect(0)
         click(panel, sx + sw / 2, sy + sh / 2)
         check("拖动/点击滑块改发色", panel.draft.colors["hair_color"] != (215, 90, 55),

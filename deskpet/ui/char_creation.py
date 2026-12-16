@@ -1,20 +1,29 @@
 # -*- coding: utf-8 -*-
 """原版「创建角色」外观面板（换发型 / 肤色 / 衣服颜色 / 衣服体型）。
 
-布局与素材全部照《泰拉瑞亚》1.4.5.8 的 UICharacterCreation：
-    * 外层 500x380+4，主面板 UIPanel 高 230、背景 (33,43,79)*0.8、黑边
-      （PanelBackground/PanelBorder 九宫格，corner=12、bar=4）。
-    * 面板内顶部 10 个 44x44 分类按钮（x=10+id*48、Top=4）：
-      0 角色信息 / 1 衣服体型 / 2 发型 / 3 发色 / 4 眼睛 / 5 肤色 /
-      6 上衣 / 7 内衬 / 8 裤子 / 9 鞋子。
-    * 中间内容容器：Top=面板顶+50+6，高 = 面板高-70 = 160，PaddingTop=3。
-    * 角色预览：80x80 居上，Top=面板顶-70，缩放 1.5，循环行走帧 6..19。
-    * 发型页：10 列 x 44x44 按钮，步距 46/48，滚轮+右侧滚动条。
-    * 颜色页：220x158 居中，内 220x104 面板装 3 条 HSL 渐变滑块
-      （ScaledHslToRgb = hslToRgb(h, s, l*0.85+0.15)）；
-      右下 100x32 HEX 显示，左下 Copy/Paste/Randomize 32x32 按钮。
-    * 衣服页：10 个 44x80 体型按钮（i*46 + i<5?11:29）。
-    * 底部两个 240x50 按钮（取消 / 保存）。
+布局、配色与素材严格照《泰拉瑞亚》1.4.5.8 的 UICharacterCreation：
+    * 所有 UI 图形均来自 assets/characters/player/creation_ui 的原版贴图，
+      不使用任何算法自绘的渐变条/滑块/滚动条/色卡/面板：
+      - 主面板 UIPanel：PanelBackground/PanelBorder 九宫格，
+        BackgroundColor=(33,43,79)*0.8f；默认 UIPanel=(63,82,151)*0.7f。
+      - HSL 滑块：ColorBar + 167 个 ColorBlip 步进叠加 + ColorHighlight
+        + ColorSlider，按 UIColoredSlider.DrawValueBar 坐标绘制。
+      - 发型滚动条：Scrollbar / ScrollbarInner 的 DrawBar 九宫格。
+      - 信息页：UICharacterNameButton + 4 个 UIDifficultyButton
+        （PanelGrayscale 着色）+ CategoryPanelHighlight 描述区。
+      - 底部按钮：UIPanel 九宫格（默认 (63,82,151)*0.8f / 悬停 (73,94,171)
+        + OurFavoriteColor 边框）。
+    * 布局（逻辑 500x412）：
+      TOP_OUTER=28, PANEL_Y=78, PANEL_H=230；middle inner (0,137,500,157)；
+      10 个 44x44 分类按钮 (10+id*48, 82)；发型 UIList (5,143,472,151)，
+      按钮 (15+col*46, 148+row*48)；滚动条 (475,153,20,127)；
+      HSL 面板 (140,147,220,104)，滑块条框 (162,160+30i,178,16)；
+      HEX (260,263,100,32)，Copy/Paste/Randomize (140+i*40,263,32,32)；
+      底部两个 240x50 按钮 (0/260, 317)。
+    * 发型按钮头部图标：DrawPlayerHead 第 0 帧 40x56 原尺寸、不裁剪不缩放，
+      帧左上 = 按钮中心 + (-21,-19)。
+    * 已知剩余差异：文字仍用系统 Tk 字体（未取得原版中文 DynamicSpriteFont），
+      但字号/描边按 MouseText(16) / DeathText*0.7(28) 近似。
 颜色/头发/体型数据在 deskpet.character；角色分层合成在 deskpet.player_rig。
 """
 from __future__ import annotations
@@ -39,12 +48,32 @@ PANEL_H = 230
 PANEL_W = 500
 CONTENT_Y = PANEL_Y + 56          # 50 顶栏 + 6
 CONTENT_H = 160
+MIDDLE_INNER_Y = CONTENT_Y + 3    # 中间容器 PaddingTop=3
+MIDDLE_INNER_H = CONTENT_H - 3    # 157
 PREVIEW_SCALE = 1.5
 PREVIEW_X = 250
 PREVIEW_TOP = PANEL_Y - 70
 BOTTOM_Y = TOP_OUTER + 289
 BOTTOM_W = 240
 BOTTOM_H = 50
+
+# 原版颜色/贴图常量（XNA Color * f 会同时乘 RGB 与 A）
+OUR_FAVORITE_RGB = (255, 231, 69)          # Main.OurFavoriteColor
+MAIN_PANEL_RGB = (26, 34, 63)              # (33,43,79)*0.8f
+MAIN_PANEL_ALPHA = 204
+DEFAULT_PANEL_RGB = (44, 57, 105)           # (63,82,151)*0.7f（UIPanel 默认底色）
+DEFAULT_PANEL_ALPHA = 178
+BOTTOM_BG_RGB = (50, 65, 120)               # FadedMouseOut: (63,82,151)*0.8f
+BOTTOM_BG_ALPHA = 204
+BOTTOM_HOVER_RGB = (73, 94, 171)           # new Color(73,94,171)
+LIGHT_GRAY = (211, 211, 211)               # Color.LightGray
+INFO_DIFF_SPECS = [
+    # (difficulty, 标题, 基础色, 描述, 纵向对齐 0..1)
+    (0, "经典", (0, 255, 255), "经典模式：标准的游戏体验。死亡后你会掉落一部分金币。", 1.0 / 3.0),
+    (1, "专家", (255, 153, 0), "专家模式：敌人更强大，战利品也更丰厚。死亡后你会掉落更多金币。", 2.0 / 3.0),
+    (2, "大师", (255, 38, 25), "大师模式：最艰难的挑战。敌人极其危险，死亡后你会失去所有金币。", 1.0),
+    (3, "旅途", (255, 120, 188), "旅途模式：可在额外的菜单中调整游戏难度，所有物品都可获得。", 0.0),
+]
 
 CATEGORY_NAMES = [
     "角色信息", "衣服体型", "发型", "发色", "眼睛",
@@ -135,11 +164,30 @@ def _resize_piece(piece: Image.Image, w: int, h: int) -> Image.Image:
     return piece.resize((max(1, int(w)), max(1, int(h))), Image.NEAREST)
 
 
-def make_panel(w: int, h: int, bg_rgb=(33, 43, 79), bg_alpha: int = 204,
-               border: bool = True, corner: int = 12, bar: int = 4) -> Image.Image:
+def comp_clip(dst: Image.Image, src: Image.Image, dx: int, dy: int):
+    """把 src 叠加到 dst 的 (dx,dy)，超出边界的部分裁掉（不抛负坐标错误）。"""
+    x0 = max(0, int(dx))
+    y0 = max(0, int(dy))
+    x1 = min(dst.width, int(dx) + src.width)
+    y1 = min(dst.height, int(dy) + src.height)
+    if x1 <= x0 or y1 <= y0:
+        return
+    piece = src.crop((x0 - int(dx), y0 - int(dy),
+                      x1 - int(dx), y1 - int(dy)))
+    dst.alpha_composite(piece, (x0, y0))
+
+
+def mul_color(rgb, alpha: int, factor: float):
+    """XNA Color * float：RGB 与 A 四个通道都乘 factor（截断取整）。"""
+    return tuple(max(0, min(255, int(c * factor))) for c in (*rgb[:3], int(alpha)))
+
+
+def make_panel(w: int, h: int, bg_rgb=DEFAULT_PANEL_RGB, bg_alpha: int = DEFAULT_PANEL_ALPHA,
+               border: bool = True, corner: int = 12, bar: int = 4,
+               border_rgb=(0, 0, 0)) -> Image.Image:
     """UIPanel.DrawPanel 的原样九宫格（中心 stretch、四角 corner、边 bar）。"""
     key = (int(w), int(h), tuple(bg_rgb) if bg_rgb else None, int(bg_alpha),
-           bool(border), int(corner), int(bar))
+           bool(border), int(corner), int(bar), tuple(border_rgb))
     got = _PANEL_CACHE.get(key)
     if got is not None:
         return got
@@ -180,7 +228,7 @@ def make_panel(w: int, h: int, bg_rgb=(33, 43, 79), bg_alpha: int = 204,
     if bg_rgb is not None:
         draw_tex("panelbackground.png", bg_rgb, bg_alpha)
     if border:
-        draw_tex("panelborder.png", (0, 0, 0), 255)
+        draw_tex("panelborder.png", border_rgb, 255)
     if len(_PANEL_CACHE) > 160:
         _PANEL_CACHE.clear()
     _PANEL_CACHE[key] = out
@@ -276,7 +324,10 @@ class CharacterCreatorPanel:
         self.scroll_y = 0.0
         self.hover = None
         self.drag_slider = None
+        self.drag_scroll = False
+        self.drag_scroll_off = 0.0
         self.drag_win = None
+        self.info_difficulty = 0
         self.anim_row = 6
         self.hair_styles = list(character.available_hair_styles())
         self._photos: dict = {}
@@ -363,14 +414,21 @@ class CharacterCreatorPanel:
         return (fam, -max(6, self.S(px)), "bold" if bold else "normal")
 
     def _text(self, x, y, s, px=14, fill="#f4f4f4", anchor="center",
-              bold=False, shadow=True):
+              bold=False, shadow=True, width=None):
+        wrap = {"width": self.S(width)} if width else {}
+        font = self._font(px, bold)
         if shadow:
-            self._items.append(self.canvas.create_text(
-                self.S(x) + max(1, self.S(1)), self.S(y) + max(1, self.S(1)),
-                text=s, font=self._font(px, bold), fill="#101010", anchor=anchor))
+            # 原版 DrawBorderString / DrawBorderStringBig：字形周围纯黑描边
+            r = max(1, self.S(1))
+            sx, sy = self.S(x), self.S(y)
+            for dx, dy in ((-r, 0), (r, 0), (0, -r), (0, r),
+                           (-r, -r), (r, -r), (-r, r), (r, r)):
+                self._items.append(self.canvas.create_text(
+                    sx + dx, sy + dy, text=s, font=font, fill="#000000",
+                    anchor=anchor, **wrap))
         self._items.append(self.canvas.create_text(
-            self.S(x), self.S(y), text=s, font=self._font(px, bold),
-            fill=fill, anchor=anchor))
+            self.S(x), self.S(y), text=s, font=font,
+            fill=fill, anchor=anchor, **wrap))
 
     # ---------------- 状态变化 ----------------
     def _select_page(self, page_id: int):
@@ -434,35 +492,89 @@ class CharacterCreatorPanel:
 
     # ---------------- 几何 ----------------
     def hair_view(self):
-        # 对应 MakeHairstylesMenu：容器 490x160，列表 472x154（x=5..477），padding 4
-        # 可见内容区 = 列表内边距内 x=9..473、y=144..290
-        return (9, 144, 464, 146)
+        # MakeHairstylesMenu：middle inner (0,137,500,157)；发型容器 (5,143,490,157)；
+        # UIList (5,143,472,151)，裁剪区就是 UIList 外尺寸。
+        return (5, 143, 472, 151)
+
+    def hair_list_inner_height(self) -> int:
+        # UIList.SetPadding(4) 后的内高：151 - 8 = 143
+        return 143
 
     def hair_content_height(self) -> int:
         rows = (len(self.hair_styles) + 9) // 10
         return rows * 48
 
     def hair_button_rect(self, i: int):
-        vx, vy, vw, vh = self.hair_view()
+        # innerList (9,147) 内 item 容器；按钮 Left=6+col*46, Top=1+row*48
         x = 15 + (i % 10) * 46
-        y = 145 + (i // 10) * 48
+        y = 148 + (i // 10) * 48
         return (x, y, 44, 44)
+
+    def hair_scrollbar_rect(self):
+        # 发型容器 (5,143,490,157) 内 HAlign=1, Top=10, Width=20, Height=-30+100% = 127
+        return (475, 153, 20, 127)
+
+    def hair_scrollbar_inner_rect(self):
+        # PaddingTop=5, PaddingBottom=5
+        return (475, 158, 20, 117)
+
+    def hair_handle_rect(self):
+        x, y, w, h = self.hair_scrollbar_inner_rect()
+        total = max(1, self.hair_content_height())
+        view = self.hair_list_inner_height()
+        hy = int(y + h * (self.scroll_y / float(total))) - 3
+        hh = int(h * (view / float(total))) + 7
+        return (x, hy, w, hh)
 
     def cloth_rect(self, i: int):
         x = i * 46 + (11 if i < 5 else 29)
-        return (x, CONTENT_Y + 3, 44, 80)
+        return (x, MIDDLE_INNER_Y, 44, 80)
 
     def category_rect(self, cid: int):
         return (10 + cid * 48, PANEL_Y + 4, 44, 44)
 
     def slider_rect(self, which: int):
-        return (140, CONTENT_Y + 13 + 30 * which + 4, 210, 18)
+        # UIColoredSlider 元素 (140, 150+30w, 210)，返回包含滑块手柄的绘制包围盒
+        return (140, 150 + 30 * which, 210, 34)
+
+    def slider_bar_rect(self, which: int):
+        # DrawValueBar 的 ColorBar 条框 (slider_x+22, slider_y+10, 178, 16)
+        return (162, 160 + 30 * which, 178, 16)
+
+    def slider_hit_rect(self, which: int):
+        # val2 = (bar_x+3, bar_y+4, 174, 8)
+        return (165, 164 + 30 * which, 174, 8)
 
     def hex_rect(self):
-        return (260, CONTENT_Y + 13 + 158 - 32, 100, 32)
+        # UIElement x=260, y=middleInner 137+126=263, 100x32
+        return (260, 263, 100, 32)
 
     def small_rect(self, i: int):
-        return (140 + i * 40, CONTENT_Y + 13 + 158 - 32, 32, 32)
+        return (140 + i * 40, 263, 32, 32)
+
+    def info_name_rect(self):
+        # middle inner (0,137,500,157) PaddingLeft/Right=10 → (10,137,480,157)
+        # UICharacterNameButton Height=40
+        return (10, 137, 480, 40)
+
+    def info_difficulty_container_rect(self):
+        # Width=0.4*480-4=188, Height=157-50=107, HAlign=0, VAlign=1
+        return (10, 187, 188, 107)
+
+    def info_difficulty_rect(self, diff: int):
+        x, cy, w, ch = self.info_difficulty_container_rect()
+        valign = 0.0
+        for d, _, _, _, va in INFO_DIFF_SPECS:
+            if d == diff:
+                valign = va
+                break
+        bh = ch / 4.0
+        y = int(cy + (ch - bh) * valign)
+        return (x, y, w, int(bh))
+
+    def info_desc_rect(self):
+        # CategoryPanelHighlight HAlign=1, Left=-4, Width=0.6*480-8=280, Height=107
+        return (206, 187, 280, 107)
 
     def bottom_rect(self, i: int):
         return (i * 260, BOTTOM_Y, BOTTOM_W, BOTTOM_H)
@@ -479,17 +591,31 @@ class CharacterCreatorPanel:
             x, y, w, h = self.category_rect(cid)
             if x <= mx < x + w and y <= my < y + h:
                 return ("cat", cid)
-        if self.page == CAT_CLOTH:
+        if self.page == CAT_INFO:
+            x, y, w, h = self.info_name_rect()
+            if x <= mx < x + w and y <= my < y + h:
+                return ("info_name", None)
+            for diff, _, _, _, _ in INFO_DIFF_SPECS:
+                x, y, w, h = self.info_difficulty_rect(diff)
+                if x <= mx < x + w and y <= my < y + h:
+                    return ("info_diff", diff)
+        elif self.page == CAT_CLOTH:
             for i in range(len(character.CLOTH_STYLES)):
                 x, y, w, h = self.cloth_rect(i)
                 if x <= mx < x + w and y <= my < y + h:
                     return ("cloth", i)
         elif self.page == CAT_HAIR:
+            sx, sy, sw, sh = self.hair_scrollbar_rect()
+            if sx <= mx < sx + sw and sy <= my < sy + sh:
+                hx, hy, hw, hh = self.hair_handle_rect()
+                if hx <= mx < hx + hw and hy <= my < hy + hh:
+                    return ("scroll_handle", None)
+                return ("scroll_track", None)
             vx, vy, vw, vh = self.hair_view()
             if vx <= mx < vx + vw and vy <= my < vy + vh:
                 for i in range(len(self.hair_styles)):
                     x, y, w, h = self.hair_button_rect(i)
-                    y -= int(self.scroll_y)
+                    y -= int(round(self.scroll_y))
                     if y + h <= vy or y >= vy + vh:
                         continue
                     if x <= mx < x + w and y <= my < y + h:
@@ -497,8 +623,8 @@ class CharacterCreatorPanel:
                 return ("hairpad", None)
         elif self.page in COLOR_CAT_KEY:
             for which in range(3):
-                x, y, w, h = self.slider_rect(which)
-                if x - 4 <= mx < x + w + 4 and y - 5 <= my < y + h + 5:
+                x, y, w, h = self.slider_hit_rect(which)
+                if x <= mx < x + w and y <= my < y + h:
                     return ("slider", which)
             for i, name in enumerate(("copy", "paste", "random")):
                 x, y, w, h = self.small_rect(i)
@@ -516,6 +642,9 @@ class CharacterCreatorPanel:
         mx, my = self._mouse(event)
         if self.drag_slider is not None:
             self._drag_slider_to(mx)
+            return
+        if self.drag_scroll:
+            self._drag_scroll_to(my)
             return
         if self.drag_win is not None:
             self._drag_window(event)
@@ -543,6 +672,9 @@ class CharacterCreatorPanel:
                 self.save()
             else:
                 self.cancel()
+        elif kind == "info_diff":
+            self.info_difficulty = int(val)
+            self.redraw()
         elif kind == "hair":
             self.draft.hair = int(self.hair_styles[val])
             self.redraw()
@@ -552,6 +684,20 @@ class CharacterCreatorPanel:
         elif kind == "slider":
             self.drag_slider = val
             self._drag_slider_to(mx)
+        elif kind == "scroll_handle":
+            hx, hy, hw, hh = self.hair_handle_rect()
+            self.drag_scroll = True
+            self.drag_scroll_off = my - hy
+        elif kind == "scroll_track":
+            ix, iy, iw, ih = self.hair_scrollbar_inner_rect()
+            _, _, _, hh = self.hair_handle_rect()
+            total = float(max(1, self.hair_content_height()))
+            max_scroll = max(0.0, total - self.hair_list_inner_height())
+            num = my - iy - (hh >> 1)
+            self.scroll_y = max(0.0, min(max_scroll, num / ih * total))
+            self.drag_scroll = True
+            self.drag_scroll_off = (hh >> 1)
+            self.redraw()
         elif kind == "small":
             if val == "copy":
                 try:
@@ -571,16 +717,24 @@ class CharacterCreatorPanel:
             elif val == "random":
                 self.hsl = [random.random(), random.random(), random.random()]
                 self._apply_hsl()
-        elif kind == "hairpad":
+        elif kind in ("hairpad", "info_name"):
             pass
 
     def _drag_slider_to(self, mx: float):
         which = self.drag_slider
         if which is None:
             return
-        x, y, w, h = self.slider_rect(which)
+        x, y, w, h = self.slider_hit_rect(which)
         self.hsl = set_hsl_component(self.hsl, which, (mx - x) / float(w))
         self._apply_hsl()
+
+    def _drag_scroll_to(self, my: float):
+        ix, iy, iw, ih = self.hair_scrollbar_inner_rect()
+        total = float(max(1, self.hair_content_height()))
+        max_scroll = max(0.0, total - self.hair_list_inner_height())
+        num = my - iy - self.drag_scroll_off
+        self.scroll_y = max(0.0, min(max_scroll, num / ih * total))
+        self.redraw()
 
     def _on_drag(self, event):
         if self._closed:
@@ -588,18 +742,24 @@ class CharacterCreatorPanel:
         if self.drag_slider is not None:
             mx, _ = self._mouse(event)
             self._drag_slider_to(mx)
+        elif self.drag_scroll:
+            _, my = self._mouse(event)
+            self._drag_scroll_to(my)
         elif self.drag_win is not None:
             self._drag_window(event)
 
     def _on_release(self, event):
         self.drag_slider = None
         self.drag_win = None
+        if self.drag_scroll:
+            self.drag_scroll = False
+            self.redraw()
 
     def _on_wheel(self, event):
         if self._closed or self.page != CAT_HAIR:
             return
         delta = -1 if getattr(event, "delta", 0) > 0 else 1
-        max_scroll = max(0, self.hair_content_height() - self.hair_view()[3])
+        max_scroll = max(0, self.hair_content_height() - self.hair_list_inner_height())
         self.scroll_y = max(0.0, min(float(max_scroll), self.scroll_y + delta * 48))
         self.redraw()
 
@@ -691,13 +851,24 @@ class CharacterCreatorPanel:
             return out
         return base
 
+    def _text_width(self, s, px=14, bold=False) -> int:
+        try:
+            import tkinter.font as tkfont
+            f = tkfont.Font(root=self.origin_root, family=self._font(px, bold)[0],
+                            size=self._font(px, bold)[1])
+            return int(f.measure(s) / max(self.scale, 1e-6))
+        except Exception:
+            return int(len(str(s)) * px)
+
     def redraw(self):
         if self._closed:
             return
         self.canvas.delete("all")
         self._items = []
-        # 1) 主面板（含九宫格底色 + 黑边）
-        panel = make_panel(PANEL_W, PANEL_H)
+        # 1) 主面板（UIPanel：原版 PanelBackground/PanelBorder 九宫格，
+        #    BackgroundColor = (33,43,79)*0.8f）
+        panel = make_panel(PANEL_W, PANEL_H, bg_rgb=MAIN_PANEL_RGB,
+                           bg_alpha=MAIN_PANEL_ALPHA, border=True)
         self._blit(("panel", PANEL_W, PANEL_H), panel, 0, PANEL_Y)
 
         # 2) 角色预览先画（原版预览在 uIPanel 里先 Append，位于顶栏/内容之下）
@@ -726,26 +897,24 @@ class CharacterCreatorPanel:
         # 5) 底部 取消 / 保存
         self._draw_bottom_buttons()
 
-        # 6) 底部提示
-        self._text(250, TOP_OUTER + 374,
-                   "Esc 取消  ·  Enter 保存  ·  发型页滚轮翻页",
-                   px=12, fill="#b9c3dc")
-
     def _draw_categories(self):
         for cid in range(10):
             x, y, w, h = self.category_rect(cid)
             hovered = self.hover == ("cat", cid)
             selected = self.page == cid
-            alpha = 255 if hovered else 102    # 原版 visibilityActive=1 / Inactive=0.4
-            self._blit(("catbg", cid, alpha), ui_tinted("categorypanel.png", (255, 255, 255), alpha), x, y)
-            if selected:
-                hl = ui_tinted("categorypanelhighlight.png", (255, 255, 255), 255)
-                self._blit(("cathl", cid), hl,
-                           x + (w - hl.width) // 2, y + (h - hl.height) // 2)
+            # UIColoredImageButton：Color.White * (hover ? 1 : 0.4)
+            tint = mul_color((255, 255, 255), 255, 1.0 if hovered else 0.4)
+            self._blit(("catbg", cid, tint),
+                       ui_tinted("categorypanel.png", tint[:3], tint[3]), x, y)
+            # 原版顺序：底图 → hover 边框 → selected 高亮 → 图标
             if hovered:
                 bd = ui_tinted("categorypanelborder.png", (255, 255, 255), 255)
                 self._blit(("catbd", cid), bd,
                            x + (w - bd.width) // 2, y + (h - bd.height) // 2)
+            if selected:
+                hl = ui_tinted("categorypanelhighlight.png", (255, 255, 255), 255)
+                self._blit(("cathl", cid), hl,
+                           x + (w - hl.width) // 2, y + (h - hl.height) // 2)
             icon = self._category_icon(cid)
             ikey = ("caticon", cid, self._cat_color(cid), self.draft.hair,
                     self.draft.skin_variant,
@@ -757,43 +926,73 @@ class CharacterCreatorPanel:
         for i, (label, name) in enumerate((("取消", "cancel"), ("保存", "save"))):
             x, y, w, h = self.bottom_rect(i)
             hovered = self.hover == ("bottom", name)
-            bg = (89, 116, 205) if hovered else (63, 82, 151)
-            img = make_panel(w, h, bg_rgb=bg, bg_alpha=204, border=True,
-                             corner=12, bar=4)
+            if hovered:
+                # FadedMouseOver：背景 (73,94,171)、边框 OurFavoriteColor
+                img = make_panel(w, h, bg_rgb=BOTTOM_HOVER_RGB, bg_alpha=255,
+                                 border=True, border_rgb=OUR_FAVORITE_RGB)
+            else:
+                # FadedMouseOut：背景 (63,82,151)*0.8f、边框黑
+                img = make_panel(w, h, bg_rgb=BOTTOM_BG_RGB, bg_alpha=BOTTOM_BG_ALPHA,
+                                 border=True, border_rgb=(0, 0, 0))
             self._blit(("bottom", i, hovered), img, x, y)
-            self._text(x + w / 2.0, y + h / 2.0, label, px=21,
-                       fill="#ffffff" if hovered else "#f0f0f0", bold=True)
+            self._text(x + w / 2.0, y + h / 2.0, label, px=27,
+                       fill="#ffffff", bold=True)
 
     def _draw_info_page(self):
-        x0, y0, w, h = 24, CONTENT_Y + 8, 452, 146
-        img = make_panel(w, h, bg_rgb=(40, 52, 94), bg_alpha=220, border=True)
-        self._blit(("info_panel",), img, x0, y0)
-        ap = self.draft
-        self._text(x0 + 16, y0 + 20, "角色外观", px=17, anchor="w", bold=True)
-        hair_label = "光头（无发型）" if ap.hair <= 0 else "发型 #%d" % ap.hair
-        try:
-            variant_idx = list(character.CLOTH_STYLES).index(ap.skin_variant) + 1
-        except ValueError:
-            variant_idx = 1
-        self._text(x0 + 16, y0 + 46,
-                   "%s  ·  衣服体型第 %d 套（共 %d 套）" % (
-                       hair_label, variant_idx, len(character.CLOTH_STYLES)),
-                   px=13, anchor="w", fill="#d7def2")
-        self._text(x0 + 16, y0 + 70, "点上方图标修改：体型 / 发型 / 七个部位颜色。",
-                   px=12, anchor="w", fill="#aeb9d8")
-        sw_x = x0 + 16
-        for k in character.COLOR_KEYS:
-            rgb = tuple(ap.colors[k])
-            box = Image.new("RGBA", (34, 24), rgb + (255,))
-            frame = make_panel(34, 24, bg_rgb=(255, 255, 255), bg_alpha=0,
-                               border=True, corner=4, bar=1)
-            out = Image.new("RGBA", (34, 24), (0, 0, 0, 0))
-            out.alpha_composite(box, (0, 0))
-            out.alpha_composite(tint_rgba(frame, (0, 0, 0), 160), (0, 0))
-            self._blit(("info_sw", k, rgb), out, sw_x, y0 + 92)
-            self._text(sw_x + 17, y0 + 130, character.COLOR_LABELS[k],
-                       px=11, fill="#c9d1e8")
-            sw_x += 60
+        # 信息容器 inner (10,137,480,157)
+        # 1) 角色名字按钮 (10,137,480,40)
+        nx, ny, nw, nh = self.info_name_rect()
+        hovered_name = self.hover == ("info_name", None)
+        base = make_spliced("categorypanel.png", nw, nh, 10, (127, 127, 127), 127)
+        self._blit(("info_name_bg",), base, nx, ny)
+        if hovered_name:
+            bd = make_spliced("categorypanelborder.png", nw, nh, 10,
+                              (255, 255, 255), 255)
+            self._blit(("info_name_bd",), bd, nx, ny)
+        title = "角色名字"
+        value = "玩家"
+        self._text(nx + 10, ny + nh / 2.0, title, px=16, anchor="w",
+                   fill="#ffffff")
+        tw = self._text_width(title, 16)
+        self._text(nx + 10 + tw + 20, ny + nh / 2.0, value, px=16, anchor="w",
+                   fill="#ffffff")
+
+        # 2) 四个难度按钮（原版 PanelGrayscale 九宫格 + 颜色乘法）
+        for diff, label, color, _, _ in INFO_DIFF_SPECS:
+            x, y, w, h = self.info_difficulty_rect(diff)
+            hovered = self.hover == ("info_diff", diff)
+            selected = self.info_difficulty == diff
+            # Color.Lerp(Black, color, 0.8f) * 0.5f
+            bg = mul_color(color, 255, 0.4)
+            base = make_spliced("panelgrayscale.png", w, h, 10,
+                                bg[:3], bg[3])
+            self._blit(("diff_bg", diff), base, x, y)
+            if selected:
+                num = 5 if h < 30 else 7
+                lerp = tuple(int(0.3 * c + 0.7 * 255) for c in color)
+                sel = mul_color(lerp, 255, 0.5)
+                hi = make_spliced("panelgrayscale.png", w - num * 2,
+                                  h - num * 2, 10, sel[:3], sel[3])
+                self._blit(("diff_sel", diff), hi, x + num, y + num - 2)
+            if hovered:
+                bd = make_spliced("categorypanelborder.png", w, h, 10,
+                                  (255, 255, 255), 255)
+                self._blit(("diff_bd", diff), bd, x, y)
+            self._text(x + w / 2.0, y + 5, label, px=14, anchor="n",
+                       fill="#ffffff")
+
+        # 3) 描述面板：CategoryPanelHighlight，LightGray * 0.7f，内文 Padding 20
+        dx, dy, dw, dh = self.info_desc_rect()
+        desc_bg = make_spliced("categorypanelhighlight.png", dw, dh, 10,
+                               (147, 147, 147), 178)
+        self._blit(("info_desc_bg",), desc_bg, dx, dy)
+        desc = ""
+        for diff, _, _, d, _ in INFO_DIFF_SPECS:
+            if diff == self.info_difficulty:
+                desc = d
+                break
+        self._text(dx + 20, dy + 15, desc, px=15, anchor="nw",
+                   fill="#ffffff", width=dw - 40)
 
     def _cloth_preview(self, variant: int) -> Image.Image | None:
         ch = self.draft.copy()
@@ -806,7 +1005,10 @@ class CharacterCreatorPanel:
             x, y, w, h = self.cloth_rect(i)
             hovered = self.hover == ("cloth", i)
             selected = self.draft.skin_variant == variant
-            base = make_spliced("categorypanel.png", w, h, 10, (255, 255, 255), 128)
+            # UIClothStyleButton：CategoryPanel Color.White * 0.5f
+            tint = mul_color((255, 255, 255), 255, 0.5)
+            base = make_spliced("categorypanel.png", w, h, 10,
+                                tint[:3], tint[3])
             self._blit(("clothbg", i), base, x, y)
             if selected:
                 hl = make_spliced("categorypanelhighlight.png", w - 6, h - 6, 10,
@@ -824,27 +1026,31 @@ class CharacterCreatorPanel:
                 self._blit(key, fr, x + (w - FW) // 2, y + (h - FH) // 2)
 
     def _head_icon(self, style: int) -> Image.Image:
-        """发型按钮里的头：原版 DrawPlayerHead 画该发型 + 当前脸/发色。
+        """UIHairStyleButton 里的头：DrawPlayerHead 原尺寸 40x56 第 0 帧。
 
-        用真实的玩家头部层 0/1/2（strip row6）叠加 Player_Hair_style 第 0 帧。
+        原版不裁剪 bbox、不缩放：按钮中心 + (-5,-5) 传位置，
+        最终头部帧 top-left = 按钮中心 + (-21,-19)，头发 row0 高 55，
+        style 163 偏移 (0,-2)、164 偏移 (-2,0)。
         """
         ap = self.draft
-        row = 6
         out = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
         v = int(ap.skin_variant)
         c = ap.colors
-        out.alpha_composite(player_rig._strip_t(0, row, tuple(c["skin_color"]), v))
-        out.alpha_composite(player_rig._strip_t(1, row, (255, 255, 255), v))
-        out.alpha_composite(player_rig._strip_t(2, row, tuple(c["eye_color"]), v))
+        out.alpha_composite(player_rig._strip_t(0, 0, tuple(c["skin_color"]), v))
+        out.alpha_composite(player_rig._strip_t(1, 0, (255, 255, 255), v))
+        out.alpha_composite(player_rig._strip_t(2, 0, tuple(c["eye_color"]), v))
         if style > 0:
             hf = player_rig._hair_frame(style, 0)
             if hf is not None:
+                hf = hf.crop((0, 0, min(FW, hf.width), min(FH - 1, hf.height)))
                 dx, dy = 0, 0
                 if style == 163:
                     dy = -2
                 elif style == 164:
                     dx = -2
-                out.alpha_composite(tint_rgba(hf, tuple(c["hair_color"])), (dx, dy))
+                hair_img = tint_rgba(hf, tuple(c["hair_color"]))
+                # row0 高 55（bodyFrame.Height-1），负偏移用裁切叠加
+                comp_clip(out, hair_img, dx, dy)
         return out
 
     def _render_hair_viewport(self) -> Image.Image:
@@ -856,47 +1062,63 @@ class CharacterCreatorPanel:
             by -= scroll
             if by + bh <= vy or by >= vy + vh:
                 continue
-            button = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
             hovered = self.hover == ("hair", i)
             selected = int(self.draft.hair) == int(style)
-            alpha = 255 if hovered else 102
-            button.alpha_composite(ui_tinted("categorypanel.png", (255, 255, 255), alpha))
+            # UIImageButton：Color.White * (hover ? 1 : 0.4)
+            tint = mul_color((255, 255, 255), 255, 1.0 if hovered else 0.4)
+            button = ui_tinted("categorypanel.png", tint[:3], tint[3])
+            ox, oy = bx - vx, by - vy
+            comp_clip(layer, button, ox, oy)
+            # UIHairStyleButton 顺序：底图 → selected 高亮 → hover 边框 → 头部
             if selected:
                 hl = ui_tinted("categorypanelhighlight.png", (255, 255, 255), 255)
-                button.alpha_composite(hl, ((bw - hl.width) // 2, (bh - hl.height) // 2))
+                comp_clip(layer, hl,
+                          bx + (bw - hl.width) // 2 - vx,
+                          by + (bh - hl.height) // 2 - vy)
             if hovered:
                 bd = ui_tinted("categorypanelborder.png", (255, 255, 255), 255)
-                button.alpha_composite(bd, ((bw - bd.width) // 2, (bh - bd.height) // 2))
+                comp_clip(layer, bd,
+                          bx + (bw - bd.width) // 2 - vx,
+                          by + (bh - bd.height) // 2 - vy)
             head = self._head_icon(style)
-            # 原版 DrawPlayerHead 在按钮中心 + (-5,-5)；这里把头像素缩放贴合 40x38 区域
-            hb = head.getbbox()
-            if hb:
-                crop = head.crop(hb)
-                # 等比缩放至最多 38x38 居中
-                k = min(38.0 / crop.width, 38.0 / crop.height, 1.25)
-                tw = max(1, int(round(crop.width * k)))
-                th = max(1, int(round(crop.height * k)))
-                crop = crop.resize((tw, th), Image.NEAREST)
-                button.alpha_composite(crop, ((bw - tw) // 2, (bh - th) // 2))
-            layer.alpha_composite(button, (bx - vx, by - vy))
+            # DrawPlayerHead 最终 top-left = 按钮中心 + (-21,-19) = 按钮左上 + (1,3)
+            comp_clip(layer, head, ox + 1, oy + 3)
         return layer
 
+    @staticmethod
+    def _draw_bar(canvas: Image.Image, tex: Image.Image, rect, tint=(255, 255, 255), alpha=255):
+        """UIScrollbar.DrawBar：上 6px、中段 stretch、下 6px 九宫格。"""
+        x, y, w, h = [int(v) for v in rect]
+        tw, th = tex.size
+        # 上 6px、中段整段拉伸、下 6px（来源 Scrollbar.png 20x16）
+        for (sx, sy, sw, sh), (dx, dy, dw, dh) in [
+            ((0, 0, tw, 6), (x, y - 6, w, 6)),
+            ((0, 6, tw, th - 12), (x, y, w, h)),
+            ((0, th - 6, tw, 6), (x, y + h, w, 6)),
+        ]:
+            if dw <= 0 or dh <= 0:
+                continue
+            piece = tex.crop((sx, sy, sx + sw, sy + sh))
+            piece = _resize_piece(piece, dw, dh)
+            piece = tint_rgba(piece, tint, alpha)
+            comp_clip(canvas, piece, dx, dy)
+
     def _scrollbar_image(self) -> Image.Image:
-        track_w = 14
-        track_h = 130
-        track = Image.new("RGBA", (track_w, track_h), (0, 0, 0, 0))
-        track.alpha_composite(make_panel(track_w, track_h, bg_rgb=(25, 33, 66),
-                                         bg_alpha=190, border=True, corner=5, bar=2))
-        vh = self.hair_view()[3]
-        total = self.hair_content_height()
-        if total > vh:
-            thumb_h = max(24, int(round(track_h * vh / float(total))))
-            max_scroll = max(1, total - vh)
-            ty = int(round((track_h - thumb_h) * (self.scroll_y / float(max_scroll))))
-            thumb = make_panel(track_w - 4, thumb_h, bg_rgb=(120, 148, 220),
-                               bg_alpha=235, border=True, corner=4, bar=2)
-            track.alpha_composite(thumb, (2, ty))
-        return track
+        # 滚动条元素 (475,153,20,127)；DrawBar 上下各向外画 6px，所以画布从 y=145 起
+        el_x, el_y, el_w, el_h = self.hair_scrollbar_rect()
+        top = el_y - 8  # 145，足够容纳轨道/手柄的 6px 外沿
+        bottom = el_y + el_h + 8
+        canvas = Image.new("RGBA", (el_w, bottom - top), (0, 0, 0, 0))
+        # 轨道：Scrollbar.png 画在元素尺寸 (20,127)，本地 y = el_y - top
+        self._draw_bar(canvas, ui_tex("scrollbar.png"),
+                       (0, el_y - top, el_w, el_h), (255, 255, 255), 255)
+        # 手柄：ScrollbarInner.png，Color.White * (拖动/悬停 ? 1 : 0.85)
+        hx, hy, hw, hh = self.hair_handle_rect()
+        active = self.drag_scroll or self.hover == ("scroll_handle", None)
+        tint = mul_color((255, 255, 255), 255, 1.0 if active else 0.85)
+        self._draw_bar(canvas, ui_tex("scrollbarinner.png"),
+                       (hx - el_x, hy - top, hw, hh), tint[:3], tint[3])
+        return canvas, el_x, top
 
     def _draw_hair_page(self):
         vx, vy, vw, vh = self.hair_view()
@@ -906,67 +1128,65 @@ class CharacterCreatorPanel:
                tuple(self.draft.colors[k] for k in character.COLOR_KEYS),
                int(round(self.scroll_y)), self.hover)
         self._blit(key, layer, vx, vy)
-        # 右侧滚动条：原版在容器 HAlign=1、Top=10、高=容器-30 → x≈476, y=150, h=130
-        sb = self._scrollbar_image()
-        self._blit(("hairscroll", int(round(self.scroll_y))), sb, 478, 150)
+        sb, sbx, sby = self._scrollbar_image()
+        sbkey = ("hairscroll", int(round(self.scroll_y)), self.drag_scroll,
+                 self.hover == ("scroll_handle", None))
+        self._blit(sbkey, sb, sbx, sby)
 
-    def _slider_bar(self, which: int) -> Image.Image:
-        x, y, w, h = self.slider_rect(which)
-        rgb_list = [get_slider_color_at(self.hsl, which, i / float(w - 1))
-                    for i in range(w)]
-        bar = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        # 外框 1px 黑，内 1px 半透明白，渐变占中间 14px
-        frame = make_panel(w, h, bg_rgb=(18, 22, 40), bg_alpha=235,
-                           border=True, corner=3, bar=1)
-        bar.alpha_composite(frame)
-        inner = Image.new("RGBA", (w - 4, h - 4), (0, 0, 0, 0))
-        px = inner.load()
-        for i in range(w - 4):
-            c = rgb_list[min(w - 1, i + 2)]
-            for j in range(h - 4):
-                px[i, j] = (c[0], c[1], c[2], 255)
-        bar.alpha_composite(inner, (2, 2))
-        # 滑块位置指示（原版 UIColoredSlider 的滑块）
-        pos = self.hsl[which] if which < 3 else 0.0
-        tx = int(round(max(0.0, min(1.0, pos)) * (w - 5)))
-        knob = Image.new("RGBA", (5, h), (0, 0, 0, 0))
-        kp = knob.load()
-        for xx in range(5):
-            for yy in range(h):
-                edge = xx in (0, 4)
-                kp[xx, yy] = (20, 20, 20, 255) if edge else (245, 245, 245, 255)
-        bar.alpha_composite(knob, (tx, 0))
-        return bar
+    def _slider_image(self, which: int) -> Image.Image:
+        # UIColoredSlider.DrawSelf：滑块元素 (140,150+30w,210)
+        # DrawValueBar：ColorBar 178x16 画在 (slider_x+22, slider_y+10)，
+        # 167 个 ColorBlip(2x8) 步进 1px 叠加, ColorSlider(11x25) 以中心定位
+        out = Image.new("RGBA", (210, 34), (0, 0, 0, 0))
+        bx, by = 22, 10
+        out.alpha_composite(ui_tex("colorbar.png"), (bx, by))
+        blip = ui_tex("colorblip.png")
+        for i in range(167):
+            c = get_slider_color_at(self.hsl, which, i / 167.0)
+            b = tint_rgba(blip, c, 255)
+            out.alpha_composite(b, (bx + 5 + i, by + 4))
+        hovered = self.hover == ("slider", which) or self.drag_slider == which
+        if hovered:
+            hl = ui_tinted("slider_highlight.png",
+                           OUR_FAVORITE_RGB, 255)
+            out.alpha_composite(hl, (bx, by))
+        pos = max(0.0, min(1.0, float(self.hsl[which])))
+        knob = ui_tex("colorslider.png")
+        cx = bx + 5 + 167 * pos
+        cy = by + 4 + 4
+        kx = int(round(cx - knob.width / 2.0))
+        ky = int(round(cy - knob.height / 2.0))
+        comp_clip(out, knob, kx, ky)
+        return out
 
     def _draw_color_page(self):
-        # HSL 菜单：220x158 居中
-        cx = 140
-        cy = CONTENT_Y + 13
-        panel = make_panel(220, 104, bg_rgb=(33, 43, 79), bg_alpha=204,
-                           border=True)
-        self._blit(("hsl_panel",), panel, cx, cy + 10)
+        # HSL 菜单：middle inner (0,137,500,157)，外层 220x158 居中 → x=140,y=137
+        # 内 UIPanel：Top=10, PaddingTop=3 → (140,147,220,104)，默认底色
+        panel = make_panel(220, 104, border=True)
+        self._blit(("hsl_panel",), panel, 140, 147)
         for which in range(3):
             x, y, w, h = self.slider_rect(which)
-            bar = self._slider_bar(which)
-            key = ("slider", which, tuple(round(v, 5) for v in self.hsl))
-            self._blit(key, bar, x, y)
-        # HEX 面板
+            img = self._slider_image(which)
+            hovered = self.hover == ("slider", which) or self.drag_slider == which
+            key = ("slider", which, tuple(round(v, 5) for v in self.hsl),
+                   hovered)
+            self._blit(key, img, x, y)
+        # HEX 面板 (260,263,100,32)，默认 UIPanel 底色
         hx, hy, hw, hh = self.hex_rect()
-        hexp = make_panel(hw, hh, bg_rgb=(63, 82, 151), bg_alpha=179,
-                          border=True)
+        hexp = make_panel(hw, hh, border=True)
         self._blit(("hexpanel",), hexp, hx, hy)
         self._text(hx + hw / 2.0, hy + hh / 2.0, self._hex_text(),
-                   px=15, fill="#ffffff", bold=True)
-        # Copy / Paste / Randomize（32x32 小面板按钮，图标 20x20）
+                   px=16, fill="#ffffff")
+        # Copy / Paste / Randomize（32x32 小面板，原版 UIColoredImageButton）
         labels = ("copy", "paste", "random")
         icon_files = {"copy": "copy.png", "paste": "paste.png",
                       "random": "randomize.png"}
         for i, name in enumerate(labels):
             x, y, w, h = self.small_rect(i)
             hovered = self.hover == ("small", name)
-            alpha = 255 if hovered else 102
-            self._blit(("smallbg", i, alpha),
-                       ui_tinted("smallpanel.png", (255, 255, 255), alpha), x, y)
+            tint = mul_color((255, 255, 255), 255, 1.0 if hovered else 0.4)
+            self._blit(("smallbg", i, tint),
+                       ui_tinted("smallpanel.png", tint[:3], tint[3]), x, y)
             if hovered:
                 self._blit(("smallbd", i),
                            ui_tinted("smallpanelborder.png", (255, 255, 255), 255), x, y)
