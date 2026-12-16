@@ -39,7 +39,7 @@ check("只取普通雨的淡蓝色", all(q.get("rain") for q in rain))
 y0 = rain[0]["y"]
 x0 = rain[0]["x"]
 img0 = p.canvas.itemcget(rain[0]["item"], "image")
-pump(p, 0.20)
+pump(p, 0.10)
 q = rain[0] if rain[0] in p.particles else None
 check("雨滴在往下掉", q is not None and q["y"] > y0 + 20 * k,
       "%.1f -> %.1f" % (y0, q["y"] if q else -1))
@@ -70,3 +70,4 @@ check("三颗 dust 不是同一张图",
       len({im.tobytes() for im in types}) == 3, "去重 %d" % len({im.tobytes() for im in types}))
 
 raise SystemExit(finish())
+
