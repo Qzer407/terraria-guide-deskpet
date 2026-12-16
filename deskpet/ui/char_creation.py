@@ -791,40 +791,53 @@ class CharacterCreatorPanel:
         return json.dumps(d, ensure_ascii=False, indent=2)
 
     def _paste_player_template(self, text: str) -> bool:
+        # 原版 Click_PastePlayerTemplate：从剪贴板取第一个 { 到最后一个 }，
+        # 键名全部小写后大小写不敏感匹配；version 字段只读取不校验值；
+        # 发型/体型/语音先按原版有效集合过滤，非法值忽略保留旧值；
+        # 处理完调用 Click_CharClothStyle(null,null) → UpdateSelectedGender 试听。
         try:
-            d = json.loads(text)
-        except Exception:
-            return False
-        if not isinstance(d, dict) or d.get("version") != 1:
-            return False
-        ap = self.draft
-        try:
-            if "hairStyle" in d:
-                ap.hair = int(d["hairStyle"])
-                self.hair_chosen = True
-            if "clothingStyle" in d:
-                ap.skin_variant = int(d["clothingStyle"])
-            if "voiceStyle" in d:
-                v = int(d["voiceStyle"])
+            s = str(text)
+            i = s.find("{")
+            j = s.rfind("}")
+            if i == -1 or j == -1 or j < i:
+                return False
+            d = json.loads(s[i:j + 1])
+            if not isinstance(d, dict):
+                return False
+            low = {str(k).lower(): v for k, v in d.items()}
+            ap = self.draft
+            if "version" in low:
+                int(low["version"])
+            if "hairstyle" in low:
+                v = int(low["hairstyle"])
+                if v in character.available_hair_styles():
+                    ap.hair = v
+                    self.hair_chosen = True
+            if "clothingstyle" in low:
+                v = int(low["clothingstyle"])
+                if v in character.CLOTH_STYLES:
+                    ap.skin_variant = v
+            if "voicestyle" in low:
+                v = int(low["voicestyle"])
                 if v in VOICE_ORDER:
                     self.voice_variant = v
-            if "voicePitch" in d:
-                off = max(-1.0, min(1.0, float(d["voicePitch"])))
+            if "voicepitch" in low:
+                off = float(low["voicepitch"])
                 self.pitch_pos = round((off + 1.0) * 0.5 * 20.0) / 20.0
             keymap = {
-                "hairColor": "hair_color", "eyeColor": "eye_color",
-                "skinColor": "skin_color", "shirtColor": "shirt_color",
-                "underShirtColor": "under_shirt_color",
-                "pantsColor": "pants_color", "shoeColor": "shoe_color",
+                "haircolor": "hair_color", "eyecolor": "eye_color",
+                "skincolor": "skin_color", "shirtcolor": "shirt_color",
+                "undershirtcolor": "under_shirt_color",
+                "pantscolor": "pants_color", "shoecolor": "shoe_color",
             }
             for k, ck in keymap.items():
-                if k in d:
-                    rgb = parse_hex_original(str(d[k]))
+                if k in low:
+                    rgb = parse_hex_original(str(low[k]))
                     if rgb is not None:
                         ap.colors[ck] = rgb
         except Exception:
             return False
-        ap.sanitize()
+        self._update_selected_gender()
         if self.page in COLOR_CAT_KEY:
             rgb = tuple(ap.colors.get(COLOR_CAT_KEY[self.page], (255, 255, 255)))
             self.hsl = list(character.rgb_to_scaled_hsl(rgb))

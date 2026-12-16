@@ -545,6 +545,29 @@ def main():
         check("粘贴玩家模板恢复发型/音调",
               panel._paste_player_template(tpl) and panel.draft.hair == old_hair and
               panel.pitch_pos == old_pitch)
+        vpc_tpl = panel.voice_play_count
+        snap_tpl = (panel.draft.hair, panel.draft.skin_variant,
+                    panel.voice_variant, panel.pitch_pos,
+                    panel.draft.colors["hair_color"])
+        wrapped = ('来自聊天的模板：{\n "version": 2, "HAIRSTYLE": %d, '
+                   '"CLOTHINGSTYLE": 5, "VOICESTYLE": 3, "VOICEPITCH": -0.5, '
+                   '"HAIRCOLOR": "#112233"\n} 后面还有文字' % old_hair)
+        check("粘贴模板支持前后缀/大小写/不校验version并触发试听",
+              panel._paste_player_template(wrapped) and
+              panel.draft.skin_variant == 5 and
+              panel.voice_variant == 3 and panel.pitch_pos == 0.25 and
+              panel.draft.colors["hair_color"] == (17, 34, 51) and
+              panel.voice_play_count == vpc_tpl + 1)
+        cur_hair = panel.draft.hair
+        bad = ('{"version":1,"hairStyle":130,"clothingStyle":99,'
+               '"voiceStyle":99,"voicePitch":0.0}')
+        check("粘贴模板非法发型/体型/语音忽略保留旧值",
+              panel._paste_player_template(bad) and
+              panel.draft.hair == cur_hair and
+              panel.draft.skin_variant == 5 and panel.voice_variant == 3 and
+              panel.pitch_pos == 0.5)
+        (panel.draft.hair, panel.draft.skin_variant, panel.voice_variant,
+         panel.pitch_pos, panel.draft.colors["hair_color"]) = snap_tpl
         panel.hover = ("template", "copy")
         panel.mouse_xy = (200, 200)
         panel.redraw()
