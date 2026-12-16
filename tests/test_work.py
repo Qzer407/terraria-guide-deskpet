@@ -35,6 +35,25 @@ check_true("木钓竿素材存在 48x42", _png_size(paths.WOOD_FISHING_POLE) == 
            str(_png_size(paths.WOOD_FISHING_POLE)))
 check_true("铜镐素材存在 32x32", _png_size(paths.COPPER_PICKAXE) == (32, 32),
            str(_png_size(paths.COPPER_PICKAXE)))
+
+# 原版木钓竿的竿尖在右上端（原图 48x48 的杆身从左下 (2,44) 斜到右上 (47,11)）。
+# 鱼线必须系在竿尖，不能系在顶上那团绿叶上（旧值 0.42,0.03 就是绿叶）。
+check_true("钓竿竿尖取在右上端（x>0.9）", pet_art.ROD_TIP[0] > 0.9,
+           str(pet_art.ROD_TIP))
+# 镜像拿法：角色朝左时是整张工具图连同握点一起镜像；旧版只镜像图不镜像握点，
+# 竿/镐/斧朝左就会整体飘到身体另一侧。这里锁死握点在镜像图上左右对称。
+for _name, _fn in (("钓竿", pet_art.rod_image), ("铜镐", pet_art.pick_image),
+                   ("铜斧", pet_art.axe_image)):
+    _imr, _gr = _fn(48, True, 0.0) if _name != "钓竿" else _fn(48, True)
+    _iml, _gl = _fn(48, False, 0.0) if _name != "钓竿" else _fn(48, False)
+    check_true("%s 朝左时握点跟图一起镜像" % _name,
+               abs((_gl[0] + _gr[0]) - _iml.width) <= 1.0,
+               "grip 右=%.1f 左=%.1f 图宽=%d" % (_gr[0], _gl[0], _iml.width))
+# 竿梢坐标朝右/朝左关于画布中线对称
+_tip_r = pet_art.rod_tip(128, True, 0, 0)
+_tip_l = pet_art.rod_tip(128, False, 0, 0)
+check_true("竿梢坐标左右对称", abs((_tip_r[0] + _tip_l[0]) - 128.0) <= 2.0,
+           "右=%.1f 左=%.1f" % (_tip_r[0], _tip_l[0]))
 check_true("鲈鱼素材存在 34x34", _png_size(paths.BASS) == (34, 34),
            str(_png_size(paths.BASS)))
 check_true("僵尸帧表是 34x46 的 3 帧", _png_size(paths.ZOMBIE_SHEET) == (34, 138),

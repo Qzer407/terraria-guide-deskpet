@@ -187,9 +187,13 @@ def axe_image(h: int, flip: bool, angle: float = 0.0) -> tuple[Image.Image, tupl
     im = Image.open(AXE_PATH).convert("RGBA")
     k = h / float(im.height)
     im = im.resize((max(3, int(round(im.width * k))), h), Image.NEAREST)
+    gxn = AXE_GRIP[0]
     if not flip:
         im = im.transpose(Image.FLIP_LEFT_RIGHT)
-    px, py = AXE_GRIP[0] * im.width, AXE_GRIP[1] * im.height
+        # 镜像后握把也换到图的另一侧（原版方向翻转时整把武器是连同握点一起镜像的），
+        # 否则朝左时还按左边的坐标挂到拳头上，斧子就整体飘到身体外面。
+        gxn = 1.0 - gxn
+    px, py = gxn * im.width, AXE_GRIP[1] * im.height
     cx, cy = im.width / 2.0, im.height / 2.0
     if abs(angle) > 0.5:
         im = im.rotate(angle, resample=Image.NEAREST, expand=True)
@@ -212,9 +216,12 @@ ROD_SRC_H = 42
 PICK_SRC_H = 32
 
 # 握把位置（归一化）：钓竿握把在图的左下角，镐子柄尾也在左下。
-# 钓竿的竿梢在图的左上角 —— 鱼线就是从那一点垂下去的。
+# 钓竿的竿梢是**右上角**那端（原版木钓竿原图 48x48，杆身从左下 (2,44) 斜到
+# 右上 (47,11)，绿水壶/线轮在右侧）—— 鱼线从右上角的杆尖牵出去，不是从
+# 顶上那团绿叶（x≈20,y≈4）牵。旧值 (0.42, 0.03) 把线系在绿叶上，
+# 竿尖还多伸出去一截，看着就像一根挂歪了的竿子。
 ROD_GRIP = (0.03, 0.94)
-ROD_TIP = (0.42, 0.03)
+ROD_TIP = (0.979, 0.167)
 PICK_GRIP = (0.06, 0.93)
 
 # 三镐的角度：起手举到脑后、落镐啃到脚前、收势压到最低。
@@ -240,9 +247,13 @@ def _tool_image(path: str, src_h: float, grip: tuple, h: int, flip: bool,
     im = Image.open(path).convert("RGBA")
     k = h / float(im.height)
     im = im.resize((max(3, int(round(im.width * k))), h), Image.NEAREST)
+    gxn = grip[0]
     if not flip:
         im = im.transpose(Image.FLIP_LEFT_RIGHT)
-    px, py = grip[0] * im.width, grip[1] * im.height
+        # 和斧子同一个坑：镜像图必须同步镜像握点 x，不然朝左时镐/竿会被挂到
+        # 身体另一侧（竿子会从背后斜穿整个身体，看着完全不像拿在手里）。
+        gxn = 1.0 - gxn
+    px, py = gxn * im.width, grip[1] * im.height
     cx, cy = im.width / 2.0, im.height / 2.0
     if abs(angle) > 0.5:
         im = im.rotate(angle, resample=Image.NEAREST, expand=True)
