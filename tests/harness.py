@@ -51,6 +51,13 @@ def pet(hidden: bool = True, scale: str | None = None):
     if scale:
         st["scale_name"] = scale
     p = main.DeskPet(st)
+    # __init__ 会装全局键鼠钩子；离屏测试必须马上摘掉，否则真实鼠标/键盘点击会串进
+    # p.keys / p._click，造成 test_takeover 等依赖按键时序的用例偶发跳到 attack/jump。
+    try:
+        p.hook.uninstall()
+    except Exception:
+        pass
+    p.hook.install = lambda: True
     # 禁掉所有自主动作，测试里自己触发
     p.next_wander = time.time() + 1e9
     p.next_battle = time.time() + 1e9
@@ -81,6 +88,10 @@ def pump(p, sec: float):
 
 def close(p):
     """收尾：停止战斗、销毁窗口，不写存档。"""
+    try:
+        p.hook.uninstall()
+    except Exception:
+        pass
     try:
         p.battle.stop()
     except Exception:
