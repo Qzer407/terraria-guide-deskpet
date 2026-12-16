@@ -42,6 +42,7 @@ from functools import lru_cache
 from PIL import Image, ImageTk
 
 import deskpet.character as character
+from deskpet import sfx
 import deskpet.paths as paths
 import deskpet.player_rig as player_rig
 
@@ -889,14 +890,21 @@ class CharacterCreatorPanel:
         old_male = getattr(self, "_old_male_for_voice_auto_switch",
                            bool(self.draft.male))
         if old_male == self.draft.male:
-            self.voice_play_count = getattr(self, "voice_play_count", 0) + 1
+            self._play_voice_preview()
             return
         if self.voice_variant == 1 and old_male:
             self.voice_variant = 2
         elif self.voice_variant == 2 and not old_male:
             self.voice_variant = 1
         self._old_male_for_voice_auto_switch = bool(self.draft.male)
+        self._play_voice_preview()
+
+    def _play_voice_preview(self):
         self.voice_play_count = getattr(self, "voice_play_count", 0) + 1
+        pos = float(getattr(self, "pitch_pos", 0.5))
+        sfx.play_voice_hurt(int(getattr(self, "voice_variant", 1)),
+                            round((pos - 0.5) * 2.0, 4),
+                            bypass_throttle=True)
 
     def _randomize_player(self):
         """Click_RandomizePlayer：按原版规则随机发型/五官/肤色/衣服/语音。"""
@@ -1255,16 +1263,16 @@ class CharacterCreatorPanel:
                 idx = VOICE_ORDER.index(self.voice_variant)
                 self.voice_variant = VOICE_ORDER[(idx - 1) % len(VOICE_ORDER)]
                 # 原版 Click_VoiceCycleBack/Forward 切换后都会 PlayVoicePreview
-                self.voice_play_count = getattr(self, "voice_play_count", 0) + 1
+                self._play_voice_preview()
                 self.redraw()
             elif val == "next":
                 idx = VOICE_ORDER.index(self.voice_variant)
                 self.voice_variant = VOICE_ORDER[(idx + 1) % len(VOICE_ORDER)]
-                self.voice_play_count = getattr(self, "voice_play_count", 0) + 1
+                self._play_voice_preview()
                 self.redraw()
             elif val == "play":
-                # 原版播放 PlayerVoiceID 受伤音效；无原版语音素材，仅记录触发
-                self.voice_play_count = getattr(self, "voice_play_count", 0) + 1
+                # 原版播放 PlayerVoiceID 受伤音效
+                self._play_voice_preview()
         elif kind == "pitch":
             self.drag_pitch = True
             self._drag_pitch_to(mx)

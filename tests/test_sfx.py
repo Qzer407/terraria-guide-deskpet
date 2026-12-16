@@ -81,10 +81,76 @@ for mod, name in (("deskpet.app", "app"), ("deskpet.scenes.tree", "tree"),
 for name, n in callers:
     check_true("%s 里有 sfx.play" % name, n >= 1, "%d 处" % n)
 
-# app 的三个点：起跳、挨打、开关
+# app 的触发点：起跳、拾取、开关；受伤/死亡改走原版玩家语音
 src_app = inspect.getsource(sys.modules["deskpet.app"])
-for tag in ('sfx.play("jump")', 'sfx.play("hurt")', 'sfx.play("pickup")'):
+for tag in ('sfx.play("jump")', 'sfx.play("pickup")',
+            'sfx.play_voice_hurt(', 'sfx.play_voice_death('):
     check_true("app 有 %s" % tag, tag in src_app, "")
+check_true("app 不再用旧 hurt 兜底", 'sfx.play("hurt")' not in src_app, "")
+
+print("音效 / 原版玩家语音")
+for key, arr in (("hurt_male", paths.VOICE_FILES["hurt_male"]),
+                 ("hurt_female", paths.VOICE_FILES["hurt_female"])):
+    check_true("%s 三份原版 wav 齐全" % key,
+               len(arr) == 3 and all(os.path.isfile(p) for p in arr), str(arr))
+    for p in arr:
+        if os.path.isfile(p):
+            with wave.open(p, "rb") as w:
+                check_true("%s 44.1k 16bit" % os.path.basename(p),
+                           w.getframerate() == 44100 and w.getsampwidth() == 2,
+                           "%d/%d" % (w.getframerate(), w.getsampwidth()))
+check_true("Player_Killed.wav 存在", os.path.isfile(paths.VOICE_FILES["killed"]))
+check("音高映射 +1", 0.7, sfx.voice_pitch_offset(1.0), 0.0001, "", "Remap(-1..1→-0.7..0.7)")
+check("音高映射 -1", -0.7, sfx.voice_pitch_offset(-1.0), 0.0001, "", "")
+check("音高映射越界夹紧", 0.7, sfx.voice_pitch_offset(5.0), 0.0001, "", "")
+
+played.clear()
+sfx.set_enabled(True)
+sfx._backend = fake
+sfx._last.clear()
+class _R0:
+    def randrange(self, n): return 0
+check_true("男声受伤可播放", sfx.play_voice_hurt(1, 0.0, rng=_R0(), bypass_throttle=True))
+check_true("男声选自原版 Player_Hit_0", played and os.path.basename(played[-1]) == "Player_Hit_0.wav",
+           str(played[-1:]))
+sfx._last.clear()
+check_true("女声受伤可播放", sfx.play_voice_hurt(2, 0.0, rng=_R0(), bypass_throttle=True))
+check_true("女声选自原版 Female_Hit_0", os.path.basename(played[-1]) == "Female_Hit_0.wav",
+           os.path.basename(played[-1]))
+sfx._last.clear()
+check_true("第三类语音可播放", sfx.play_voice_hurt(3, 0.0, rng=_R0(), bypass_throttle=True))
+check_true("第三类语音有原版素材兜底",
+           os.path.basename(played[-1]) in ("player_hit_default.wav", "Player_Hit_0.wav"),
+           os.path.basename(played[-1]))
+sfx._last.clear()
+check_true("死亡语音可播放", sfx.play_voice_death())
+check_true("死亡固定 Player_Killed", os.path.basename(played[-1]) == "Player_Killed.wav",
+           os.path.basename(played[-1]))
+# 音高重采样：+1 → 2**0.7 倍速，帧数变短；-1 变长
+sfx._last.clear()
+check_true("高音调可播放", sfx.play_voice_hurt(1, 1.0, rng=_R0(), bypass_throttle=True))
+hi_path = played[-1]
+with wave.open(paths.VOICE_FILES["hurt_male"][0], "rb") as w0:
+    n0 = w0.getnframes()
+with wave.open(hi_path, "rb") as wh:
+    nhi = wh.getnframes()
+check_true("高音调渲染为更快/更短 wav", os.path.isfile(hi_path) and nhi < n0,
+           "%d -> %d" % (n0, nhi))
+sfx._last.clear()
+check_true("低音调可播放", sfx.play_voice_hurt(1, -1.0, rng=_R0(), bypass_throttle=True))
+lo_path = played[-1]
+with wave.open(lo_path, "rb") as wl:
+    nlo = wl.getnframes()
+check_true("低音调渲染为更慢/更长 wav", nlo > n0, "%d -> %d" % (n0, nlo))
+sfx._last.clear()
+sfx.set_enabled(False)
+check_true("关掉后语音也不响",
+           not sfx.play_voice_hurt(1, 0.0, rng=_R0(), bypass_throttle=True)
+           and not sfx.play_voice_death())
+sfx.set_enabled(True)
+sfx._backend = None
+src_ui = inspect.getsource(sys.modules["deskpet.ui.char_creation"]) if "deskpet.ui.char_creation" in sys.modules else open(os.path.join(HERE, "deskpet", "ui", "char_creation.py"), encoding="utf-8").read()
+check_true("创建面板接入语音预览", "_play_voice_preview" in src_ui and "sfx.play_voice_hurt(" in src_ui, "")
 
 print("音效 / 开关落地")
 check_true("app 有 _toggle_sound", "_toggle_sound" in src_app, "")

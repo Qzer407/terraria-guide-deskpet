@@ -105,6 +105,14 @@ SFX = {
     "jump": os.path.join(AUDIO, "jump.wav"),
     "splash": os.path.join(AUDIO, "splash.wav"),
 }
+# 原版玩家语音（Content/Sounds）：男声/女声受伤 0..2、死亡；素材来自原版 wav。
+VOICE = os.path.join(AUDIO, "voice")
+VOICE_FILES = {
+    "hurt_male": [os.path.join(VOICE, "Player_Hit_%d.wav" % i) for i in range(3)],
+    "hurt_female": [os.path.join(VOICE, "Female_Hit_%d.wav" % i) for i in range(3)],
+    "hurt_default": os.path.join(VOICE, "player_hit_default.wav"),
+    "killed": os.path.join(VOICE, "Player_Killed.wav"),
+}
 
 # ---------------- 道具：材料 ---------------- #
 # 木匣 34x34、石块 16x16、铜矿 16x16，都是原版物品图

@@ -666,7 +666,7 @@ class DeskPet:
         self.knock_speed = self.knock_left / KNOCK_TIME
         self.hp -= net
         fx.hit_spark(self, dx)
-        sfx.play("hurt")
+        sfx.play_voice_hurt(self.character.voice_variant, self.character.voice_pitch)
         if self.hp <= 0:
             self._die()
         return True
@@ -723,7 +723,7 @@ class DeskPet:
         self._last_hit_dir = 0
         self._mobs_leave()
         self.revive_at = time.perf_counter() + og.GUIDE_REVIVE_SECONDS
-        sfx.play("hurt")
+        sfx.play_voice_death()
 
     def die_demo(self):
         """菜单「事件 → 死亡」：立刻演一遍倒下 → 立碑 → 30 秒复活 → 走过去挖碑。
@@ -1640,9 +1640,6 @@ class DeskPet:
 
     def spawn_dust(self, n=5):
         fx.dust(self, n)
-
-    def spawn_zzz(self):
-        fx.zzz(self)
 
     def _step_particles(self, dt):
         fx.step(self, dt)
