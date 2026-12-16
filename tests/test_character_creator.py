@@ -287,11 +287,23 @@ def main():
     g3 = Geo()
     g3.draft = ch.Character.default("ash", custom=True)
     g3.hair_chosen = False
+    g3.draft = ch.Character.default("ash", custom=True)
+    g3.hair_chosen = False
     check("未选发型时体型预览用体型默认发型",
           g3._cloth_effective_hair(0) == 0 and
           g3._cloth_effective_hair(2) == 1 and
           g3._cloth_effective_hair(4) == 5 and
           g3.cloth_rect(0) and g3.cloth_armor_rect(0) == (276, 231, 32, 32))
+    check("原版命名键盘文案（Lang.menu[45]/UI.Submit/UI.Cancel）",
+          cc.NAME_INPUT_TITLE == "输入人物名称：" and
+          cc.NAME_SUBMIT == "提交" and cc.NAME_CANCEL == "取消")
+    check("命名键盘几何：标题/文本框 37 高、提交/取消 60 高",
+          g3.naming_label_rect()[2:] == (476, 37) and
+          g3.naming_textbox_rect()[2:] == (476, 37) and
+          g3.naming_submit_rect()[2:] == (200, 60) and
+          g3.naming_cancel_rect()[2:] == (200, 60) and
+          g3.naming_submit_rect()[1] > g3.naming_textbox_rect()[1] and
+          g3.naming_cancel_rect()[1] > g3.naming_submit_rect()[1])
 
     # ---------------- 面板交互 smoke（需要 Tk 窗口） ----------------
     try:
@@ -338,6 +350,46 @@ def main():
                       and panel.canvas.itemcget(i, "text") == "名称为空。"]
         check("空名字为灰色 Color.Gray", name_fills and
               "#808080" in [f.lower() for f in name_fills], str(name_fills))
+        # 原版 Click_Naming → UIVirtualKeyboard：输入/退格/20 字上限/提交/取消
+        nx, ny, nw, nh = panel.info_name_rect()
+        click(panel, nx + nw / 2, ny + nh / 2)
+        ntexts = [panel.canvas.itemcget(i, "text") for i in
+                  panel.canvas.find_all() if panel.canvas.type(i) == "text"]
+        check("点击名字进入命名键盘", panel.naming and panel.name_text == "" and
+              "输入人物名称：" in ntexts and "提交" in ntexts and "取消" in ntexts,
+              str(ntexts))
+        def key(panel, ks, char="", state=0):
+            panel._on_key(type("K", (), {
+                "keysym": ks, "char": char, "state": state})())
+        key(panel, "A", "阿")
+        key(panel, "M", "明")
+        key(panel, "X", "x")
+        key(panel, "BackSpace")
+        check("命名键盘输入与退格", panel.name_text == "阿明", panel.name_text)
+        key(panel, "X", "x" * 1)
+        for i in range(25):
+            key(panel, "a", "a")
+        check("命名键盘最多 20 字符", len(panel.name_text) == 20,
+              str(len(panel.name_text)))
+        for i in range(18):
+            key(panel, "BackSpace")
+        check("退格后剩阿明", panel.name_text == "阿明", panel.name_text)
+        sx, sy, sw, sh = panel.naming_submit_rect()
+        click(panel, sx + sw / 2, sy + sh / 2)
+        after_texts = [panel.canvas.itemcget(i, "text") for i in
+                       panel.canvas.find_all() if panel.canvas.type(i) == "text"]
+        check("提交命名回信息页显示白字名字",
+              (not panel.naming) and panel.player_name == "阿明" and
+              "阿明" in after_texts, str(after_texts))
+        click(panel, nx + nw / 2, ny + nh / 2)
+        key(panel, "B", "别")
+        cx2, cy2, cw2, ch2 = panel.naming_cancel_rect()
+        click(panel, cx2 + cw2 / 2, cy2 + ch2 / 2)
+        after_cancel = [panel.canvas.itemcget(i, "text") for i in
+                        panel.canvas.find_all() if panel.canvas.type(i) == "text"]
+        check("取消命名清空名字回到空状态",
+              (not panel.naming) and panel.player_name == "" and
+              "名称为空。" in after_cancel, str(after_cancel))
         check("困难描述垂直居中（不再 nw 顶对齐）",
               any(panel.canvas.itemcget(i, "text") ==
                   "经典人物死亡时会掉落金钱。" for i in

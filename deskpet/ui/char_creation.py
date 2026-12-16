@@ -91,6 +91,10 @@ CATEGORY_NAMES = [
 # 官方简体中文本地化字符串（UI.xxx）
 NAME_TITLE = "名字："
 NAME_EMPTY = "名称为空。"
+# 原版 UIVirtualKeyboard：Lang.menu[45] / UI.Submit / UI.Cancel
+NAME_INPUT_TITLE = "输入人物名称："
+NAME_SUBMIT = "提交"
+NAME_CANCEL = "取消"
 TEXT_BACK = "返回"
 TEXT_CREATE = "创建"
 TOOLTIPS = {
@@ -439,6 +443,11 @@ class CharacterCreatorPanel:
         # 原版新角色 _lastSelectedHairstyle=null；编辑已保存的自定义角色则视为已选
         self.hair_chosen = bool(getattr(base, "custom", False))
         self._old_male_for_voice_auto_switch = bool(self.draft.male)
+        # 原版 Click_Naming → UIVirtualKeyboard（allowEmpty=True, maxLength=20）
+        self.player_name = ""
+        self.naming = False
+        self.name_text = ""
+        self._name_tick = 0
         self.hair_styles = list(character.available_hair_styles())
         self._photos: dict = {}
         self._items = []
@@ -475,8 +484,9 @@ class CharacterCreatorPanel:
         self.canvas.bind("<B1-Motion>", self._on_drag)
         self.canvas.bind("<ButtonRelease-1>", self._on_release)
         self.canvas.bind("<MouseWheel>", self._on_wheel)
-        self.win.bind("<Escape>", lambda e: self.cancel())
-        self.win.bind("<Return>", lambda e: self.save())
+        self.win.bind("<Escape>", self._on_escape)
+        self.win.bind("<Return>", self._on_return)
+        self.win.bind("<Key>", self._on_key)
         self.win.protocol("WM_DELETE_WINDOW", self.cancel)
         self.win.deiconify()
         try:
@@ -736,6 +746,19 @@ class CharacterCreatorPanel:
     def bottom_rect(self, i: int):
         return (i * 260, BOTTOM_Y, BOTTOM_W, BOTTOM_H)
 
+    # ---- 原版 UIVirtualKeyboard（桌面键鼠模式：outerLayer2 大提交/取消） ----
+    def naming_label_rect(self):
+        return (12, 98, 476, 37)
+
+    def naming_textbox_rect(self):
+        return (12, 129, 476, 37)
+
+    def naming_submit_rect(self):
+        return (150, 189, 200, 60)
+
+    def naming_cancel_rect(self):
+        return (150, 253, 200, 60)
+
     # ---------------- 原版提示 / 玩家模板 ----------------
     def _tooltip_text(self):
         if self.drag_slider is not None or self.drag_pitch or self.drag_scroll:
@@ -867,6 +890,14 @@ class CharacterCreatorPanel:
 
     # ---------------- 点击命中 ----------------
     def _hit(self, mx: float, my: float):
+        if getattr(self, "naming", False):
+            x, y, w, h = self.naming_submit_rect()
+            if x <= mx < x + w and y <= my < y + h:
+                return ("name_submit", None)
+            x, y, w, h = self.naming_cancel_rect()
+            if x <= mx < x + w and y <= my < y + h:
+                return ("name_cancel", None)
+            return None
         # 底部按钮
         for i, name in enumerate(("cancel", "save")):
             x, y, w, h = self.bottom_rect(i)
@@ -940,6 +971,74 @@ class CharacterCreatorPanel:
         return None
 
     # ---------------- 事件 ----------------
+    def _open_naming(self):
+        # Click_Naming：先清空 _player.name，再打开 UIVirtualKeyboard(allowEmpty)
+        self.player_name = ""
+        self.name_text = ""
+        self.naming = True
+        self._name_tick = 0
+        self.hover = None
+        self.redraw()
+
+    def _submit_name(self):
+        # OnFinishedNaming：_player.name = name.Trim()
+        self.player_name = self.name_text.strip()
+        self.naming = False
+        self._name_tick = 0
+        self.hover = None
+        self.redraw()
+
+    def _cancel_naming(self):
+        # OnCanceledNaming 只返回上一 UI；Click_Naming 已把名字清空
+        self.naming = False
+        self.name_text = ""
+        self._name_tick = 0
+        self.hover = None
+        self.redraw()
+
+    def _on_escape(self, event):
+        if self._closed:
+            return
+        if self.naming:
+            self._cancel_naming()
+        else:
+            self.cancel()
+
+    def _on_return(self, event):
+        if self._closed:
+            return
+        if self.naming:
+            self._submit_name()
+        else:
+            self.save()
+
+    def _on_key(self, event):
+        if self._closed or not self.naming:
+            return
+        ks = getattr(event, "keysym", "")
+        if ks in ("Return", "KP_Enter", "Escape"):
+            return
+        if ks == "BackSpace":
+            self.name_text = self.name_text[:-1]
+            self._name_tick = 0
+            self.redraw()
+            return
+        if (getattr(event, "state", 0) & 0x4) and ks.lower() == "v":
+            try:
+                txt = self.win.clipboard_get()
+            except Exception:
+                txt = ""
+            txt = "".join(c for c in str(txt) if c.isprintable())
+            self.name_text = (self.name_text + txt)[:20]
+            self._name_tick = 0
+            self.redraw()
+            return
+        ch = getattr(event, "char", "")
+        if ch and ch.isprintable() and ch not in "\r\n\t" and len(self.name_text) < 20:
+            self.name_text += ch
+            self._name_tick = 0
+            self.redraw()
+
     def _mouse(self, event):
         return (event.x / self.scale, event.y / self.scale)
 
@@ -973,6 +1072,13 @@ class CharacterCreatorPanel:
             return
         mx, my = self._mouse(event)
         hit = self._hit(mx, my)
+        if getattr(self, "naming", False):
+            if hit is not None:
+                if hit[0] == "name_submit":
+                    self._submit_name()
+                elif hit[0] == "name_cancel":
+                    self._cancel_naming()
+            return
         if hit is None:
             # 没点到控件：允许拖动整个面板窗口
             self.drag_win = (event.x, event.y)
@@ -1082,7 +1188,9 @@ class CharacterCreatorPanel:
         elif kind == "pitch":
             self.drag_pitch = True
             self._drag_pitch_to(mx)
-        elif kind in ("hairpad", "info_name"):
+        elif kind == "info_name":
+            self._open_naming()
+        elif kind == "hairpad":
             pass
 
     def _drag_pitch_to(self, mx: float):
@@ -1132,7 +1240,7 @@ class CharacterCreatorPanel:
             self.redraw()
 
     def _on_wheel(self, event):
-        if self._closed or self.page != CAT_HAIR:
+        if self._closed or self.naming or self.page != CAT_HAIR:
             return
         delta = -1 if getattr(event, "delta", 0) > 0 else 1
         max_scroll = max(0, self.hair_content_height() - self.hair_list_inner_height())
@@ -1151,6 +1259,13 @@ class CharacterCreatorPanel:
     def _tick_anim(self):
         self._anim_id = None
         if self._closed:
+            return
+        if getattr(self, "naming", False):
+            # UITextBox 光标：40 帧周期亮 21 帧；70ms tick 下每 5 tick 翻转一次
+            self._name_tick += 1
+            if self._name_tick % 5 == 0:
+                self.redraw()
+            self._schedule_anim()
             return
         self.anim_row = 6 + ((self.anim_row - 6 + 1) % 14)
         self._update_preview()
@@ -1241,11 +1356,40 @@ class CharacterCreatorPanel:
         except Exception:
             return int(len(str(s)) * px)
 
+    def _draw_naming(self):
+        """桌面键鼠模式 UIVirtualKeyboard：标题 / 透明居中文本框 / 提交 / 取消。"""
+        W, H = LOGICAL_W, LOGICAL_H
+        backdrop = Image.new("RGBA", (W, H), (8, 12, 28, 196))
+        self._blit(("naming_bg",), backdrop, 0, 0)
+        lx, ly, lw, lh = self.naming_label_rect()
+        self._text(W / 2.0, ly + lh / 2.0, NAME_INPUT_TITLE, px=28,
+                   fill="#ffffff")
+        tx, ty, tw, th = self.naming_textbox_rect()
+        # UITextBox(0.78f, large): 文本颜色 Color.Lerp(White, tileColor, .2)
+        tc = "#f2f2f2"
+        self._text(W / 2.0, ty + th / 2.0, self.name_text, px=29, fill=tc)
+        if (self._name_tick // 5) % 2 == 0:
+            # 光标画在文本右侧（不参与居中，避免输入时文字左右跳动）
+            cx = W / 2.0 + self._text_width(self.name_text, 29) / 2.0
+            self._text(cx, ty + th / 2.0 + 2, "|", px=29, fill=tc,
+                       anchor="w")
+        for rect, label, hit in (
+                (self.naming_submit_rect(), NAME_SUBMIT, ("name_submit", None)),
+                (self.naming_cancel_rect(), NAME_CANCEL, ("name_cancel", None))):
+            sx, sy, sw, sh = rect
+            hovered = self.hover == hit
+            self._text(sx + sw / 2.0, sy + sh / 2.0, label,
+                       px=32 if hovered else 27,
+                       fill="#ffffff" if hovered else "#c0c0c0")
+
     def redraw(self):
         if self._closed:
             return
         self.canvas.delete("all")
         self._items = []
+        if getattr(self, "naming", False):
+            self._draw_naming()
+            return
         # 1) 主面板（UIPanel：原版 PanelBackground/PanelBorder 九宫格，
         #    BackgroundColor = (33,43,79)*0.8f）
         panel = make_panel(PANEL_W, PANEL_H, bg_rgb=MAIN_PANEL_RGB,
@@ -1342,14 +1486,15 @@ class CharacterCreatorPanel:
                               (255, 255, 255), 255)
             self._blit(("info_name_bd",), bd, nx, ny)
         title = NAME_TITLE
-        value = NAME_EMPTY
+        value = self.player_name if getattr(self, "player_name", "") else NAME_EMPTY
+        value_fill = "#ffffff" if getattr(self, "player_name", "") else "#808080"
         ty = ny + nh / 2.0 - 2
         self._text(nx + 10, ty, title, px=16, anchor="w",
                    fill="#ffffff")
         tw = self._text_width(title, 16)
         # UICharacterNameButton：空名字灰色 Color.Gray (128,128,128)
         self._text(nx + 10 + tw + 20, ty, value, px=16, anchor="w",
-                   fill="#808080")
+                   fill=value_fill)
 
         # 2) 四个难度按钮（原版 PanelGrayscale 九宫格 + 颜色乘法）
         for diff, label, color, _, _ in INFO_DIFF_SPECS:
