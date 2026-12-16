@@ -575,6 +575,15 @@ def main():
                      panel.canvas.find_all() if panel.canvas.type(i) == "text"]
         check("hover 控件显示官方中文 tooltip",
               "将玩家模板复制到剪贴板" in tip_texts)
+        panel.hover = ("cat", 9)
+        panel.mouse_xy = (495, 200)
+        tox, toy = panel._tooltip_xy(cc.TOOLTIPS[("cat", 9)])
+        check("右侧分类 tooltip 按原版规则钳回窗口内不被裁切",
+              tox == 40 and 0 <= tox and toy == 216, str((tox, toy)))
+        panel.mouse_xy = (200, 495)
+        tox2, toy2 = panel._tooltip_xy(cc.TOOLTIPS[("cat", 9)])
+        check("底部 tooltip Y 钳到窗口高-30",
+              toy2 == cc.LOGICAL_H - 30, str((tox2, toy2)))
         panel.hover = None
         # 保存：空名字点「创建」先进入命名键盘（allowEmpty=false）
         x, y, w, h = panel.bottom_rect(1)

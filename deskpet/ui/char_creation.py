@@ -770,6 +770,27 @@ class CharacterCreatorPanel:
             return None
         return TOOLTIPS.get(self.hover)
 
+    def _tooltip_xy(self, tip: str):
+        # 原版 Draw：位置 mouse+(16,16)；Y > screenHeight-30 时钳到该值；
+        # X > screenWidth-文字宽 时改放 screenWidth-460。
+        # 桌宠面板独立窗口只有 500 逻辑像素宽，按窗口边界做同等钳制，
+        # 否则最右侧分类按钮的 tooltip 会被窗口裁掉。
+        mx, my = getattr(self, "mouse_xy", (0.0, 0.0))
+        tx = float(mx) + 16.0
+        ty = float(my) + 16.0
+        try:
+            import tkinter.font as tkfont
+            tw = tkfont.Font(
+                root=self.origin_root, font=self._font(16)).measure(tip)
+            tw = tw / float(self.scale)
+        except Exception:
+            tw = len(tip) * 16.0
+        if ty > LOGICAL_H - 30:
+            ty = float(LOGICAL_H - 30)
+        if tx > LOGICAL_W - tw:
+            tx = float(LOGICAL_W - 460)
+        return (tx, ty)
+
     def _player_template(self) -> str:
         """GetPlayerTemplateValues：version=1 的 JSON 模板（颜色带 #）。"""
         ap = self.draft
@@ -1462,8 +1483,8 @@ class CharacterCreatorPanel:
         # 6) 原版鼠标悬停提示（在所有控件之上，位置 mouse+(16,16)）
         tip = self._tooltip_text()
         if tip:
-            mx, my = getattr(self, "mouse_xy", (0.0, 0.0))
-            self._text(mx + 16, my + 16, tip, px=16, anchor="nw",
+            tx, ty = self._tooltip_xy(tip)
+            self._text(tx, ty, tip, px=16, anchor="nw",
                        fill="#ffffff")
 
     def _draw_categories(self):
