@@ -167,7 +167,7 @@ def main():
             art.invalidate_appearance()
             for idx in range(26):
                 if idx <= 1:
-                    body_row = 6; fc, fr = COMPOSITE_FRONT[6]; bc, br = fc, fr + 2
+                    body_row = 0; fc, fr = COMPOSITE_FRONT[0]; bc, br = fc, fr + 2
                     tc = (0, 0)
                 elif idx <= 13:
                     body_row = 7 + (idx - 2) % 12
@@ -191,6 +191,23 @@ def main():
                         bad.append((v, idx, eye, d))
         check("10 体型×26 帧×3 眼皮零像素差", not bad,
               "共 %d 帧，差异 %d 例 %s" % (total, len(bad), bad[:5]))
+
+        # 1.1 站立帧必须是原版行 0，不能拿行 6 的行走帧冒充站立
+        ch = character.Character(hair=1, skin_variant=0, male=True,
+                                 colors=dict(col), custom=True).sanitize()
+        character.set_current(ch)
+        art.invalidate_appearance()
+        idle = rig.character_frame(ch, 0, eye_frame=0)
+        row0 = rig.compose_custom_frame(ch, body_row=0)
+        walk6 = rig.compose_custom_frame(ch, body_row=6)
+        walk7 = rig.compose_custom_frame(ch, body_row=7)
+        check("站立帧 = 原版站立行 0（不是行走行 6/7）",
+              diff_pixels(idle, row0) == 0
+              and diff_pixels(idle, walk6) > 0
+              and diff_pixels(idle, walk7) > 0,
+              "idle-row0=%d idle-row6=%d idle-row7=%d" % (
+                  diff_pixels(idle, row0), diff_pixels(idle, walk6),
+                  diff_pixels(idle, walk7)))
 
         # 2) 工具/持握姿态：原版前臂列 3/4/5 × 3 眼皮 × 10 体型
         bad2 = []

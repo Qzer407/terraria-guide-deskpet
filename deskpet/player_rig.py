@@ -380,8 +380,10 @@ def compose_custom_frame(appearance, body_row: int = 6, leg_row: int | None = No
 
 
 # 宠物 26 帧 → 玩家分层参数
-# 0-1 站立（行 6）、2-13 行走（行 7..18）、14-19 挥手（站立 + 举手手臂）、
+# 0-1 站立（原版 Player.cs：站定 bodyFrame.Y = 0、legFrame.Y = 0，不是行走行 6）、
+# 2-13 行走（行 7..18）、14-19 挥手（站立 + 举手手臂）、
 # 20-25 伸手/动作（沿用工具段默认前臂列）
+IDLE_BODY_ROW = 0
 WAVE_POSE_COLS = (3, 3, 4, 4)
 DEFAULT_POSE_COLS = {20: 4, 21: 3, 22: 5, 23: 4, 24: 5, 25: 4}
 
@@ -392,7 +394,8 @@ def character_frame(appearance, frame_index: int, eye_frame: int = 0) -> Image.I
         return None
     idx = max(0, min(25, int(frame_index)))
     if idx <= 1:
-        return compose_custom_frame(appearance, body_row=6, eye_frame=eye_frame)
+        return compose_custom_frame(appearance, body_row=IDLE_BODY_ROW,
+                                    eye_frame=eye_frame)
     if idx <= 13:
         row = 7 + (idx - 2) % 12
         return compose_custom_frame(appearance, body_row=row, eye_frame=eye_frame)
