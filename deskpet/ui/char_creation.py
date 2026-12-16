@@ -133,6 +133,18 @@ ARMOR_ICON_SPECS = (
 )
 SEPARATOR_RGB = (81, 83, 149)
 SEPARATOR_ALPHA = 229
+# 原版 _defaultHairstylesForClothStyle：未点过发型前，各体型使用默认发型
+DEFAULT_CLOTH_HAIRS = {
+    0: 0, 2: 1, 1: 12, 3: 2, 8: 28,
+    9: 68, 7: 18, 5: 22, 6: 81, 4: 5,
+}
+# 原版 Click_RandomizePlayer 的 switch(player.hair + 1) 女性发型 case 列表
+FEMALE_HAIR_STYLES = frozenset(x - 1 for x in (
+    5, 6, 7, 10, 12, 19, 22, 23, 26, 27, 30, 33, 34, 35, 37, 38, 39, 40, 41,
+    44, 45, 46, 47, 48, 49, 51, 56, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74,
+    79, 80, 81, 82, 84, 85, 86, 87, 88, 90, 91, 92, 93, 95, 96, 98, 100,
+    102, 104, 107, 108, 113, 124, 126, 133, 134, 135, 144, 146, 147, 163, 165,
+))
 
 # CategoryId（和原版一致）
 CAT_INFO, CAT_CLOTH, CAT_HAIR, CAT_HAIRCOLOR = 0, 1, 2, 3
@@ -424,6 +436,9 @@ class CharacterCreatorPanel:
         self.armor_preview = 0        # 套装预览选择（仅记录状态）
         self.voice_play_count = 0
         self.mouse_xy = (0.0, 0.0)
+        # 原版新角色 _lastSelectedHairstyle=null；编辑已保存的自定义角色则视为已选
+        self.hair_chosen = bool(getattr(base, "custom", False))
+        self._old_male_for_voice_auto_switch = bool(self.draft.male)
         self.hair_styles = list(character.available_hair_styles())
         self._photos: dict = {}
         self._items = []
@@ -760,6 +775,7 @@ class CharacterCreatorPanel:
         try:
             if "hairStyle" in d:
                 ap.hair = int(d["hairStyle"])
+                self.hair_chosen = True
             if "clothingStyle" in d:
                 ap.skin_variant = int(d["clothingStyle"])
             if "voiceStyle" in d:
@@ -788,11 +804,28 @@ class CharacterCreatorPanel:
             self.hsl = list(character.rgb_to_scaled_hsl(rgb))
         return True
 
+    def _update_selected_gender(self):
+        """原版 UpdateSelectedGender：性别变化时男1/女2自动互换并试听。"""
+        old_male = getattr(self, "_old_male_for_voice_auto_switch",
+                           bool(self.draft.male))
+        if old_male == self.draft.male:
+            self.voice_play_count = getattr(self, "voice_play_count", 0) + 1
+            return
+        if self.voice_variant == 1 and old_male:
+            self.voice_variant = 2
+        elif self.voice_variant == 2 and not old_male:
+            self.voice_variant = 1
+        self._old_male_for_voice_auto_switch = bool(self.draft.male)
+        self.voice_play_count = getattr(self, "voice_play_count", 0) + 1
+
     def _randomize_player(self):
         """Click_RandomizePlayer：按原版规则随机发型/五官/肤色/衣服/语音。"""
         ap = self.draft
+        old_male = bool(ap.male)
         styles = list(character.available_hair_styles())
         ap.hair = random.choice(styles) if styles else 0
+        # 原版随机玩家后 _lastSelectedHairstyle = player.hair
+        self.hair_chosen = True
 
         def rand_scaled_hsl():
             return tuple(character.scaled_hsl_to_rgb(
@@ -818,11 +851,16 @@ class CharacterCreatorPanel:
                    "pants_color", "shoe_color"):
             ap.colors[ck] = rand_color()
         ap.skin_variant = random.choice(list(character.CLOTH_STYLES))
-        # 语音：男性 1 / 女性 2，另有 50% 概率 3；音调保持当前值
+        # 语音：按随机前的性别给男1/女2，另有 50% 概率 3；音调保持当前值
         self.voice_variant = 3 if random.randrange(2) == 0 else (
-            1 if ap.male else 2)
+            1 if old_male else 2)
+        # 原版按随机发型决定性别；随后 Click_CharClothStyle + 结尾各调一次
+        # UpdateSelectedGender（首次做 1↔2 自动切换并试听，第二次再试听）
+        ap.male = ap.hair not in FEMALE_HAIR_STYLES
         self.armor_preview = 0
         ap.sanitize()
+        self._update_selected_gender()
+        self._update_selected_gender()
         if self.page in COLOR_CAT_KEY:
             rgb = tuple(ap.colors.get(COLOR_CAT_KEY[self.page], (255, 255, 255)))
             self.hsl = list(character.rgb_to_scaled_hsl(rgb))
@@ -953,9 +991,22 @@ class CharacterCreatorPanel:
             self.redraw()
         elif kind == "hair":
             self.draft.hair = int(self.hair_styles[val])
+            self.hair_chosen = True
             self.redraw()
         elif kind == "cloth":
-            self.draft.skin_variant = int(character.CLOTH_STYLES[val])
+            # 原版 Click_CharClothStyle：盔甲预览中首次点击只卸甲不换体型
+            if getattr(self, "armor_preview", 0):
+                self.armor_preview = 0
+                self.redraw()
+                return
+            style_id = int(character.CLOTH_STYLES[val])
+            self.draft.skin_variant = style_id
+            # 原版 TryAutoAssigningHair：没点过发型前按体型套默认发型
+            if not getattr(self, "hair_chosen", False):
+                self.draft.hair = DEFAULT_CLOTH_HAIRS.get(
+                    style_id, self.draft.hair)
+            # 原版 Click_CharClothStyle 结尾 UpdateSelectedGender → 试听
+            self._update_selected_gender()
             self.redraw()
         elif kind == "slider":
             self.drag_slider = val
@@ -1103,6 +1154,10 @@ class CharacterCreatorPanel:
             return
         self.anim_row = 6 + ((self.anim_row - 6 + 1) % 14)
         self._update_preview()
+        if (self.page == CAT_CLOTH and self.hover and
+                self.hover[0] == "cloth"):
+            # 原版 UIClothStyleButton.MouseOver 会 SetAnimated(true)
+            self.redraw()
         self._schedule_anim()
 
     def _preview_image(self):
@@ -1334,11 +1389,17 @@ class CharacterCreatorPanel:
         self._text(dx + dw / 2.0, dy + 56.5, desc, px=15, anchor="center",
                    fill="#ffffff", width=dw - 40)
 
-    def _cloth_preview(self, variant: int) -> Image.Image | None:
+    def _cloth_effective_hair(self, variant: int) -> int:
+        if getattr(self, "hair_chosen", False):
+            return int(self.draft.hair)
+        return int(DEFAULT_CLOTH_HAIRS.get(int(variant), self.draft.hair))
+
+    def _cloth_preview(self, variant: int, body_row: int = 0) -> Image.Image | None:
         ch = self.draft.copy()
         ch.skin_variant = int(variant)
+        ch.hair = self._cloth_effective_hair(variant)
         ch.custom = True
-        return player_rig.compose_custom_frame(ch, body_row=6)
+        return player_rig.compose_custom_frame(ch, body_row=body_row)
 
     def _draw_cloth_page(self):
         for i, variant in enumerate(character.CLOTH_STYLES):
@@ -1358,10 +1419,11 @@ class CharacterCreatorPanel:
                 bd = make_spliced("categorypanelborder.png", w, h, 10,
                                   (255, 255, 255), 255)
                 self._blit(("clothbd", i), bd, x, y)
-            fr = self._cloth_preview(variant)
+            row = self.anim_row if hovered else 0
+            fr = self._cloth_preview(variant, row)
             if fr is not None:
-                key = ("clothchar", variant, self.draft.hair,
-                       self.draft.male,
+                key = ("clothchar", variant, self._cloth_effective_hair(variant),
+                       row, self.draft.male,
                        tuple(self.draft.colors[k] for k in character.COLOR_KEYS))
                 self._blit(key, fr, x + (w - FW) // 2, y + (h - FH) // 2)
         self._draw_cloth_bottom()

@@ -247,15 +247,51 @@ def main():
     g2.pitch_pos = 0.35
     g2.page = cc.CAT_INFO
     g2._randomize_player()
-    check("随机玩家按原版规则（眼暗/肤色带/保留音调/清空盔甲）",
+    check("随机玩家按原版规则（眼暗/肤色带/保留音调/清空盔甲/性别随发型）",
           sum(g2.draft.colors["eye_color"]) <= 300 and
           g2.draft.hair in styles and g2.draft.skin_variant in ch.CLOTH_STYLES and
+          g2.draft.male == (g2.draft.hair not in cc.FEMALE_HAIR_STYLES) and
+          g2.voice_play_count == 2 and
           g2.voice_variant in (1, 2, 3) and g2.pitch_pos == 0.35 and
           g2.armor_preview == 0 and
           144 <= g2.draft.colors["skin_color"][0] <= 255 and
           66 <= g2.draft.colors["skin_color"][1] <= 168 and
           45 <= g2.draft.colors["skin_color"][2] <= 132,
-          str((g2.draft.colors, g2.pitch_pos, g2.armor_preview)))
+          str((g2.draft.colors, g2.pitch_pos, g2.armor_preview,
+               g2.draft.male, g2.voice_play_count)))
+    g4 = Geo()
+    g4.draft = ch.Character.default("ash", custom=True)
+    g4.draft.male = False
+    g4.voice_variant = 1
+    g4.voice_play_count = 0
+    g4._old_male_for_voice_auto_switch = True
+    g4._update_selected_gender()
+    check("男→女 语音 1 自动切 2 并试听",
+          g4.voice_variant == 2 and g4.voice_play_count == 1 and
+          g4._old_male_for_voice_auto_switch is False)
+    g4.draft.male = True
+    g4.voice_variant = 2
+    g4._update_selected_gender()
+    check("女→男 语音 2 自动切 1 并试听",
+          g4.voice_variant == 1 and g4.voice_play_count == 2 and
+          g4._old_male_for_voice_auto_switch is True)
+    g4._update_selected_gender()
+    check("性别未变只试听不切语音",
+          g4.voice_variant == 1 and g4.voice_play_count == 3)
+    check("女性发型 case 数量与原版一致",
+          len(cc.FEMALE_HAIR_STYLES) == 69 and
+          4 in cc.FEMALE_HAIR_STYLES and 21 in cc.FEMALE_HAIR_STYLES and
+          0 not in cc.FEMALE_HAIR_STYLES and 1 not in cc.FEMALE_HAIR_STYLES)
+    check("原版各体型默认发型表", cc.DEFAULT_CLOTH_HAIRS == {
+        0: 0, 2: 1, 1: 12, 3: 2, 8: 28, 9: 68, 7: 18, 5: 22, 6: 81, 4: 5})
+    g3 = Geo()
+    g3.draft = ch.Character.default("ash", custom=True)
+    g3.hair_chosen = False
+    check("未选发型时体型预览用体型默认发型",
+          g3._cloth_effective_hair(0) == 0 and
+          g3._cloth_effective_hair(2) == 1 and
+          g3._cloth_effective_hair(4) == 5 and
+          g3.cloth_rect(0) and g3.cloth_armor_rect(0) == (276, 231, 32, 32))
 
     # ---------------- 面板交互 smoke（需要 Tk 窗口） ----------------
     try:
@@ -314,6 +350,19 @@ def main():
         dx, dy, dw, dh = panel.info_difficulty_rect(0)
         click(panel, dx + dw / 2, dy + dh / 2)
         check("信息页点回经典难度", panel.info_difficulty == 0)
+        check("未选发型时体型预览各有原版默认发型",
+              panel.hair_chosen is False and
+              panel._cloth_preview(0, 0).tobytes() !=
+              panel._cloth_preview(1, 0).tobytes())
+        x, y, w, h = panel.category_rect(cc.CAT_CLOTH)
+        click(panel, x + w / 2, y + h / 2)
+        cx, cy, cw, chh = panel.cloth_rect(3)
+        click(panel, cx + cw / 2, cy + chh / 2)
+        check("未选发型时点体型自动套用默认发型",
+              panel.draft.skin_variant == ch.CLOTH_STYLES[3] and
+              panel.draft.hair == cc.DEFAULT_CLOTH_HAIRS[ch.CLOTH_STYLES[3]] and
+              panel.hair_chosen is False,
+              str((panel.draft.skin_variant, panel.draft.hair)))
         # 点发型分类 → 选第 2 个发型（非默认）
         x, y, w, h = panel.category_rect(cc.CAT_HAIR)
         click(panel, x + w / 2, y + h / 2)
@@ -375,9 +424,19 @@ def main():
         click(panel, x + w / 2, y + h / 2)
         check("点击分类切到衣服页", panel.page == cc.CAT_CLOTH)
         cx, cy, cw, chh = panel.cloth_rect(2)
+        sv0 = panel.draft.skin_variant
+        vpc0 = panel.voice_play_count
+        panel.armor_preview = 2
         click(panel, cx + cw / 2, cy + chh / 2)
-        check("点击衣服体型按钮", panel.draft.skin_variant == ch.CLOTH_STYLES[2],
-              str(panel.draft.skin_variant))
+        check("盔甲预览时首次点体型只卸甲不换体型",
+              panel.armor_preview == 0 and
+              panel.draft.skin_variant == sv0 and sv0 != ch.CLOTH_STYLES[2] and
+              panel.voice_play_count == vpc0,
+              str((panel.armor_preview, panel.draft.skin_variant)))
+        click(panel, cx + cw / 2, cy + chh / 2)
+        check("点击衣服体型按钮", panel.draft.skin_variant == ch.CLOTH_STYLES[2] and
+              panel.voice_play_count == vpc0 + 1,
+              str((panel.draft.skin_variant, panel.voice_play_count)))
         # 类型页底部控件：语音切换/试听、音调滑块、模板往返、tooltip
         v0 = panel.voice_variant
         vx, vy, vw, vh = panel.cloth_voice_next_rect()
