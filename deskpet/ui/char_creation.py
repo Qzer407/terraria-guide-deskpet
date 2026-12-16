@@ -101,8 +101,8 @@ TOOLTIPS = {
     ("template", "paste"): "从剪贴板粘贴玩家模板",
     ("template", "random"): "随机玩家",
     ("armor", 0): "查看你的套装",
-    ("armor", 1): "预览神圣盔甲",
-    ("armor", 2): "预览银盔甲",
+    ("armor", 1): "预览银盔甲",
+    ("armor", 2): "预览神圣盔甲",
     ("armor", 3): "预览正装",
     ("armor", 4): "预览泳装",
     ("pitch", None): "调整语音音调",
@@ -121,13 +121,15 @@ VOICE_COLORS = {
     3: (50, 205, 50),     # Color.LimeGreen
 }
 
-# 底部套装预览图标：(贴图, 是否按发色着色)
+# 底部套装预览图标：(贴图, 是否按发色着色, 原版 HAlign)
+# 源码按 0=.0 / 1=.5 / 2=.25 / 3=.75 / 4=1 横向摆放，
+# 因此实际从左到右是：271(无甲) / 91(银) / 5660(神圣) / 239(正装) / 237(泳装)。
 ARMOR_ICON_SPECS = (
-    ("item_271.png", True),
-    ("item_5660.png", False),
-    ("item_91.png", False),
-    ("item_239.png", False),
-    ("item_237.png", False),
+    ("item_271.png", True, 0.0),
+    ("item_91.png", False, 0.25),
+    ("item_5660.png", False, 0.5),
+    ("item_239.png", False, 0.75),
+    ("item_237.png", False, 1.0),
 )
 SEPARATOR_RGB = (81, 83, 149)
 SEPARATOR_ALPHA = 229
@@ -787,15 +789,40 @@ class CharacterCreatorPanel:
         return True
 
     def _randomize_player(self):
+        """Click_RandomizePlayer：按原版规则随机发型/五官/肤色/衣服/语音。"""
         ap = self.draft
         styles = list(character.available_hair_styles())
         ap.hair = random.choice(styles) if styles else 0
+
+        def rand_scaled_hsl():
+            return tuple(character.scaled_hsl_to_rgb(
+                random.random(), random.random(), random.random()))
+
+        def rand_color():
+            return tuple(max(0, min(255, int(v))) for v in rand_scaled_hsl())
+
+        eye = rand_color()
+        while sum(eye) > 300:
+            eye = rand_color()
+        ap.colors["eye_color"] = eye
+        # 肤色：ScaledHsl 之外的专门肤色生成（0.6~1.2 明暗系数，>1 夹到 1）
+        num = random.randrange(60, 120) / 100.0
+        if num > 1.0:
+            num = 1.0
+        ap.colors["skin_color"] = (
+            int(random.randrange(240, 255) * num),
+            int(random.randrange(110, 140) * num),
+            int(random.randrange(75, 110) * num),
+        )
+        for ck in ("hair_color", "shirt_color", "under_shirt_color",
+                   "pants_color", "shoe_color"):
+            ap.colors[ck] = rand_color()
         ap.skin_variant = random.choice(list(character.CLOTH_STYLES))
-        for ck in character.COLOR_KEYS:
-            ap.colors[ck] = (random.randrange(256), random.randrange(256),
-                             random.randrange(256))
-        self.voice_variant = random.choice(list(VOICE_ORDER))
-        self.pitch_pos = round(random.randrange(21) / 20.0, 2)
+        # 语音：男性 1 / 女性 2，另有 50% 概率 3；音调保持当前值
+        self.voice_variant = 3 if random.randrange(2) == 0 else (
+            1 if ap.male else 2)
+        self.armor_preview = 0
+        ap.sanitize()
         if self.page in COLOR_CAT_KEY:
             rgb = tuple(ap.colors.get(COLOR_CAT_KEY[self.page], (255, 255, 255)))
             self.hsl = list(character.rgb_to_scaled_hsl(rgb))
@@ -990,10 +1017,13 @@ class CharacterCreatorPanel:
             if val == "prev":
                 idx = VOICE_ORDER.index(self.voice_variant)
                 self.voice_variant = VOICE_ORDER[(idx - 1) % len(VOICE_ORDER)]
+                # 原版 Click_VoiceCycleBack/Forward 切换后都会 PlayVoicePreview
+                self.voice_play_count = getattr(self, "voice_play_count", 0) + 1
                 self.redraw()
             elif val == "next":
                 idx = VOICE_ORDER.index(self.voice_variant)
                 self.voice_variant = VOICE_ORDER[(idx + 1) % len(VOICE_ORDER)]
+                self.voice_play_count = getattr(self, "voice_play_count", 0) + 1
                 self.redraw()
             elif val == "play":
                 # 原版播放 PlayerVoiceID 受伤音效；无原版语音素材，仅记录触发
@@ -1490,7 +1520,7 @@ class CharacterCreatorPanel:
     def _draw_cloth_bottom(self):
         # 5 个套装预览小按钮（Item 271 按发色 SetColor(hairColor)）
         hair_rgb = tuple(self.draft.colors.get("hair_color", (255, 255, 255)))
-        for i, (fname, use_hair) in enumerate(ARMOR_ICON_SPECS):
+        for i, (fname, use_hair, _halign) in enumerate(ARMOR_ICON_SPECS):
             x, y, _, _ = self.cloth_armor_rect(i)
             hovered = self.hover == ("armor", i)
             self._draw_cloth_small_button(

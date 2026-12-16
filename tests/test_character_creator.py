@@ -228,6 +228,34 @@ def main():
           cc.ui_tex("texturepackbuttons.png").size == (64, 64) and
           cc.ui_tex("texturepackbuttonsoutline.png").size == (64, 64) and
           cc.ui_tex("voice.png").size == (26, 32))
+    # 195 轮：原版装甲按钮 HAlign 顺序（银=91 在左，神圣=5660 在中）
+    check("套装按钮视觉顺序按原版 HAlign",
+          [x[0] for x in cc.ARMOR_ICON_SPECS] == [
+              "item_271.png", "item_91.png", "item_5660.png",
+              "item_239.png", "item_237.png"] and
+          [x[2] for x in cc.ARMOR_ICON_SPECS] == [0.0, 0.25, 0.5, 0.75, 1.0])
+    check("套装按钮 tooltip 对应正确语义",
+          cc.TOOLTIPS[("armor", 0)] == "查看你的套装" and
+          cc.TOOLTIPS[("armor", 1)] == "预览银盔甲" and
+          cc.TOOLTIPS[("armor", 2)] == "预览神圣盔甲" and
+          cc.TOOLTIPS[("armor", 3)] == "预览正装" and
+          cc.TOOLTIPS[("armor", 4)] == "预览泳装")
+    g2 = Geo()
+    g2.draft = ch.Character.default("ash", custom=True)
+    g2.voice_variant = 1
+    g2.armor_preview = 2
+    g2.pitch_pos = 0.35
+    g2.page = cc.CAT_INFO
+    g2._randomize_player()
+    check("随机玩家按原版规则（眼暗/肤色带/保留音调/清空盔甲）",
+          sum(g2.draft.colors["eye_color"]) <= 300 and
+          g2.draft.hair in styles and g2.draft.skin_variant in ch.CLOTH_STYLES and
+          g2.voice_variant in (1, 2, 3) and g2.pitch_pos == 0.35 and
+          g2.armor_preview == 0 and
+          144 <= g2.draft.colors["skin_color"][0] <= 255 and
+          66 <= g2.draft.colors["skin_color"][1] <= 168 and
+          45 <= g2.draft.colors["skin_color"][2] <= 132,
+          str((g2.draft.colors, g2.pitch_pos, g2.armor_preview)))
 
     # ---------------- 面板交互 smoke（需要 Tk 窗口） ----------------
     try:
