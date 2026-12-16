@@ -50,9 +50,22 @@ def main():
     except Exception:
         pass
     check_true("死后立绘藏起来", state == "hidden", "state=%r" % state)
-    check_true("原地立了墓碑", p.grave.alive())
-    check("墓碑立在倒下那一点", p.death_x, p.grave.cx, 2.0, "px")
+    check_true("死后墓碑出现", p.grave.alive())
+    # 原版：墓碑从死亡位置被抛出（flung），落地前还在空中弹跳，不是原地立着
+    check_true("死亡时墓碑被抛出、下落中",
+               (not p.grave.placed) and p.grave.state == "fly",
+               "state=%s placed=%s" % (p.grave.state, p.grave.placed))
+    # 等它弹跳完、找到 2 格宽平地放下（原版会落到合适位置才变成 2x2 图格）
+    t_land = time.perf_counter()
+    while time.perf_counter() - t_land < 4.0 and not p.grave.placed:
+        pump(p, 0.05)
+    check_true("弹跳后落到平地放下", p.grave.placed and p.grave.alive(),
+               "state=%s placed=%s" % (p.grave.state, p.grave.placed))
     check("墓碑底边贴地", p.death_y, p.grave.feet, 2.0, "px")
+    # 放下后必须一直留着：原版墓碑不会自己消失，只有被镐挖掉才没
+    pump(p, 1.0)
+    check_true("放下后不会自己消失", p.grave.alive() and p.grave.placed,
+               "alive=%s placed=%s" % (p.grave.alive(), p.grave.placed))
 
     # ---- 2b. 碑必须落在「看得见的地方」：贴边死亡时碑底/左右都被夹进屏幕 ----
     _vl, _vt, _vr, _vb = virtual_screen()
@@ -142,6 +155,37 @@ def main():
     pump(p, 0.4)
     check_true("挖完回到 idle", p.mode in ("idle", "walk", "pickup"),
                "mode=%s" % p.mode)
+
+    # ---- 6. 回归：挖完墓碑（_closing 用过）之后再死一次，新墓碑不能出现就消失 ----
+    p.invuln_until = 0.0
+    p.hp = 1
+    p.hit_by_mob(10, 999)
+    t_again = time.perf_counter()
+    while time.perf_counter() - t_again < 4.0 and not p.grave.placed:
+        pump(p, 0.05)
+    pump(p, 1.2)
+    check_true("挖过一块后再死，新墓碑留得住",
+               p.grave.alive() and p.grave.placed,
+               "alive=%s placed=%s" % (p.grave.alive(), p.grave.placed))
+
+    # ---- 7. 原版：复活回家后立刻再死一次，场上的多块墓碑共存且不重叠 ----
+    p.revive_at = time.perf_counter() - 0.01
+    pump(p, 0.2)
+    p.die_demo()
+    t_again = time.perf_counter()
+    while time.perf_counter() - t_again < 4.0 and not p.grave.placed:
+        pump(p, 0.05)
+    pump(p, 0.6)
+    placed = [g for g in p.graveyard.stones if g.alive() and g.placed]
+    check_true("多块墓碑可以同时存在", len(placed) >= 2,
+               "立着 %d 块" % len(placed))
+    overlap = False
+    for i in range(len(placed)):
+        for j in range(i + 1, len(placed)):
+            if abs(placed[i].cx - placed[j].cx) < (placed[i].w + placed[j].w) / 2.0:
+                overlap = True
+    check_true("两块墓碑不重叠", not overlap,
+               "x=%s" % [round(g.cx, 1) for g in placed])
 
     close(p)
 

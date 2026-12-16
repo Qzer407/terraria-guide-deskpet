@@ -291,7 +291,8 @@ class DeskPet:
         # 钓鱼 / 挖矿：菜单点的一次性动作，和砍树一样不进 RULES
         self.fishing = fishing_scene.Fishing(self)
         self.mining = mining_scene.Mining(self)
-        # 墓碑：死后立一块，复活后自己走过去挖掉（见 scenes/grave.py）
+        # 墓碑：死亡时从死亡点抛出（抛出→弹跳→找 2 格宽平地放下，见 scenes/grave.py）
+        self.graveyard = grave_scene.Graveyard(self)
         self.grave = grave_scene.Tombstone(self)
         self.grave_dig = grave_scene.GraveDig(self)
         self.next_scene = {}
@@ -689,9 +690,9 @@ class DeskPet:
                 self.canvas.itemconfig(self.sprite_item, state="hidden")
         except Exception:
             pass
-        # 墓碑立在倒下的那一点（原版已放置墓碑贴图，2x2 格）
+        # 原版：死亡时墓碑从死亡位置被抛出，弹跳后落到 2 格宽平地；多块墓碑可共存
         try:
-            self.grave.place(self.death_x, self.death_y)
+            self.grave = self.graveyard.spawn(self.death_x, self.death_y)
         except Exception as exc:            # 立碑失败不能连带复活流程一起废掉
             crash.log_error("立墓碑", exc)
         self._mobs_leave()
@@ -722,20 +723,25 @@ class DeskPet:
                 self.canvas.itemconfig(self.sprite_item, state="normal")
         except Exception:
             pass
+        # 优先去挖本次（最近）那块墓碑；如果它已经消失就退而挖场上最近放下的
+        stone = self.grave
+        if stone is None or not stone.alive():
+            stone = self.graveyard.latest_placed()
+        base_x = stone.cx if stone is not None and stone.alive() else self.death_x
         # 从墓碑旁边回来：给「走过去挖」留出这段路，别直接站在墓碑上
         w = self._win_size()[0]
         away = grave_scene.REVIVE_AWAY * self.k
         vl, _vt, vr, _vb = virtual_screen()
         mid = (vl + vr) / 2.0
         # 墓碑在左半边就从右边回来，反之亦然 —— 别把人放到屏幕外面
-        cx_new = self.death_x + away if self.death_x < mid else self.death_x - away
+        cx_new = base_x + away if base_x < mid else base_x - away
         cx_new = max(vl + w / 2.0 + 8.0, min(cx_new, vr - w / 2.0 - 8.0))
         self.x = cx_new - w / 2.0
         self.y = float(self._stand_y())
         self._place()
         self.set_mode("idle")
-        if self.grave.alive():
-            self.grave_dig.assign(self.grave)
+        if stone is not None and stone.alive():
+            self.grave_dig.assign(stone)
 
     def _tick_knock(self, dt):
         """把剩下的击退距离走完。只挪 x，不改状态、不碰 y。"""
@@ -1730,12 +1736,11 @@ class DeskPet:
         # ---- 砍树：树在自己的小窗口上，自己推进（不占 _tick 的分支）----
         self.chop.tick(t)
 
-        # ---- 墓碑：石屑飘、复活后走过去挖 ----
-        # 只有「人活着、没在忙别的」才轮到它；死亡期间墓碑只是立着不动。
-        self.grave.tick(t)
+        # ---- 墓碑：抛出/弹跳/放下、石屑飘、复活后走过去挖 ----
+        # 只有「人活着、没在忙别的」才轮到挖；死亡期间墓碑照常按物理落位。
+        self.graveyard.tick(t)
         if self.alive and not self.dragging and not self.takeover:
             self.grave_dig.tick(t)
-        grave_scene.close_when_idle(self.grave)
 
         # ---- 兔子：自己跳自己的 ----
         self.bunny.tick(t)
