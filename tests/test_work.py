@@ -11,6 +11,8 @@ from __future__ import annotations
 import datetime
 import time
 
+from PIL import Image
+
 # 先 import harness：它负责把项目根塞进 sys.path，之后才能 import deskpet.*
 from harness import check, check_true, close, info, pet, pump, finish
 
@@ -36,19 +38,39 @@ check_true("木钓竿素材存在 48x42", _png_size(paths.WOOD_FISHING_POLE) == 
 check_true("铜镐素材存在 32x32", _png_size(paths.COPPER_PICKAXE) == (32, 32),
            str(_png_size(paths.COPPER_PICKAXE)))
 
-# 原版木钓竿的竿尖在右上端（原图 48x48 的杆身从左下 (2,44) 斜到右上 (47,11)）。
-# 鱼线必须系在竿尖，不能系在顶上那团绿叶上（旧值 0.42,0.03 就是绿叶）。
-check_true("钓竿竿尖取在右上端（x>0.9）", pet_art.ROD_TIP[0] > 0.9,
-           str(pet_art.ROD_TIP))
-# 镜像拿法：角色朝左时是整张工具图连同握点一起镜像；旧版只镜像图不镜像握点，
-# 竿/镐/斧朝左就会整体飘到身体另一侧。这里锁死握点在镜像图上左右对称。
-for _name, _fn in (("钓竿", pet_art.rod_image), ("铜镐", pet_art.pick_image),
-                   ("铜斧", pet_art.axe_image)):
-    _imr, _gr = _fn(48, True, 0.0) if _name != "钓竿" else _fn(48, True)
-    _iml, _gl = _fn(48, False, 0.0) if _name != "钓竿" else _fn(48, False)
-    check_true("%s 朝左时握点跟图一起镜像" % _name,
-               abs((_gl[0] + _gr[0]) - _iml.width) <= 1.0,
-               "grip 右=%.1f 左=%.1f 图宽=%d" % (_gr[0], _gl[0], _iml.width))
+# 原版 useStyle==1 的挥动几何（Player.cs ItemCheck_ApplyUseStyle）：
+# rotation = (t-0.5)*(-dir)*3.5 - dir*0.3，t 从 1 走到 0，朝右时起手 -2.05rad、
+# 收势 +1.45rad；位置按整图宽高分三段。钓竿持握是 holdStyle==1：原点在
+# 身体中轴 +8*dir、帧本地 y=42（pos.Y+24+4），rotation=0。
+_x1, _y1, _th1 = pet_art.use_swing_pose("axe", 1.0, 1)
+_x0, _y0, _th0 = pet_art.use_swing_pose("axe", 0.0, 1)
+check_true("斧起手在头顶后上方、收势劈到身前下方（原版公式）",
+           abs(_th1 - (-2.05)) < 1e-6 and abs(_th0 - 1.45) < 1e-6
+           and abs(_x1 - 10.0) < 1e-6 and abs(_y1 - 24.0) < 1e-6
+           and abs(_x0 - 26.0) < 1e-6 and abs(_y0 - 38.0) < 1e-6,
+           "t=1:(%.1f,%.1f,%.2f) t=0:(%.1f,%.1f,%.2f)" % (_x1, _y1, _th1, _x0, _y0, _th0))
+_r1, _ry1, _rth1 = pet_art.use_swing_pose("rod", 1.0, 1)
+_r0, _ry0, _rth0 = pet_art.use_swing_pose("rod", 0.0, 1)
+check_true("钓竿甩竿起手/收势按 48 宽分档（原版公式）",
+           abs(_r1 - 14.0) < 1e-6 and abs(_ry1 - 24.0) < 1e-6
+           and abs(_r0 - 30.0) < 1e-6 and abs(_ry0 - 38.0) < 1e-6
+           and abs(_rth1 - (-2.05)) < 1e-6 and abs(_rth0 - 1.45) < 1e-6,
+           "t=1:(%.1f,%.1f,%.2f) t=0:(%.1f,%.1f,%.2f)" % (_r1, _ry1, _rth1, _r0, _ry0, _rth0))
+for _d, _ex in ((1, 28.0), (-1, 12.0)):
+    _hx, _hy, _hth = pet_art.use_hold_pose("rod", _d)
+    check_true("钓竿持握位置 dir=%d 原版 holdStyle==1" % _d,
+               abs(_hx - _ex) < 1e-6 and abs(_hy - 42.0) < 1e-6 and _hth == 0.0,
+               "(%.1f,%.1f,%.2f)" % (_hx, _hy, _hth))
+# 整张物品原图尺寸：钓竿补回 48x48（原版 heldItemFrame 是整张图，不是裁过的 42 高）
+check_true("钓竿按原版整图 48x48 绘制", pet_art.full_tool_image("rod", 1.0).size == (48, 48),
+           str(pet_art.full_tool_image("rod", 1.0).size))
+# 朝左时整图镜像、原点在镜像图右下角；朝左右下角之和 = 图宽
+_imr, _pr, _ = pet_art.tool_draw("rod", 1.0, 1, None)
+_iml, _pl, _ = pet_art.tool_draw("rod", 1.0, -1, None)
+check_true("钓竿朝左是整图镜像+镜像原点",
+           abs((_pl + _pr) - _imr.width) < 1e-6
+           and _iml.tobytes() == _imr.transpose(Image.FLIP_LEFT_RIGHT).tobytes(),
+           "右原点=%.1f 左原点=%.1f 宽=%d" % (_pr, _pl, _imr.width))
 # 竿梢坐标朝右/朝左关于画布中线对称
 _tip_r = pet_art.rod_tip(128, True, 0, 0)
 _tip_l = pet_art.rod_tip(128, False, 0, 0)

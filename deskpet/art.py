@@ -53,24 +53,16 @@ HAND_OVERRIDE = {ATTACK_FRAME: (0.262, 0.560)}
 # --------------------------------------------------------------------------- #
 AXE_PATH = paths.COPPER_AXE
 
-AXE_SRC_H = 28          # 铜斧源图 32x28，和 56 高的立绘同一把尺子（1:1）
-# 斧子握在柄尾：图里斧柄从左下 (2,26) 斜到右上 (17,9)，刃在右上。
-# 拳头抓在柄的最后 8% 处，也就是 (0.16, 0.80) —— 比原来抓在柄中间那版
-# 少露半截柄在拳头外面，挥起来才像「人手一支斧」，而不是「斧子插在胸上」。
-AXE_GRIP = (0.16, 0.80)
-
-# 玩家挥斧：四帧，手位 21 → 22 → 23 → 24 一路往下走（0.379 → 0.560 → 0.625 → 0.692），
-# 斧头同时绕握把往下扫 145°，是一条连续的弧，不再是「举—劈—收」那种来回摆。
-# 帧位来自角色表本身，所以换任何皮肤（同一套 40x56x26 帧）挥出来都是同一套动作。
+AXE_SRC_H = 28          # 铜斧整张原图 32x28，和 56 高的立绘同一把尺子（1:1）
+# 原版挥工具（ItemCheck_ApplyUseStyle 的 useStyle==1）不靠手位贴点，
+# 而是按「玩家 40x56 帧本地坐标 + 整张物品原图左下角为原点 + 旋转公式」摆：
+#   itemRotation = (itemAnimation/itemAnimationMax - 0.5) * (-dir) * 3.5 - dir * 0.3
+# 手位表（21→24）只负责身体/手臂姿势；道具位置和角度完全走原版公式。
+# 原版整张物品图尺寸（heldItemFrame.Width/Height），位置分档全靠这几个数。
 CHOP_FRAMES = (21, 22, 23, 24)
-# 每帧斧子的旋转角（度，正 = 斧刃往身前压）。
-# 抬手那帧斧刃立在头顶前上方，落斧两帧扫过胸前，收势压到膝下。
-CHOP_AXE = {
-    21: -5.0,
-    22: 50.0,
-    23: 100.0,
-    24: 140.0,
-}
+# 四帧采样在原版挥动进度里的位置（itemAnimation/itemAnimationMax，从 1 走到 0）。
+# 8fps 四帧对应斧子 30 tick（0.5s）挥动的 4 个采样窗中心：0.875、0.625、0.375、0.125。
+SWING_T = {21: 0.875, 22: 0.625, 23: 0.375, 24: 0.125}
 
 FORMS = {
     "ash": dict(name="向导", label="向导"),
@@ -169,40 +161,136 @@ def bow_image(h: int, flip: bool) -> Image.Image:
     return im
 
 
-_AXES: dict[tuple, tuple] = {}
+# --------------------------------------------------------------------------- #
+# 原版玩家持工具 / 挥工具（useStyle == 1）几何
+# --------------------------------------------------------------------------- #
+# 整张物品原图尺寸 = 原版 heldItemFrame.Width/Height。原版的分档公式拿这两个数
+# 去判断位置；本地钓竿图是 48x48 裁掉上 4 行、下 2 行透明边的 48x42，
+# 摆之前补回 48x48，原点和分档才能和原版对上。
+TOOL_FRAME = {"axe": (32, 28), "pick": (32, 32), "rod": (48, 48)}
+TOOL_PATH = {"axe": paths.COPPER_AXE, "pick": paths.COPPER_PICKAXE,
+             "rod": paths.WOOD_FISHING_POLE}
+_FULL_TOOLS: dict[tuple, Image.Image] = {}
 
 
-def axe_image(h: int, flip: bool, angle: float = 0.0) -> tuple[Image.Image, tuple]:
-    """原版铜斧（32x28）绕握把旋转，返回 (斧图, 斧图里握把的像素坐标)。
-
-    斧刃在右上、柄往左下。角色朝左（flip=False）时镜像，让斧刃朝前。
-    旋转必须绕握把而不是绕图心 —— 原来绕图心再按 bbox 比例挂到拳头上，
-    一转 40° 握把就从拳头上滑走半截柄，「斧子飘在胸口」就是这么来的。
-    """
-    h = max(6, int(h))
-    key = (h, flip, round(angle, 1))
-    got = _AXES.get(key)
+def full_tool_image(kind: str, k: float) -> Image.Image:
+    """整张原版物品图缩到 k 倍（k=1 时就是像素原尺寸，含透明留边）。"""
+    key = (kind, round(k, 4))
+    got = _FULL_TOOLS.get(key)
     if got is not None:
         return got
-    im = Image.open(AXE_PATH).convert("RGBA")
-    k = h / float(im.height)
-    im = im.resize((max(3, int(round(im.width * k))), h), Image.NEAREST)
-    gxn = AXE_GRIP[0]
-    if not flip:
+    im = Image.open(TOOL_PATH[kind]).convert("RGBA")
+    if kind == "rod" and im.size == (48, 42):
+        full = Image.new("RGBA", (48, 48), (0, 0, 0, 0))
+        full.paste(im, (0, 4))
+        im = full
+    w = max(3, int(round(im.width * k)))
+    h = max(3, int(round(im.height * k)))
+    if im.size != (w, h):
+        im = im.resize((w, h), Image.NEAREST)
+    _FULL_TOOLS[key] = im
+    return im
+
+
+def use_swing_pose(kind: str, t: float, d: int) -> tuple[float, float, float]:
+    """原版 ItemCheck_ApplyUseStyle 的 useStyle==1 分支。
+
+    返回 (帧本地 itemLocation.X, itemLocation.Y, itemRotation 弧度)。
+    帧本地坐标 = 玩家 40x56 帧左上角为原点；玩家碰撞箱宽 20、高 42，
+    position 对应帧本地 (10, 14)，Center.X = 20。
+    原版 t = itemAnimation/itemAnimationMax，从 1（起手）走到 0（收势）。
+    d = +1 朝右 / -1 朝左。itemRotation 正值在屏幕坐标里是顺时针。
+    """
+    w, h = TOOL_FRAME[kind]
+    if t >= 2.0 / 3.0:                       # 起手：itemAnimation >= max*2/3
+        num6 = 6.0
+        if w > 32:
+            num6 = 14.0
+        if w >= 48:
+            num6 = 18.0
+        if w >= 52:
+            num6 = 24.0
+        if w >= 64:
+            num6 = 28.0
+        if w >= 92:
+            num6 = 38.0
+        x = 20.0 - (w * 0.5 - num6) * d
+        ny = 10.0
+        if h > 52:
+            ny = 12.0
+        if h > 64:
+            ny = 14.0
+        y = 14.0 + ny
+    elif t >= 1.0 / 3.0:                     # 中段
+        num5 = 10.0
+        if w > 32:
+            num5 = 18.0
+        if w >= 52:
+            num5 = 24.0
+        if w >= 64:
+            num5 = 28.0
+        if w >= 92:
+            num5 = 38.0
+        x = 20.0 + (w * 0.5 - num5) * d
+        ny = 10.0
+        if h > 32:
+            ny = 8.0
+        if h > 52:
+            ny = 12.0
+        if h > 64:
+            ny = 14.0
+        y = 14.0 + ny
+    else:                                     # 收势：punch down
+        num4 = 10.0
+        if w > 32:
+            num4 = 14.0
+        if w >= 52:
+            num4 = 24.0
+        if w >= 64:
+            num4 = 28.0
+        if w >= 92:
+            num4 = 38.0
+        x = 20.0 + (w * 0.5 - num4) * d
+        y = 14.0 + 24.0
+    theta = (t - 0.5) * (-d) * 3.5 - d * 0.3
+    return x, y, theta
+
+
+def use_hold_pose(kind: str, d: int) -> tuple[float, float, float]:
+    """原版 ItemCheck_ApplyHoldStyle 的 holdStyle==1（木钓竿）持握：
+    X = Center.X + int(宽度*0.18)*dir（48 宽 → ±8），Y = pos.Y+24+4
+    → 帧本地 y = 14+24+4 = 42；itemRotation = 0。"""
+    return 20.0 + 8.0 * d, 42.0, 0.0
+
+
+def tool_draw(kind: str, k: float, d: int,
+              t: float | None) -> tuple[Image.Image, float, float]:
+    """按原版几何摆好一件工具，返回 (旋转后的整图, 图内 itemLocation 像素坐标)。
+
+    t=None 表示空闲持握（当前只有钓竿有 holdStyle=1）；否则 t 是原版
+    itemAnimation/itemAnimationMax（1→0）。
+    """
+    im = full_tool_image(kind, k)
+    w, h = im.size
+    if d > 0:                                # 朝右：原图，原点 = 整图左下角
+        px, py = 0.0, float(h)
+    else:                                    # 朝左：整图水平镜像，原点 = 镜像图右下角
         im = im.transpose(Image.FLIP_LEFT_RIGHT)
-        # 镜像后握把也换到图的另一侧（原版方向翻转时整把武器是连同握点一起镜像的），
-        # 否则朝左时还按左边的坐标挂到拳头上，斧子就整体飘到身体外面。
-        gxn = 1.0 - gxn
-    px, py = gxn * im.width, AXE_GRIP[1] * im.height
-    cx, cy = im.width / 2.0, im.height / 2.0
-    if abs(angle) > 0.5:
-        im = im.rotate(angle, resample=Image.NEAREST, expand=True)
-    a = math.radians(angle)
+        px, py = float(w), float(h)
+    if t is None:
+        _, _, theta = use_hold_pose(kind, d)
+    else:
+        _, _, theta = use_swing_pose(kind, t, d)
+    if abs(theta) < 1e-4:
+        return im, px, py
+    pil_angle = -math.degrees(theta)         # SpriteBatch 正值顺时针，PIL 正值逆时针
+    rot = im.rotate(pil_angle, resample=Image.NEAREST, expand=True)
+    cx, cy = w / 2.0, h / 2.0
     dx, dy = px - cx, py - cy
-    grip = (dx * math.cos(a) + dy * math.sin(a) + im.width / 2.0,
-            -dx * math.sin(a) + dy * math.cos(a) + im.height / 2.0)
-    _AXES[key] = (im, grip)
-    return _AXES[key]
+    a = math.radians(pil_angle)
+    nx = dx * math.cos(a) + dy * math.sin(a) + rot.width / 2.0
+    ny = -dx * math.sin(a) + dy * math.cos(a) + rot.height / 2.0
+    return rot, nx, ny
 
 
 # --------------------------------------------------------------------------- #
@@ -215,85 +303,33 @@ PICK_PATH = paths.COPPER_PICKAXE
 ROD_SRC_H = 42
 PICK_SRC_H = 32
 
-# 握把位置（归一化）：钓竿握把在图的左下角，镐子柄尾也在左下。
-# 钓竿的竿梢是**右上角**那端（原版木钓竿原图 48x48，杆身从左下 (2,44) 斜到
-# 右上 (47,11)，绿水壶/线轮在右侧）—— 鱼线从右上角的杆尖牵出去，不是从
-# 顶上那团绿叶（x≈20,y≈4）牵。旧值 (0.42, 0.03) 把线系在绿叶上，
-# 竿尖还多伸出去一截，看着就像一根挂歪了的竿子。
-ROD_GRIP = (0.03, 0.94)
-ROD_TIP = (0.979, 0.167)
-PICK_GRIP = (0.06, 0.93)
-
-# 三镐的角度：起手举到脑后、落镐啃到脚前、收势压到最低。
-# 四帧手位 21→24 一路往下（和砍树同一套帧），角度也一路往下扫。
-PICK_ANGLES = {21: -38.0, 22: 22.0, 23: 82.0, 24: 122.0}
-
-_TOOLS: dict[tuple, tuple] = {}
-
-
-def _tool_image(path: str, src_h: float, grip: tuple, h: int, flip: bool,
-                angle: float = 0.0) -> tuple:
-    """把一件道具缩到 h 高、按朝向镜像、绕**握把**转 angle，返回 (图, 握把像素坐标)。
-
-    绕图心转会把手里的东西甩出去（砍树第一版就是这么把斧子扔出去的），
-    所以旋转中心必须取握把：grip 是归一化坐标，旋转后再用同样的解析式子
-    算它在旋转后图里的位置。
-    """
-    h = max(6, int(h))
-    key = (path, h, flip, round(angle, 1))
-    got = _TOOLS.get(key)
-    if got is not None:
-        return got
-    im = Image.open(path).convert("RGBA")
-    k = h / float(im.height)
-    im = im.resize((max(3, int(round(im.width * k))), h), Image.NEAREST)
-    gxn = grip[0]
-    if not flip:
-        im = im.transpose(Image.FLIP_LEFT_RIGHT)
-        # 和斧子同一个坑：镜像图必须同步镜像握点 x，不然朝左时镐/竿会被挂到
-        # 身体另一侧（竿子会从背后斜穿整个身体，看着完全不像拿在手里）。
-        gxn = 1.0 - gxn
-    px, py = gxn * im.width, grip[1] * im.height
-    cx, cy = im.width / 2.0, im.height / 2.0
-    if abs(angle) > 0.5:
-        im = im.rotate(angle, resample=Image.NEAREST, expand=True)
-    a = math.radians(angle)
-    dx, dy = px - cx, py - cy
-    pos = (dx * math.cos(a) + dy * math.sin(a) + im.width / 2.0,
-           -dx * math.sin(a) + dy * math.cos(a) + im.height / 2.0)
-    _TOOLS[key] = (im, pos)
-    return _TOOLS[key]
-
-
-def rod_image(h: int, flip: bool) -> tuple:
-    """原版木钓竿（48x42），不转 —— 竿子本来就是斜着拿的。"""
-    return _tool_image(ROD_PATH, ROD_SRC_H, ROD_GRIP, h, flip, 0.0)
-
-
-def pick_image(h: int, flip: bool, angle: float = 0.0) -> tuple:
-    """原版铜镐（32x32）绕柄尾旋转，返回 (镐图, 柄尾像素坐标)。"""
-    return _tool_image(PICK_PATH, PICK_SRC_H, PICK_GRIP, h, flip, angle)
+# 原版木钓竿竿尖：整张 48x48 原图的 (47, 11)（裁剪版 48x42 的 (47, 7)）。
+# 鱼线从这端牵出去，不是从顶上那团绿叶。
+ROD_TIP_FULL = (47.0, 11.0)
 
 
 def rod_tip(size: int, flip: bool, pad_x: int = 0, pad_top: int = 0,
             frame_index: int = 22) -> tuple:
     """竿梢在**这张立绘图**里的坐标（原点 = 立绘图左上角）。
 
-    钓鱼要在画布上从竿梢拉一条鱼线，所以得和 render 里放竿子的算法
-    一字不差地算同一遍 —— 别处另写一套偏移，线头就会离开竿梢。
+    和 render 放钓竿用同一套原版 holdStyle==1 几何（帧本地 pivot
+    = (20+8*dir, 42)，整张 48x48 原图左下角为原点，rotation=0），
+    所以线头永远落在竿尖上。
     """
     size = int(max(24, size))
-    body = int(round(size * 0.875))
-    rod_h = max(8, int(round(ROD_SRC_H * (body / float(FH)))))
-    im, (gx, gy) = rod_image(rod_h, flip)
-    hxn, hyn = hand_tip(frame_index)
-    if flip:
-        hxn = 1.0 - hxn
-    left = hxn * size - gx + int(pad_x)
-    # 和 render 一样要补脚底那 2 像素（身体整体下移，握把位置跟着下移）
-    top = hyn * size - gy + int(pad_top) + int(round(2.0 * size / BASE))
-    tx = ROD_TIP[0] if flip else 1.0 - ROD_TIP[0]
-    return (left + tx * im.width, top + ROD_TIP[1] * im.height)
+    d = 1 if flip else -1
+    body_h = size * 0.875
+    k = body_h / FH
+    iw = max(1, int(round(FW * k)))
+    ih = max(1, int(round(FH * k)))
+    foot = int(round(2.0 * size / BASE))
+    body_x = (size - iw) // 2
+    body_y = size - ih + foot
+    fx, fy, _ = use_hold_pose("rod", d)
+    # 原点落在 (body_x + fx*k, body_y + fy*k)；竿尖相对原点：x = dir*47*k，y = (11-48)*k
+    tx = body_x + fx * k + d * ROD_TIP_FULL[0] * k + pad_x
+    ty = body_y + fy * k + (ROD_TIP_FULL[1] - TOOL_FRAME["rod"][1]) * k + pad_top
+    return (tx, ty)
 
 
 _TREES: dict[tuple, Image.Image] = {}
@@ -505,37 +541,23 @@ def render(
         big.alpha_composite(canvas, (pad_x, pad_top))
         canvas = big
 
-    # 手上的道具：斧 / 镐 / 钓竿，都是同一套「缩到原版高度、绕握把转、压在拳头上」。
-    # 三件互斥（一个人手上只拿得了一样），按参数挑一件贴上去。
-    tool = None
-    if axe:
-        # 铜斧同样是「道具和角色同一把像素尺子」：源图 32x28，56 高的立绘 ⇒ 28 高
-        ah = max(8, int(round(AXE_SRC_H * (img.height / float(FH)))))
-        ang = CHOP_AXE.get(frame_index, 0.0)
-        if flip:
-            ang = -ang
-        tool = axe_image(ah, flip, ang)
-    elif pick:
-        # 铜镐 32x32：起手到收势扫 160°，镐头一路砸到脚前
-        ah = max(8, int(round(PICK_SRC_H * (img.height / float(FH)))))
-        ang = PICK_ANGLES.get(frame_index, 0.0)
-        if flip:
-            ang = -ang
-        tool = pick_image(ah, flip, ang)
-    elif rod:
-        # 木钓竿 48x42，不转：原版拿竿本来就是斜的，竿梢朝前上方就是甩竿的姿态
-        ah = max(8, int(round(ROD_SRC_H * (img.height / float(FH)))))
-        tool = rod_image(ah, flip)
-
-    if tool is not None:
-        tim, grip = tool
-        hxn, hyn = hand_tip(frame_index)
-        if flip:
-            hxn = 1.0 - hxn
-        ax = int(round(hxn * size - grip[0])) + pad_x
-        ay = int(round(hyn * size - grip[1])) + pad_top + foot
-        # 道具可能伸出画布（留边之后不该再伸出去；万一伸了也不许夹坐标 ——
-        # 一夹就从拳头上滑走，那才是「斧子飘在胸口」的根源），照原坐标贴，裁掉就裁掉。
+    # 手上的道具：严格照原版 useStyle==1 / holdStyle==1 的坐标和旋转公式摆，
+    # 不再按「标定的拳头像素」挂（手位帧只决定身体/手臂的姿势）。
+    kind = "axe" if axe else ("pick" if pick else ("rod" if rod else None))
+    if kind is not None:
+        d = 1 if flip else -1
+        k_tool = img.height / float(FH)
+        if kind == "rod":
+            t = None
+            fx, fy, _theta = use_hold_pose(kind, d)
+        else:
+            t = SWING_T.get(frame_index, 0.0)
+            fx, fy, _theta = use_swing_pose(kind, t, d)
+        tim, pvx, pvy = tool_draw(kind, k_tool, d, t)
+        # 原版 itemLocation 是原点落点：帧本地 (x,y) 映射到立绘画布上就是
+        # 身体帧左上角 (x, y) + 帧本地坐标*k；再减去原图内原点位置得到贴图左上角。
+        ax = int(round(x + fx * k_tool + pad_x - pvx))
+        ay = int(round(y + fy * k_tool + pad_top - pvy))
         m = max(tim.width, tim.height)
         layer = Image.new("RGBA", (canvas.width + 2 * m, canvas.height + 2 * m), (0, 0, 0, 0))
         layer.alpha_composite(canvas, (m, m))
