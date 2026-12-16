@@ -216,11 +216,11 @@ def main():
               (379, 240, 32, 32), (414, 240, 32, 32)] and
           [g.cloth_template_rect(i) for i in range(3)] == [
               (310, 276, 32, 32), (344, 276, 32, 32), (378, 276, 32, 32)] and
-          g.cloth_voice_prev_rect() == (100, 240, 32, 32) and
-          g.cloth_voice_next_rect() == (158, 240, 32, 32) and
-          g.cloth_voice_play_rect() == (119, 230, 52, 52) and
-          g.cloth_pitch_bar_rect() == (105, 281, 178, 16) and
-          g.cloth_pitch_hit_rect() == (108, 285, 174, 8))
+          g.cloth_voice_prev_rect() == (100, 247, 32, 32) and
+          g.cloth_voice_next_rect() == (158, 247, 32, 32) and
+          g.cloth_voice_play_rect() == (119, 237, 52, 52) and
+          g.cloth_pitch_bar_rect() == (105, 288, 178, 16) and
+          g.cloth_pitch_hit_rect() == (108, 292, 174, 8))
     check("音调渐变色（原版 4 段波形^5）",
           cc.get_voice_pitch_color_at(0.0) == (255, 255, 255) and
           cc.get_voice_pitch_color_at(0.125) == (90, 90, 120) and

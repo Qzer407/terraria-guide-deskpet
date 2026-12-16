@@ -686,14 +686,15 @@ class CharacterCreatorPanel:
                 MIDDLE_INNER_Y + 130, 32, 32)
 
     def cloth_voice_prev_rect(self):
-        return (100, MIDDLE_INNER_Y + 94, 32, 32)
+        # uIElement4=(100, inner+92, 90, 50)，32x32 VAlign=.5 → inner+101
+        return (100, MIDDLE_INNER_Y + 101, 32, 32)
 
     def cloth_voice_next_rect(self):
-        return (158, MIDDLE_INNER_Y + 94, 32, 32)
+        return (158, MIDDLE_INNER_Y + 101, 32, 32)
 
     def cloth_voice_play_rect(self):
-        # 52x52，HAlign/VAlign=.5 于 (100,+85,90,50)
-        return (119, MIDDLE_INNER_Y + 84, 52, 52)
+        # 52x52，HAlign/VAlign=.5 于 (100,+92,90,50) → y=inner+91
+        return (119, MIDDLE_INNER_Y + 91, 52, 52)
 
     def cloth_voice_icon_rect(self):
         # UIImage Voice 26x32，居中于 52x52 播放按钮
@@ -701,12 +702,13 @@ class CharacterCreatorPanel:
         return (px + (pw - 26) // 2, py + (ph - 32) // 2, 26, 32)
 
     def cloth_pitch_bar_rect(self):
-        # UIColoredSlider；DrawValueBar 条框 (slider_x, slider_y+10, 178, 16)
-        return (105, MIDDLE_INNER_Y + 135, 178, 16)
+        # UIColoredSlider 在 uIElement4 内 VAlign=1/Top=-10 → 元素 y=inner+132；
+        # DrawValueBar 条框 y=元素 y+10=inner+142，x=inner 内 105（106.5+187-10-178 截断）
+        return (105, MIDDLE_INNER_Y + 142, 178, 16)
 
     def cloth_pitch_hit_rect(self):
         # 条框内缩：(bar_x+3, bar_y+4, 174, 8)
-        return (108, MIDDLE_INNER_Y + 139, 174, 8)
+        return (108, MIDDLE_INNER_Y + 146, 174, 8)
 
     def category_rect(self, cid: int):
         return (10 + cid * 48, PANEL_Y + 4, 44, 44)
@@ -1862,13 +1864,13 @@ class CharacterCreatorPanel:
         num = str(self.voice_variant)
         self._text(px + pw - 12, py + ph - 6, num, px=14, anchor="se",
                    fill="#ffffff", shadow=True)
-        # 音调滑块：元素 (100,262,190,34)，条框 (105,272,178,16)
+        # 音调滑块：条框 y=inner+142；绘制画布 bar 偏移 +10 → 画布 y=inner+132
         hovered_pitch = (self.hover == ("pitch", None) or
                          getattr(self, "drag_pitch", False))
         img = self._value_bar_image(
             190, 5, 10, self.pitch_pos, get_voice_pitch_color_at, hovered_pitch)
         self._blit(("pitchslider", round(self.pitch_pos, 4), hovered_pitch),
-                   img, 100, 262)
+                   img, 100, MIDDLE_INNER_Y + 132)
         # 分隔线最后画（原版最后 Append，盖在底部控件之上）
         sx, sy, sw, sh = self.cloth_separator_rect()
         self._blit(("clothsep",), make_separator(sw), sx, sy)
