@@ -84,6 +84,30 @@ def available_hair_styles() -> list:
 CLOTH_STYLES = (0, 2, 1, 3, 8, 9, 7, 5, 6, 4)
 MAX_HAIR = 227
 
+# 原版 PlayerVariantID.Sets.Male（0/1/2/3/8/10 男，其余为女）与
+# AltGenderReference（0↔4、1↔5、2↔6、3↔7、8↔9、10↔11）。
+MALE_VARIANTS = frozenset({0, 1, 2, 3, 8, 10})
+ALT_GENDER = {
+    0: 4, 4: 0, 1: 5, 5: 1, 2: 6, 6: 2,
+    3: 7, 7: 3, 8: 9, 9: 8, 10: 11, 11: 10,
+}
+
+
+def is_male_variant(variant) -> bool:
+    """Player.Male 的 getter：由 skinVariant 派生（PlayerVariantID.Sets.Male）。"""
+    try:
+        return int(variant) in MALE_VARIANTS
+    except Exception:
+        return True
+
+
+def alt_gender(variant) -> int:
+    """Player.Male setter 用的 AltGenderReference：性别不符时翻转变体。"""
+    try:
+        return ALT_GENDER.get(int(variant), int(variant))
+    except Exception:
+        return 0
+
 
 def _clamp_color(c):
     try:
@@ -157,7 +181,10 @@ class Character:
             ch.name = str(data.get("name", "") or "")
         except Exception:
             ch.name = ""
-        return ch.sanitize()
+        ch = ch.sanitize()
+        # 原版没有独立性别存档：Male 由 skinVariant 派生
+        ch.male = is_male_variant(ch.skin_variant)
+        return ch
 
 
 # --------------------------------------------------------------------------- #

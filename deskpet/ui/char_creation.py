@@ -58,7 +58,10 @@ MIDDLE_INNER_Y = CONTENT_Y + 3    # 中间容器 PaddingTop=3
 MIDDLE_INNER_H = CONTENT_H - 3    # 157
 PREVIEW_SCALE = 1.5
 PREVIEW_X = 250
-PREVIEW_TOP = PANEL_Y - 70
+# 原版 UICharacterCreation.MakeCharPreview：UICharacter 80x80 Top=-70（相对 panel），
+# UICharacter.DrawPlayer 未缩放帧顶 = widget_top+9，按脚底 (20,42) 放大 1.5 后
+# 帧顶再上移 8 => 最终帧顶 = panel_top - 87；旧值 -70 是小人下移 17px 的根因。
+PREVIEW_TOP = PANEL_Y - 87
 BOTTOM_Y = TOP_OUTER + 289
 BOTTOM_W = 240
 BOTTOM_H = 50
@@ -307,12 +310,20 @@ def make_panel(w: int, h: int, bg_rgb=DEFAULT_PANEL_RGB, bg_alpha: int = DEFAULT
 
 def make_spliced(name: str, w: int, h: int, border: int,
                  rgb=(255, 255, 255), alpha: int = 255) -> Image.Image:
-    """Utils.DrawSplicedPanel：四边各切 border 像素，中间拉伸。"""
+    """Utils.DrawSplicedPanel：四边各切 border 像素，中间拉伸。
+
+    原版开头会先扩张尺寸：
+        if (w < leftEnd + rightEnd) w = leftEnd + rightEnd;
+        if (h < topEnd + bottomEnd) h = topEnd + bottomEnd;
+    所以选中难度条传入的 178x16 实际画成 178x20（10px 圆角），
+    不能按目标尺寸把圆角压成 8px。
+    """
     tex = ui_tex(name)
     sw, sh = tex.size
-    out = Image.new("RGBA", (max(1, int(w)), max(1, int(h))), (0, 0, 0, 0))
-    w, h = out.size
-    b = max(1, min(int(border), sw // 2, sh // 2, w // 2, h // 2))
+    b = max(1, min(int(border), sw // 2, sh // 2))
+    w = max(int(w), 2 * b)
+    h = max(int(h), 2 * b)
+    out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     scw, sch = sw - 2 * b, sh - 2 * b
     dcw, dch = w - 2 * b, h - 2 * b
     pieces = [
@@ -838,6 +849,8 @@ class CharacterCreatorPanel:
                 v = int(low["clothingstyle"])
                 if v in character.CLOTH_STYLES:
                     ap.skin_variant = v
+                    # Player.Male 由 skinVariant 派生
+                    ap.male = character.is_male_variant(v)
             if "voicestyle" in low:
                 v = int(low["voicestyle"])
                 if v in VOICE_ORDER:
@@ -914,9 +927,13 @@ class CharacterCreatorPanel:
         # 语音：按随机前的性别给男1/女2，另有 50% 概率 3；音调保持当前值
         self.voice_variant = 3 if random.randrange(2) == 0 else (
             1 if old_male else 2)
-        # 原版按随机发型决定性别；随后 Click_CharClothStyle + 结尾各调一次
-        # UpdateSelectedGender（首次做 1↔2 自动切换并试听，第二次再试听）
-        ap.male = ap.hair not in FEMALE_HAIR_STYLES
+        # 原版按随机发型决定性别；Player.Male setter 通过 AltGenderReference
+        # 翻转 skinVariant 来保持性别与发型一致，随后 Click_CharClothStyle +
+        # 结尾各调一次 UpdateSelectedGender
+        want_male = ap.hair not in FEMALE_HAIR_STYLES
+        if character.is_male_variant(ap.skin_variant) != want_male:
+            ap.skin_variant = character.alt_gender(ap.skin_variant)
+        ap.male = want_male
         self.armor_preview = 0
         ap.sanitize()
         self._update_selected_gender()
@@ -1161,6 +1178,8 @@ class CharacterCreatorPanel:
                 return
             style_id = int(character.CLOTH_STYLES[val])
             self.draft.skin_variant = style_id
+            # 原版 Player.Male 是 skinVariant 的派生值（左5男右5女）
+            self.draft.male = character.is_male_variant(style_id)
             # 原版 TryAutoAssigningHair：没点过发型前按体型套默认发型
             if not getattr(self, "hair_chosen", False):
                 self.draft.hair = DEFAULT_CLOTH_HAIRS.get(
@@ -1555,15 +1574,17 @@ class CharacterCreatorPanel:
             x, y, w, h = self.info_difficulty_rect(diff)
             hovered = self.hover == ("info_diff", diff)
             selected = self.info_difficulty == diff
-            # Color.Lerp(Black, color, 0.8f) * 0.5f
-            bg = mul_color(color, 255, 0.4)
+            # Color.Lerp(Black, color, 0.8f) * 0.5f：Lerp 保留 A=255，*0.5 后 A=127
+            lerp_black = tuple(int(c * 0.8) for c in color)
+            bg = (tuple(int(c * 0.5) for c in lerp_black) + (int(255 * 0.5),))
             base = make_spliced("panelgrayscale.png", w, h, 10,
                                 bg[:3], bg[3])
             self._blit(("diff_bg", diff), base, x, y)
             if selected:
                 num = 5 if h < 30 else 7
-                lerp = tuple(int(0.3 * c + 0.7 * 255) for c in color)
-                sel = mul_color(lerp, 255, 0.5)
+                lerp = tuple(int(c + (255 - c) * 0.7) for c in color)
+                sel = tuple(int(c * 0.5) for c in lerp) + (int(255 * 0.5),)
+                # DrawSplicedPanel 把 178x16 自动扩成 178x20，仍画在 (x+5, y+3)
                 hi = make_spliced("panelgrayscale.png", w - num * 2,
                                   h - num * 2, 10, sel[:3], sel[3])
                 self._blit(("diff_sel", diff), hi, x + num, y + num - 2)
@@ -1598,9 +1619,15 @@ class CharacterCreatorPanel:
     def _cloth_preview(self, variant: int, body_row: int = 0) -> Image.Image | None:
         ch = self.draft.copy()
         ch.skin_variant = int(variant)
+        ch.male = character.is_male_variant(int(variant))
         ch.hair = self._cloth_effective_hair(variant)
         ch.custom = True
-        return player_rig.compose_custom_frame(ch, body_row=body_row)
+        fr = player_rig.compose_custom_frame(ch, body_row=body_row)
+        # PreparePreview_ClothStyle：direction = (player.Male ? 1 : -1)
+        # 女体型缩略图朝左，水平镜像整帧（帧中心就是按钮中心）
+        if fr is not None and not ch.male:
+            fr = fr.transpose(Image.FLIP_LEFT_RIGHT)
+        return fr
 
     def _draw_cloth_page(self):
         for i, variant in enumerate(character.CLOTH_STYLES):
@@ -1624,9 +1651,10 @@ class CharacterCreatorPanel:
             fr = self._cloth_preview(variant, row)
             if fr is not None:
                 key = ("clothchar", variant, self._cloth_effective_hair(variant),
-                       row, self.draft.male,
+                       row, character.is_male_variant(variant),
                        tuple(self.draft.colors[k] for k in character.COLOR_KEYS))
-                self._blit(key, fr, x + (w - FW) // 2, y + (h - FH) // 2)
+                # UICharacter 默认 59x58 居中于 44x80 按钮：帧左上 = 按钮左上 + (2,9)
+                self._blit(key, fr, x + 2, y + 9)
         self._draw_cloth_bottom()
 
     def _head_icon(self, style: int) -> Image.Image:

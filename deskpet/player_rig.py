@@ -70,10 +70,10 @@ def _base_layers() -> dict[int, Image.Image]:
     if _BASE_LAYERS is not None:
         return _BASE_LAYERS
     out: dict[int, Image.Image] = {}
-    for n in (0, 1, 2, 3, 4, 6, 7, 8, 10, 11, 12):
+    # 原版玩家层 0..15 全量加载；基础目录没有的差异层回退到 variants/player_0_N
+    for n in range(16):
         candidates = [
             os.path.join(paths.PLAYER_DIR, "player_0_%d.png" % n),
-            # 头部/眼白/瞳孔层只放在 variants 目录里（player_0_0/1/2）
             os.path.join(paths.PLAYER_VARIANT_DIR, "player_0_%d.png" % n),
         ]
         for p in candidates:
@@ -87,12 +87,19 @@ def _base_layers() -> dict[int, Image.Image]:
     return out
 
 
+# 原版 PlayerDataInitializer.CopyVariant 回退链：
+# 1/2/3/4/8 复制 0 后覆盖自身差异层；5/6/7/9 复制 4 后覆盖自身差异层。
+_VARIANT_PARENT = {1: 0, 2: 0, 3: 0, 4: 0, 8: 0,
+                   5: 4, 6: 4, 7: 4, 9: 4}
+
+
 def _load_layer(n: int, variant: int = 0) -> Image.Image | None:
-    base = _base_layers()
+    variant = int(variant)
     if variant:
         key = (variant, n)
         if key not in _EXTRA_LAYERS:
-            p = os.path.join(paths.PLAYER_VARIANT_DIR, "player_%d_%d.png" % (variant, n))
+            p = os.path.join(paths.PLAYER_VARIANT_DIR,
+                             "player_%d_%d.png" % (variant, n))
             im = None
             if os.path.isfile(p):
                 try:
@@ -103,7 +110,10 @@ def _load_layer(n: int, variant: int = 0) -> Image.Image | None:
         got = _EXTRA_LAYERS[key]
         if got is not None:
             return got
-    return base.get(n)
+        parent = _VARIANT_PARENT.get(variant)
+        if parent is not None:
+            return _load_layer(n, parent)
+    return _base_layers().get(n)
 
 
 def available() -> bool:
@@ -216,6 +226,26 @@ def _hair_tinted(style: int, row: int, color: tuple, front: bool) -> tuple[Image
 # --------------------------------------------------------------------------- #
 # 自定义角色（完整玩家分层）
 # --------------------------------------------------------------------------- #
+# Main.OffsetsPlayerHeadgear 的 Y 值 [2,2,2,2,2,2,2,0,0,0,2,2,2,2,0,0,0,2,2,2]，
+# 躯干/手臂/肩部绘制时统一加 (OffsetsPlayerHeadgear[row].Y - 2)：
+# 步行行 7/8/9/14/15/16 整体上移 2px，与头部帧纹理自带的上抬同步，避免脖子空洞。
+HEADGEAR_BODY_DY = frozenset((7, 8, 9, 14, 15, 16))
+
+
+def _put_shift(dst: Image.Image, src: Image.Image, dy: int = 0):
+    """把 40x56 图层按垂直偏移 dy 叠到 dst 上（越界裁掉，支持负偏移）。"""
+    if dy == 0:
+        dst.alpha_composite(src)
+        return
+    x0 = 0
+    y0 = max(0, dy)
+    y1 = min(FH, FH + dy)
+    if y1 <= y0:
+        return
+    piece = src.crop((0, y0 - dy, FW, y1 - dy))
+    dst.alpha_composite(piece, (0, y0))
+
+
 @lru_cache(maxsize=256)
 def _compose_custom_impl(hair: int, variant: int, male: bool,
                          hair_color: tuple, eye_color: tuple, skin_color: tuple,
@@ -232,33 +262,51 @@ def _compose_custom_impl(hair: int, variant: int, male: bool,
         im, off = bh
         back.alpha_composite(im, off)
 
-    # 2. 后臂：皮肤 7 → 内衬袖 8 → 上衣袖 6
-    back.alpha_composite(_cell_t(7, back_col, back_row, skin_color, variant))
-    back.alpha_composite(_cell_t(8, back_col, back_row, under_color, variant))
-    back.alpha_composite(_cell_t(6, back_col, back_row, shirt_color, variant))
-    # 3. 躯干：皮肤 3 → 内衬 4 → 上衣 6
-    back.alpha_composite(_cell_t(3, torso_col, torso_row, skin_color, variant))
-    back.alpha_composite(_cell_t(4, torso_col, torso_row, under_color, variant))
-    back.alpha_composite(_cell_t(6, torso_col, torso_row, shirt_color, variant))
-    # 4. 腿：皮肤 10 → 裤子 11 → 鞋 12
+    female = not male
+    dy = -2 if int(body_row) in HEADGEAR_BODY_DY else 0
+    fem_dy = 2 if female else 0
+    base_torso_row = int(torso_row) - fem_dy
+    sh_col, sh_row = 0, base_torso_row + 1 + fem_dy
+    bsh_col, bsh_row = 1, base_torso_row + 1 + fem_dy
+
+    # 2. 躯干皮肤 3（DrawPlayer_12_Skin_Composite，随头部摆动上移）
+    _put_shift(back, _cell_t(3, torso_col, torso_row, skin_color, variant), dy)
+    # 3. 腿：皮肤 10 → 裤子 11 → 鞋 12（用 legFrame 行，不随头部摆动）
     back.alpha_composite(_strip_t(10, leg_row, skin_color, variant))
     back.alpha_composite(_strip_t(11, leg_row, pants_color, variant))
     back.alpha_composite(_strip_t(12, leg_row, shoes_color, variant))
-    # 5. 头：皮肤 0 → 眼白 1（原版 Color.White）→ 瞳孔 2
+    # 4. 后臂：皮肤 7 → 手 5 → 内衬袖 8 → 上衣袖 13（DrawPlayer_12_SkinComposite_BackArmShirt）
+    for n, rgb in ((7, skin_color), (5, skin_color),
+                   (8, under_color), (13, shirt_color)):
+        _put_shift(back, _cell_t(n, back_col, back_row, rgb, variant), dy)
+    # 5. 长外套下摆 14：仅 skinVariant 3/8/7，legFrame 行、上衣色（DrawPlayer_15_SkinLongCoat）
+    if int(variant) in (3, 7, 8):
+        back.alpha_composite(_strip_t(14, leg_row, shirt_color, variant))
+    # 6. 躯干复合（DrawPlayer_17_TorsoComposite）：背肩 4/6 → 躯干 4/6
+    for n, rgb in ((4, under_color), (6, shirt_color)):
+        _put_shift(back, _cell_t(n, bsh_col, bsh_row, rgb, variant), dy)
+    for n, rgb in ((4, under_color), (6, shirt_color)):
+        _put_shift(back, _cell_t(n, torso_col, torso_row, rgb, variant), dy)
+    # 7. 头：皮肤 0 → 眼白 1（原版 Color.White）→ 瞳孔 2
     back.alpha_composite(_strip_t(0, body_row, skin_color, variant))
     back.alpha_composite(_strip_t(1, body_row, (255, 255, 255), variant))
     back.alpha_composite(_strip_t(2, body_row, eye_color, variant))
-    # 6. 前发（长后发只画顶部 26px，其余已在体后）
+    # 8. 前发（长后发只画顶部 26px，其余已在体后）
     fh = _hair_tinted(hair, hair_row, hair_color, front=True)
     if fh is not None:
         im, off = fh
         back.alpha_composite(im, off)
 
-    # 7. 前臂单独一层（工具/弓要夹在它和身体之间）
+    # 9. 前肩 + 前臂单独一层（DrawPlayer_28_ArmOverItemComposite；工具夹在身体和前臂间）
     arm = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
-    arm.alpha_composite(_cell_t(7, front_col, front_row, skin_color, variant))
-    arm.alpha_composite(_cell_t(8, front_col, front_row, under_color, variant))
-    arm.alpha_composite(_cell_t(6, front_col, front_row, shirt_color, variant))
+    # compShoulderOverFrontArm=true（步行 6..19 帧）：先前肩 7/8/13/6
+    for n, rgb in ((7, skin_color), (8, under_color),
+                   (13, shirt_color), (6, shirt_color)):
+        _put_shift(arm, _cell_t(n, sh_col, sh_row, rgb, variant), dy)
+    # 再前臂 7 → 8 → 13 → 6（正常无缺手时不画 9）
+    for n, rgb in ((7, skin_color), (8, under_color),
+                   (13, shirt_color), (6, shirt_color)):
+        _put_shift(arm, _cell_t(n, front_col, front_row, rgb, variant), dy)
     return back, arm
 
 
@@ -290,11 +338,14 @@ def compose_custom_layers(appearance, body_row: int = 6, leg_row: int | None = N
     if torso_cell is None:
         torso_cell = (1, 0) if body_row == 5 else (0, 0)
     torso_col, torso_row = torso_cell
-    if not ap.male:
+    # 原版 Player.Male 由 skinVariant 派生（不是独立字段）
+    variant = int(ap.skin_variant)
+    male = character.is_male_variant(variant)
+    if not male:
         torso_row = min(3, torso_row + 2)
     c = ap.colors
     return _compose_custom_impl(
-        int(ap.hair), int(ap.skin_variant), bool(ap.male),
+        int(ap.hair), variant, bool(male),
         tuple(c["hair_color"]), tuple(c["eye_color"]), tuple(c["skin_color"]),
         tuple(c["shirt_color"]), tuple(c["under_shirt_color"]),
         tuple(c["pants_color"]), tuple(c["shoe_color"]),

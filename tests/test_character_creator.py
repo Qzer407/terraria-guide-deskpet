@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from harness import check_true as check, finish
 
+from PIL import Image
+
 import deskpet.art as art
 import deskpet.character as ch
 import deskpet.player_rig as rig
@@ -260,6 +262,7 @@ def main():
           sum(g2.draft.colors["eye_color"]) <= 300 and
           g2.draft.hair in styles and g2.draft.skin_variant in ch.CLOTH_STYLES and
           g2.draft.male == (g2.draft.hair not in cc.FEMALE_HAIR_STYLES) and
+          ch.is_male_variant(g2.draft.skin_variant) == g2.draft.male and
           g2.voice_play_count == 2 and
           g2.voice_variant in (1, 2, 3) and g2.pitch_pos == 0.35 and
           g2.armor_preview == 0 and
@@ -293,6 +296,54 @@ def main():
           0 not in cc.FEMALE_HAIR_STYLES and 1 not in cc.FEMALE_HAIR_STYLES)
     check("原版各体型默认发型表", cc.DEFAULT_CLOTH_HAIRS == {
         0: 0, 2: 1, 1: 12, 3: 2, 8: 28, 9: 68, 7: 18, 5: 22, 6: 81, 4: 5})
+    # ---- 四项原版对齐回归：难度按钮 / 性别变体 / 预览间距 / 脖颈摆动 ----
+    check("PlayerVariantID：左 5 男右 5 女 + AltGenderReference 互翻",
+          all(ch.is_male_variant(v) for v in ch.CLOTH_STYLES[:5]) and
+          all(not ch.is_male_variant(v) for v in ch.CLOTH_STYLES[5:]) and
+          all(ch.alt_gender(ch.alt_gender(v)) == v and
+              ch.is_male_variant(ch.alt_gender(v)) != ch.is_male_variant(v)
+              for v in ch.CLOTH_STYLES))
+    check("DrawSplicedPanel 小于 2*border 时先扩张尺寸（178x16→178x20）",
+          cc.make_spliced("panelgrayscale.png", 178, 16, 10).size == (178, 20) and
+          cc.make_spliced("panelgrayscale.png", 188, 26, 10).size == (188, 26))
+    fem = ap.copy()
+    fem.skin_variant = 4
+    fem.male = False
+    fem.hair = 0
+    ff = rig.preview_row(fem, 6)
+    fpx = ff.load()
+    torso_n = sum(1 for y in range(26, 42) for x in range(12, 30)
+                  if fpx[x, y][3] > 0)
+    mf = ap.copy()
+    mf.hair = 0
+    check("女性变体 4 躯干不透明且与男性帧不同",
+          torso_n > 100 and ff.tobytes() != rig.preview_row(mf, 6).tobytes(),
+          str(torso_n))
+    g5 = Geo()
+    g5.draft = ap.copy()
+    g5.hair_chosen = True
+    fam = fem.copy()
+    fam.hair = ap.hair
+    raw_f = rig.compose_custom_frame(fam, 0)
+    check("女体型缩略图按 direction=-1 水平翻转朝左",
+          g5._cloth_preview(4, 0).tobytes() ==
+          raw_f.transpose(Image.FLIP_LEFT_RIGHT).tobytes())
+    check("预览帧顶 = panel - 87，缩放后脚底与面板留出原版间隔",
+          cc.PREVIEW_TOP == cc.PANEL_Y - 87 == -9 and
+          0 < cc.PANEL_Y - (cc.PREVIEW_TOP +
+                            rig.preview_row(ap, 6).resize((60, 84)).getbbox()[3]) <= 12)
+    neck_ok = True
+    for vv in (0, 4):
+        a = ap.copy()
+        a.skin_variant = vv
+        a.hair = 0
+        for row in range(6, 20):
+            pp = rig.preview_row(a, row).load()
+            for yy in range(20, 36):
+                if all(pp[xx, yy][3] == 0 for xx in range(15, 26)):
+                    neck_ok = False
+    check("预览 6..19 行走帧脖颈区域无透明断带（躯干/手臂随头 +2px 摆动）",
+          neck_ok)
     g3 = Geo()
     g3.draft = ch.Character.default("ash", custom=True)
     g3.hair_chosen = False
