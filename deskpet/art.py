@@ -1,14 +1,15 @@
 # -*- coding: utf-8 -*-
-"""桌宠角色：《泰拉瑞亚》向导（The Guide）。
+"""桌宠角色：底层是《泰拉瑞亚》玩家，向导只是其中一款皮肤。
 
-素材是游戏原版精灵表 assets/characters/guide/guide_sheet.png —— 40x56 一帧、竖排 26 帧：
+内置皮肤（向导 / 霜色 / 赤岩）平时用 40x56、竖排 26 帧的皮肤帧表：
     0-1    站立
     2-13   行走循环（左右跑就用这套）
     14-19  挥手
-    20-25  伸手/动作
-所以移动时是真正的"泰拉瑞亚式"迈步动画，而不是整张图平移。
+    20-25  伸手/动作（其中 21-24 的工具动作改由玩家分层骨架合成）
 
-另外三套配色由原表在 HSV 空间派生。
+挥斧/挖矿/持钓竿/持弓这些动作走 `player_rig` 的原版玩家分层与手臂姿势，
+不再借向导 NPC 的抬手帧；AI 与数值仍按玩家口径。
+另外两套内置配色由原表在 HSV 空间派生，自定义皮肤放在 assets/skins 下。
 """
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ import math
 from PIL import Image, ImageDraw
 
 import deskpet.paths as paths
+import deskpet.player_rig as player_rig
 import deskpet.skins as skins
 
 BASE = 64.0             # 画布基准（**游戏像素**）：56/0.875 = 64，一帧角色高 56 格像素
@@ -46,7 +48,10 @@ BOW_SRC_H = 32          # 弓长（源图像素）
 # 帧 22 自动找到的拳头在 (0.259, 0.495)，和脸的下沿一样高（脸在画布上 y34-44），
 # 拿它当弓心等于把弓举到下巴；手工压到 0.56，弓就落在胸口偏下，
 # x 留在 0.262 不动 —— 再往右弓弧会切到脸，往左就成了「弓飘在身体外面」。
-HAND_OVERRIDE = {ATTACK_FRAME: (0.262, 0.560)}
+# 原版玩家分层 col5（持握姿态）前臂最靠外的手端在 40x56 帧的
+# (31.5, 35.0)px → 在 64px 画布里（身体 x=12, y=10）是 (43.5, 45)px；
+# 归一化时 y 先扣掉 render 后面单独加的那 2px 脚底偏移。
+HAND_OVERRIDE = {ATTACK_FRAME: (43.5 / 64.0, 43.0 / 64.0)}
 
 # --------------------------------------------------------------------------- #
 # 砍树：铜斧 + 森林树
@@ -66,8 +71,8 @@ SWING_T = {21: 0.875, 22: 0.625, 23: 0.375, 24: 0.125}
 
 FORMS = {
     "ash": dict(name="向导", label="向导"),
-    "snow": dict(name="霜色向导", label="霜色向导"),
-    "peach": dict(name="赤岩向导", label="赤岩向导"),
+    "snow": dict(name="霜色", label="霜色"),
+    "peach": dict(name="赤岩", label="赤岩"),
 }
 FORM_ORDER = ("ash", "snow", "peach")
 LEGACY_FORMS = {"light": "ash", "dark": "ash", "demon": "snow"}
@@ -110,7 +115,7 @@ def skin_forms() -> dict[str, dict]:
 
 
 def all_forms() -> list:
-    """配色菜单的全部选项：三个内置配色 + 自定义皮肤，顺序稳定。"""
+    """皮肤菜单的全部选项：三个内置皮肤 + 自定义皮肤，顺序稳定。"""
     out = [(k, FORMS[k]["label"]) for k in FORM_ORDER]
     for k, v in skin_forms().items():
         out.append((k, v["label"]))
@@ -138,7 +143,72 @@ def sheet(form: str = "ash") -> Image.Image:
 
 def frame(index: int, form: str = "ash") -> Image.Image:
     index = max(0, min(N_FRAMES - 1, int(index)))
+    # 21–24 是工具/持弓/吃东西等动作帧：内置皮肤改用原版玩家分层骨架，
+    # 不再用向导 NPC 的抬手帧；取不到分层素材时退回原图。
+    pose = player_rig.DEFAULT_POSES.get(index)
+    if pose is not None:
+        got = rig_frame(pose, form)
+        if got is not None:
+            return got
     return sheet(form).crop((0, index * FH, FW, (index + 1) * FH))
+
+
+_RIGS: dict[tuple[int, str], Image.Image] = {}
+_RIG_LAYERS: dict[tuple[int, str], tuple[Image.Image, Image.Image]] = {}
+
+
+def rig_layers(pose_col: int, form: str = "ash"):
+    """(身体+头, 前臂) 两层原版玩家分层，已按当前内置皮肤调色。"""
+    if form not in FORMS:
+        return None
+    key = (int(pose_col), form)
+    got = _RIG_LAYERS.get(key)
+    if got is not None:
+        return got
+    pair = player_rig.base_layers(int(pose_col))
+    if pair is None:
+        return None
+    back, arm = pair
+    if form != "ash":
+        kw = RECOLOR[form]
+        back = _recolor(back, **kw)
+        arm = _recolor(arm, **kw)
+    _RIG_LAYERS[key] = (back, arm)
+    return _RIG_LAYERS[key]
+
+
+def rig_frame(pose_col: int, form: str = "ash") -> Image.Image | None:
+    """原版玩家分层合成的工具/持弓姿态帧（40x56）。
+
+    只给三个内置皮肤用；自定义皮肤（skin:...）没有玩家分层配色，返回
+    None 让调用方退回它自己的帧表。朝左/朝右由 render 统一镜像。
+    """
+    if form not in FORMS:
+        return None
+    key = (int(pose_col), form)
+    got = _RIGS.get(key)
+    if got is not None:
+        return got
+    pair = rig_layers(int(pose_col), form)
+    if pair is None:
+        return None
+    back, arm = pair
+    base = back.copy()
+    base.alpha_composite(arm)
+    _RIGS[key] = base
+    return base
+
+
+def action_pose(frame_index: int, axe: bool = False, pick: bool = False,
+                rod: bool = False, bow: bool = False) -> int | None:
+    """工具/持弓动作该用哪一列原版玩家手臂；None=不是这类动作。"""
+    if bow:
+        return player_rig.BOW_POSE
+    if rod:
+        return player_rig.HOLD_POSE
+    if axe or pick:
+        return player_rig.SWING_POSES.get(int(frame_index))
+    return None
 
 
 _BOWS: dict[tuple, Image.Image] = {}
@@ -484,7 +554,12 @@ def render(
     pad_x = max(0, int(pad_x))
     pad_top = max(0, int(pad_top))
     pad_bottom = max(0, int(pad_bottom))
-    src = frame(frame_index, form)
+    # 工具/持弓姿态：用原版玩家分层骨架合成的手臂，不再借向导 NPC
+    # 的 21–24 帧“抬手/指手”。其它动作仍走当前皮肤的 26 帧表。
+    pose = action_pose(frame_index, axe=axe, pick=pick, rod=rod, bow=bow)
+    src = rig_frame(pose, form) if pose is not None else None
+    if src is None:
+        src = frame(frame_index, form)
 
     body_h = size * 0.875          # 人物高度占比（窗口上方留气泡空间）
     sy = (1.10 if hold else squash) * (1.0 - 0.26 * curl)
@@ -497,6 +572,16 @@ def render(
 
     if flip:
         img = img.transpose(Image.FLIP_LEFT_RIGHT)
+
+    # 前臂要压在道具上层（原版 DrawPlayer_28_ArmOverItemComposite）：
+    # 先在道具绘制前把前臂单独留出来，最后再盖上去，手才真正握着柄。
+    front_src = None
+    if pose is not None:
+        pair = rig_layers(pose, form)
+        if pair is not None:
+            front_src = pair[1].resize((w, h), Image.NEAREST)
+            if flip:
+                front_src = front_src.transpose(Image.FLIP_LEFT_RIGHT)
 
     if abs(roll) > 0.2:
         sw, sh = max(1, int(w * 0.75)), max(1, int(h * 0.75))
@@ -563,6 +648,9 @@ def render(
         layer.alpha_composite(canvas, (m, m))
         layer.alpha_composite(tim, (m + ax, m + ay))
         canvas = layer.crop((m, m, m + canvas.width, m + canvas.height))
+
+    if front_src is not None:
+        canvas.alpha_composite(front_src, (x + pad_x, y + pad_top))
 
     return canvas
 

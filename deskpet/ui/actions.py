@@ -192,7 +192,7 @@ def wake(pet, reason=""):
 
 
 def switch_form(pet, key: str, announce: bool = True):
-    """换个配色 / 换皮肤：三个内置配色 + assets/skins 下的自定义皮肤。"""
+    """换皮肤：向导/霜色/赤岩三款内置皮肤 + assets/skins 下的自定义皮肤。"""
     if key == pet.form or not pet_art.form_ok(key):
         return
     pet.form = key
@@ -303,7 +303,8 @@ def about(pet):
     messagebox.showinfo(
         f"关于{APP_NAME}",
         f"{APP_NAME} v1.2\n\n"
-        "《泰拉瑞亚》向导像素桌宠，三种配色：向导 / 霜色向导 / 赤岩向导。\n"
+        "《泰拉瑞亚》玩家像素桌宠：底层按原版玩家逻辑行动（100 血、木套装、无饰品），\n"
+        "向导只是其中一款皮肤（向导 / 霜色 / 赤岩，另有 assets/skins 自定义皮肤）。\n"
         "右键点它有菜单；左键单击摸头，按住可以把它拎起来，松手会往下掉。\n"
         "菜单里勾「接管」后：A/D 左右跑、空格跳、左键朝鼠标射箭。\n"
         "大小有 6 档：芝麻 / 袖珍 / 迷你 / 小 / 中 / 大。\n"

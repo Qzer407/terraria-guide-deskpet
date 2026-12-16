@@ -2,7 +2,7 @@
 """右键菜单：一级只留常用项，设置类收进二级菜单。
 
 排菜单的规矩（改之前先看一眼）：
-    · 一级菜单：配色 / 动作 / 事件 / 接管 / 跟随鼠标 / 大小 / 设置 / 状态 / 关于 / 退出
+    · 一级菜单：皮肤 / 动作 / 事件 / 接管 / 跟随鼠标 / 大小 / 设置 / 状态 / 关于 / 退出
     · 勾选项（接管、跟随、随机刷新、总在最前、开机自启）用 BooleanVar，
       勾完立刻把值写回 `pet` —— 别让菜单变量和实例状态各存一份
     · 每项都指向 `pet` 上的门面方法，菜单不自己实现动作
@@ -29,10 +29,10 @@ def build_menu(pet):
     """建好 `pet.menu`（右键弹出用），顺手把各个 BooleanVar 挂到 `pet` 上。"""
     pet.menu = tk.Menu(pet.root, tearoff=0, font=MENU_FONT)
 
-    # ---------- 配色 ----------
-    form_menu = _sub(pet, "配色")
+    # ---------- 皮肤 ----------
+    form_menu = _sub(pet, "皮肤")
     pet.form_var = tk.StringVar(value=pet.form)
-    # 三个内置配色 + assets/skins 下自己放的皮肤，都在这张表里
+    # 向导只是内置的一款皮肤；其它内置皮肤 + assets/skins 下自己放的皮肤都在这张表里
     for key, label in pet_art.all_forms():
         form_menu.add_radiobutton(
             label=label, value=key,
