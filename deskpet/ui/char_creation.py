@@ -447,6 +447,8 @@ class CharacterCreatorPanel:
         self.player_name = ""
         self.naming = False
         self.name_text = ""
+        self.naming_allow_empty = True
+        self.naming_mode = "name"
         self._name_tick = 0
         self.hair_styles = list(character.available_hair_styles())
         self._photos: dict = {}
@@ -971,22 +973,35 @@ class CharacterCreatorPanel:
         return None
 
     # ---------------- 事件 ----------------
-    def _open_naming(self):
-        # Click_Naming：先清空 _player.name，再打开 UIVirtualKeyboard(allowEmpty)
+    def _open_naming(self, for_create: bool = False):
+        # Click_Naming：先清空 _player.name 再开 UIVirtualKeyboard(allowEmpty=true)
+        # Click_NamingAndCreating：空名字时打开同一键盘，但 allowEmpty=false
         self.player_name = ""
         self.name_text = ""
         self.naming = True
+        self.naming_mode = "create" if for_create else "name"
+        self.naming_allow_empty = not for_create
         self._name_tick = 0
         self.hover = None
         self.redraw()
 
+    def _can_submit_name(self) -> bool:
+        # UIVirtualKeyboard.TextIsValidForSubmit
+        return self.naming_allow_empty or bool(self.name_text.strip())
+
     def _submit_name(self):
-        # OnFinishedNaming：_player.name = name.Trim()
+        # OnFinishedNaming / OnFinishedNamingAndCreating：name.Trim()
+        if not self._can_submit_name():
+            return
         self.player_name = self.name_text.strip()
+        mode = self.naming_mode
         self.naming = False
         self._name_tick = 0
         self.hover = None
-        self.redraw()
+        if mode == "create":
+            self.save()
+        else:
+            self.redraw()
 
     def _cancel_naming(self):
         # OnCanceledNaming 只返回上一 UI；Click_Naming 已把名字清空
@@ -1089,7 +1104,11 @@ class CharacterCreatorPanel:
             self._select_page(val)
         elif kind == "bottom":
             if val == "save":
-                self.save()
+                # Click_NamingAndCreating：名字为空先走命名键盘（不允许空）
+                if not self.player_name:
+                    self._open_naming(for_create=True)
+                else:
+                    self.save()
             else:
                 self.cancel()
         elif kind == "info_diff":
@@ -1530,8 +1549,10 @@ class CharacterCreatorPanel:
             if diff == self.info_difficulty:
                 desc = d
                 break
-        # UIText：VAlign=.5、WrappedTextBottomPadding=20 → 两行块中心约 dy+56.5
-        self._text(dx + dw / 2.0, dy + 56.5, desc, px=15, anchor="center",
+        # UIText：Height=100%、VAlign=.5 但 TextOriginY=0（顶对齐），
+        # Top=15px 且 DrawSelf 非 large 偏移 -2 → 文本顶边在描述面板 dy+13；
+        # 水平方向 TextOriginX=.5 在左右 Padding 20 的 inner 内居中成块
+        self._text(dx + dw / 2.0, dy + 13, desc, px=15, anchor="n",
                    fill="#ffffff", width=dw - 40)
 
     def _cloth_effective_hair(self, variant: int) -> int:

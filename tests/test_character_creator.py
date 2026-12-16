@@ -390,11 +390,22 @@ def main():
         check("取消命名清空名字回到空状态",
               (not panel.naming) and panel.player_name == "" and
               "名称为空。" in after_cancel, str(after_cancel))
-        check("困难描述垂直居中（不再 nw 顶对齐）",
-              any(panel.canvas.itemcget(i, "text") ==
-                  "经典人物死亡时会掉落金钱。" for i in
-                  panel.canvas.find_all()
-                  if panel.canvas.type(i) == "text"))
+        click(panel, nx + nw / 2, ny + nh / 2)
+        esx, esy, esw, esh = panel.naming_submit_rect()
+        click(panel, esx + esw / 2, esy + esh / 2)
+        check("点击名字命名 allowEmpty=true 可直接提交空名",
+              (not panel.naming) and panel.player_name == "",
+              str((panel.naming, panel.player_name)))
+        desc_items = [i for i in panel.canvas.find_all()
+                      if panel.canvas.type(i) == "text" and
+                      panel.canvas.itemcget(i, "text") ==
+                      "经典人物死亡时会掉落金钱。" and
+                      panel.canvas.itemcget(i, "fill").lower() == "#ffffff"]
+        ddx, ddy, ddw, ddh = panel.info_desc_rect()
+        check("困难描述按 UIText 顶对齐在描述面板 dy+13",
+              desc_items and all(
+                  abs(panel.canvas.coords(i)[1] / panel.scale - (ddy + 13)) < 0.6
+                  for i in desc_items), str([panel.canvas.coords(i) for i in desc_items[:1]]))
         # 信息页：点难度按钮切换描述
         dx, dy, dw, dh = panel.info_difficulty_rect(1)
         click(panel, dx + dw / 2, dy + dh / 2)
@@ -533,11 +544,23 @@ def main():
         check("hover 控件显示官方中文 tooltip",
               "将玩家模板复制到剪贴板" in tip_texts)
         panel.hover = None
-        # 保存
+        # 保存：空名字点「创建」先进入命名键盘（allowEmpty=false）
         x, y, w, h = panel.bottom_rect(1)
         click(panel, x + w / 2, y + h / 2)
+        check("空名字点创建先进入命名键盘",
+              panel.naming and panel.naming_mode == "create" and
+              panel.naming_allow_empty is False and not panel._closed)
+        sx, sy, sw, sh = panel.naming_submit_rect()
+        click(panel, sx + sw / 2, sy + sh / 2)
+        check("创建流程空名字不可提交",
+              panel.naming and not panel._closed and p.applied is None)
+        key(panel, "Y", "勇")
+        key(panel, "Z", "者")
+        click(panel, sx + sw / 2, sy + sh / 2)
         root.update()
-        check("保存后应用自定义外观", p.applied is not None and
+        check("填写名字后提交完成创建并保存",
+              panel.player_name == "勇者" and
+              p.applied is not None and
               p.applied.custom is True and p.applied.hair == panel.hair_styles[target_i] and
               p.applied.skin_variant == ch.CLOTH_STYLES[2])
         check("面板保存后关闭", panel._closed)
