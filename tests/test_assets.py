@@ -74,10 +74,11 @@ def main():
                "%d 个在、缺 %s" % (present, missing))
 
     # ---------- 5. 战利品表能用 ----------
+    expected_loot = {"coin", "coin_silver", "coin_gold", "apple",
+               "fish", "crate", "stone", "copper_ore",
+               "tombstone"} | {"tombstone_%d" % i for i in range(1, 11)}
     check_true("战利品图标表齐全",
-               set(paths.LOOT) == {"coin", "coin_silver", "coin_gold", "apple",
-                                   "fish", "crate", "stone", "copper_ore",
-                                   "tombstone"},
+               set(paths.LOOT) == expected_loot,
                "%s" % sorted(paths.LOOT))
     lost = [k for k, v in paths.LOOT.items() if not os.path.exists(v)]
     check_true("战利品图标文件都在", not lost, "缺 %s" % lost)

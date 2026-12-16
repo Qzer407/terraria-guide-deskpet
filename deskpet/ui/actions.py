@@ -295,7 +295,7 @@ def show_status(pet):
         "状态",
         f"饱食 {int(pet.hunger)} · 心情 {int(pet.mood)} · 亲密 {pet.intimacy}\n"
         f"金币 {pet.coins} 枚 · 苹果 {pet.apples} 个 · 鱼 {pet.fish} 条\n"
-        f"石块 {pet.stones} 块 · 铜矿 {pet.ores} 块 · 木匣 {pet.crates} 个\n"
+        f"石块 {pet.stones} 块 · 铜矿 {pet.ores} 块 · 墓碑 {int(getattr(pet, 'tombstones', 0))} 块 · 木匣 {pet.crates} 个\n"
         f"现在 {world.phase()} · 天气{sky}")
 
 

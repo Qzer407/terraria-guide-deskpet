@@ -101,7 +101,7 @@ class Contact(Behavior):
             if mob.cool <= 0 and mob.touching(cx, w):
                 mob.cool = sp.hit_cool
                 if not getattr(pet, "takeover", False):
-                    pet.hit_by_mob(mob.x - cx, sp.contact_damage)
+                    pet.hit_by_mob(mob.x - cx, sp.contact_damage, killer=sp.key)
                 mob.burst(mob.x - mob.stage.vl,
                           mob.feet_y - mob.h * 0.5 - mob.stage.vt, 0.4)
             return
@@ -171,7 +171,7 @@ class Contact(Behavior):
                  + sp.contact_pet * w) * sp.atk_reach
         if abs(mob.x - cx) >= reach:
             return False
-        if not pet.hit_by_mob(mob.x - cx, sp.contact_damage):
+        if not pet.hit_by_mob(mob.x - cx, sp.contact_damage, killer=sp.key):
             return False
         mob.burst(mob.x - mob.stage.vl,
                   mob.feet_y - mob.h * 0.5 - mob.stage.vt, 0.45)

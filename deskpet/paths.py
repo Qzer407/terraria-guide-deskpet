@@ -122,10 +122,29 @@ TREE_TRUNK = os.path.join(SCENERY, "tree", "tree_trunk.png")
 # 根部左右斜根帧（Tiles_5 森林组的边角根帧，16x20）
 TREE_ROOT_L = os.path.join(SCENERY, "tree", "tree_root_l.png")
 TREE_ROOT_R = os.path.join(SCENERY, "tree", "tree_root_r.png")
-# 墓碑：原版已放置墓碑（Tiles_85.png 的头一档，2x2 格 = 32x32），向导死后立在原地
-TOMBSTONE = os.path.join(SCENERY, "grave", "tombstone.png")
-# 墓碑掉落物图标：原版物品图 Item_321（Tombstone），26x30
-TOMBSTONE_ITEM = os.path.join(ITEMS, "misc", "tombstone", "tombstone.png")
+# 墓碑：原版 Tiles_85.png 共 11 档（2x2 格 = 32x32 游戏像素），全部取自原版图集
+# （sullerandras/terraria-hd-textures 的 source-pngs/Tiles_85.png，按 18px 步长取 2x2 图格拼回 32x32）。
+# 档位 0~5 = 普通墓碑 6 种；6~10 = 持 >10 金币时的金色墓碑 5 种（原版无金色方尖碑）。
+TOMBSTONE_TILES = [
+    os.path.join(SCENERY, "grave", "tombstone_%d.png" % i) if i else
+    os.path.join(SCENERY, "grave", "tombstone.png")
+    for i in range(11)
+]
+# 项目符号：Tiles_85.png 原图集也留档，便于核对
+TOMBSTONE_SHEET = os.path.join(SCENERY, "grave", "tiles_85.png")
+TOMBSTONE = TOMBSTONE_TILES[0]
+# 墓碑掉落物图标：原版物品图 Item_321（Tombstone）、Item_1173~1177、Item_3229~3233
+TOMBSTONE_ITEMS = [
+    os.path.join(ITEMS, "misc", "tombstone",
+                 "tombstone.png" if i == 0 else "tombstone_%d.png" % i)
+    for i in range(11)
+]
+# 原版 Projectile_43 / 201~205 / 527~531（style 0~10 一一对应）
+TOMBSTONE_PROJECTILES = [
+    os.path.join(ITEMS, "misc", "tombstone", "projectile_%d.png" % i)
+    for i in range(11)
+]
+TOMBSTONE_ITEM = TOMBSTONE_ITEMS[0]
 
 # ---------------- 原版粒子贴图 ---------------- #
 # 都从 Terraria 原版 Images/ 里取（sullerandras/terraria-hd-textures 的 source-pngs，
@@ -149,8 +168,12 @@ LOOT = {
     "crate": WOODEN_CRATE,   # 钓鱼偶尔钓上木匣
     "stone": STONE_BLOCK,    # 挖矿崩出来的石头
     "copper_ore": COPPER_ORE,  # 挖矿挖到的铜矿
-    "tombstone": TOMBSTONE_ITEM,   # 向导挖掉自己的墓碑后掉的那块
+    "tombstone": TOMBSTONE_ITEMS[0],   # 向导挖掉自己的墓碑后掉的那块（style 0）
+    # 其余 10 种墓碑物品（原版按样式掉对应物品：style 1~5 普通五种，6~10 金色五种）
+    **{"tombstone_%d" % i: TOMBSTONE_ITEMS[i] for i in range(1, 11)},
 }
+# 墓碑掉落物 kind 全集：loot.take 给每一种都接上结算
+TOMBSTONE_LOOT_KINDS = ["tombstone"] + ["tombstone_%d" % i for i in range(1, 11)]
 
 # ---------------- 用户数据 ---------------- #
 # 存档和开机自启脚本放在系统目录，不在仓库里；app.py 与 ui/actions.py 共用这份定义。

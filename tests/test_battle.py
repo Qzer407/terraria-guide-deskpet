@@ -39,9 +39,9 @@ def main():
         hits.append(time.perf_counter())
         return orig_hit(self, x, y, damage)
 
-    def spy_slap(dist, damage=None):
+    def spy_slap(dist, damage=None, **kw):
         slaps.append(time.perf_counter())
-        return orig_slap(dist, damage)
+        return orig_slap(dist, damage, **kw)
 
     orig_slap = p.hit_by_mob
     projectile.Arrows.shoot_at = spy_shoot

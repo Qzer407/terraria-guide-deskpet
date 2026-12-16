@@ -153,6 +153,10 @@ class LootSystem:
             "stone": self.take_stone,
             "copper_ore": self.take_ore,
         }
+        # 11 种墓碑物品（WorldGen style 85：Item 321 / 1173~1177 / 3229~3233）
+        for _k in pet_art.LOOT_PATHS:
+            if _k == "tombstone" or _k.startswith("tombstone_"):
+                self.take[_k] = self.take_tombstone
 
     # ---------------- 掉在地上 ---------------- #
     def drop(self, sx, sy, kind="coin"):
@@ -393,6 +397,11 @@ class LootSystem:
     def take_stone(self, dot):
         pet = self.pet
         pet.stones += 1
+
+    def take_tombstone(self, dot):
+        """挖掉的墓碑掉对应样式的墓碑物品（WorldGen 掉物表 style 0~10）。"""
+        pet = self.pet
+        pet.tombstones = int(getattr(pet, "tombstones", 0)) + 1
 
     def take_ore(self, dot):
         """铜矿：原版是拿去熔成铜锭的原料，这里先记账。"""

@@ -1,35 +1,49 @@
 # -*- coding: utf-8 -*-
 """墓碑：向导死后按原版机制抛出墓碑、弹跳落地、复活后自己走过去挖掉。
 
-原版机制（出处：Terraria Wiki《Death》《Tombstones》、中文 wiki《墓石》、terraria.tools）：
-  1. 玩家死亡时，墓碑从死亡位置**被抛出**（flung from the location of their death）。
-  2. 墓碑会**弹跳**，直到落到一块合适的 2 格宽平地上，才自己放下变成 2×2 图格。
-  3. 两个墓碑不能落在同一个位置（不能重叠）；多块墓碑可以同时存在。
-  4. 找不到合适位置时，墓碑会**最终消失**（despawn），不会变成物品。
-  5. 已经放下的墓碑会一直留在原地，直到被镐挖掉（不会自己消失）。
+原版机制与数值（出处：Terraria 1.4.5.8 反编译源
+https://github.com/11NU0/Terraria-1.4.5.8-decomp-recomp）：
+  * `Player.cs DropTombstone()`：死亡时在玩家中心
+      (position.X + width/2, position.Y + height/2)，width=20 / height=42；
+      水平初速 = num + rand(10,30)*0.1*hitDirection，
+      其中 num 从 rand(-35,36)*0.1 起，若 |num|<2 就反复 += rand(-30,31)*0.1；
+      竖直初速 = rand(-40,-20)*0.1（即 -4.0 ~ -2.1 px/tick）。
+      选型：coinsOwned <= 100000（铜币数，即 ≤10 金）→ 普通 6 种随机
+      （type 43 / 201~205 → style 0~5）；> 100000 → 金色 5 种随机
+      （type 527~531 → style 6~10，无金色方尖碑）。
+      miscText = deathText + "\\n" + DateTime.Now.ToString("D")。
+  * `Projectile.cs` AI_017（aiStyle 17）：
+      if (velocity.Y == 0f) velocity.X *= 0.98f;   // 贴地摩擦
+      rotation += velocity.X * 0.1f;                // 滚动旋转
+      velocity.Y += 0.2f;                           // 重力
+      每 tick 检查 (centerX, bottom-4) 处 2×2 的 Tile 85 能否放置，
+      能放就 Place + 写告示牌文字 + Kill。
+  * `Projectile.cs` 碰撞反弹（aiStyle == 17）：
+      撞 X：velocity.X = lastVelocity.X * -0.75f；
+      撞 Y 且 lastVelocity.Y > 1.5：velocity.Y = lastVelocity.Y * -0.7f；
+      否则 Y 速度归 0（贴地）。
+  * `Projectile.cs SetDefaults()`：width=height=24，timer=3600 tick（60 秒）
+      后自动 Kill（找不到合适位置 → 最终消失）。
+  * 世界破坏掉物（WorldGen.cs type 85）：style 0→Item 321；1~5→1173~1177；
+      6~10→3229~3233。
 
 桌宠落地映射：
-  * 平地 = 死亡时脚下的水平线（death_y）；左右边界夹进虚拟屏幕。
-  * 抛出初速 / 反弹系数 / 贴地滑移速度 / 超时秒数是桌面观感值：
-    原版 Projectile AI 17（Tombstone）的源码数值没有公开出处，未照搬，见 docs 登记。
-  * 贴图只有原版 Tiles_85 头一档（Tombstone 2x2 格 = 32x32 游戏像素），
-    原版多形态随机 / 金墓石（持有 >10 金币）未做：缺对应现成贴图，不自绘。
+  * 平地 = 死亡时脚下的水平线（death_y）；屏幕左右边当墙（按 -0.75 反弹）。
+  * 1 游戏像素 = pet.k 桌面像素；物理用固定 60Hz tick 累加器推进，逐 tick
+    执行上面原版代码；碰撞用 24×24 射弹盒，落地后显示 Tiles_85 的 32×32
+    2×2 图格，飞行中显示 Projectile_43/201~205/527~531 并按 rotation 旋转。
+  * 2 格宽平地/不重叠：桌面没有 16px 网格，等价成「水平位置不压到已放下的
+    墓碑 + 整块在屏幕内」。原版多块墓碑可共存。
+  * 墓碑可作为告示牌阅读：光标悬停在已放下的墓碑上显示原版 miscText（死亡
+    信息 + 日期，中文文本取自原版 zh-Hans 本地化）。
 
-这一场戏其余部分照旧：
-    GraveDig.tick()   复活后走到最近那块（本次死亡立的）墓碑前 → 三镐 → 碎成石屑 → 掉一块墓碑物品
-
-规矩（都是照原版，改了就不像）：
-1. **墓碑是原版已放置贴图**：`Tiles_85.png` 头一档（2x2 格 = 32x32 游戏像素），
-   不是自己画的、也不是物品图标放大。
-2. **裂纹是原版 TileCracks**：和砍树同一张表、同一档强度，每挨一镐换密一档。
-   墓碑是 2x2 格，四格里各叠一张 16x16 的裂纹帧 —— 原版图格就是逐格叠的。
-3. **挖完是当场消失 + 石屑**：原版敲掉方块没有「半块躺在地上」，是方块消失、
-   崩一蓬 Dust。石屑取 Dust.png 里石头那一颗（灰），不是木屑。
-4. **挖完才掉物品**：掉落物走既有的 `pet.drop_loot`，向导自己过去捡。
-5. **墓碑在人后面**：窗口钉在 Z 序下面（和人同层时排人后面），不挡人。
+挖墓碑部分（原版墓碑可被任意镐挖掉并掉对应物品）：
+  GraveDig.tick() 复活后走到墓碑前 → 三镐 → 碎成石屑 → 掉落对应样式物品。
+  敲击次数/节拍/站位为桌面观感值（原版物块耐久无固定公开次数），其余照旧。
 """
 from __future__ import annotations
 
+import math
 import random
 import time
 import tkinter as tk
@@ -40,6 +54,7 @@ import deskpet.art as pet_art
 import deskpet.config as og
 import deskpet.paths as paths
 from deskpet import sfx
+from deskpet import win32
 from deskpet.win32 import (KEY, ensure_shown, make_click_through, place_below,
                            virtual_screen)
 
@@ -47,53 +62,57 @@ from deskpet.win32 import (KEY, ensure_shown, make_click_through, place_below,
 # 下面 HITS/SWING/HIT_AT/DIG_GAP/REVIVE_AWAY/BURST_N/GIVE_UP 为桌面观感节拍与
 # 站位/兜底值：原版墓碑破坏走物块耐久，wiki 未公开固定敲击次数，未照搬原版，待评估。
 STONE_GAME = 32
-# 挖几下碎（和挖矿的三镐一致）
 HITS = 3
-# 一镐多长时间：4 帧挥手 21→24、8 fps，一轮正好 0.5 秒（和挖矿/砍树同拍）
 SWING = 0.5
-# 这一镐里「镐头啃到墓碑」的时刻（秒，不是占比）：第 4 帧（0.375~0.5s）镐头
-# 才落到底，落在 0.30 会在镐子还横在胸前时就崩裂纹，看着像没打到就裂了
 HIT_AT = 0.40
-# 站到离墓碑多近就开挖（游戏像素，从人中心到墓碑中心）
 DIG_GAP = 30.0
-# 复活时离墓碑多远（游戏像素）：留出「走过去」这段路
 REVIVE_AWAY = 120.0
-# 敲碎那一下崩多少石屑
 BURST_N = 26
-# 这一趟挖碑最多磨多久：走不过去（人被拖到别的屏、碑落在屏幕外）就放弃，
-# 别永远占着 GRAVE 这一级 —— 否则拾取 / 闲逛 / 犯困全被压住，看着就是
-# 「人杵在那儿不动、地上的钱不捡」。
 GIVE_UP = 60.0
-# Dust.png 里的石头灰（行 0 第 2 颗 = Stone）
 DUST_STONE = 1
 
-# ---- 原版死亡墓碑的抛出 / 弹跳 / 找平地（桌面观感近似值）----
-# 机制照原版（Death / Tombstones）：抛出 → 弹跳 → 找到 2 格宽平地放下；
-# 找不到位置最终消失；两块不能重叠。初速/反弹/滑移/超时无公开源码数值。
-FLING_VY = 4.6                  # 向上抛出（px/tick，游戏像素）
-FLING_VX = (0.9, 1.9)           # 水平初速（px/tick，随机方向）
-BOUNCE_REST = 0.42              # 落地反弹系数
-BOUNCE_STOP = 0.7               # 反弹速度低于此（px/tick）→ 贴地找位置
-SLIDE_V = 1.4                   # 贴地横移找空位（px/tick）
-DESPAWN_TIME = 6.0              # 找不到位置：最终消失的兜底（秒）
-# 2 格宽 = 一个墓碑宽（32 游戏像素）；两个墓碑中心至少隔开一个身宽。
+# ---------------- 原版 Projectile AI_017 数值（逐字对应反编译源） ----------
+# Projectile.SetDefaults: width=24, height=24, timeLeft=3600
+PROJ_SIZE = 24.0
+PROJ_HALF = 12.0
+TIME_LEFT_TICKS = 3600          # 60 秒 despawn 超时
+DESPAWN_SECONDS = TIME_LEFT_TICKS / 60.0
+GRAVITY_TICK = 0.2              # velocity.Y += 0.2f
+GROUND_FRICTION = 0.98          # velocity.Y == 0 时 velocity.X *= 0.98f
+ROT_PER_VX = 0.1                # rotation += velocity.X * 0.1f
+BOUNCE_X = -0.75                # velocity.X = lastVelocity.X * -0.75f
+BOUNCE_Y = -0.7                 # lastVelocity.Y > 1.5 时
+BOUNCE_Y_MIN = 1.5
+PLAYER_CENTER_H = 21.0          # Player.defaultHeight 42 / 2（出生点在玩家中心）
+GOLD_COINS_THRESHOLD = 100000   # 原版 coinsOwned <= 100000 出普通墓碑（铜币数）
 
 _STONES: dict[tuple, Image.Image] = {}
+_FLIGHT_IMGS: dict[tuple, Image.Image] = {}
 
 
-def tombstone_image(k: float = 1.0, damage: int = 0) -> Image.Image:
-    """原版墓碑，按游戏像素拼好、叠上裂纹，最后一次性放大到桌面像素。
+def pick_tombstone_style(coins_owned: int, rng=random) -> int:
+    """原版 DropTombstone 选型：≤100000 铜币 → style 0~5；> → 6~10（金色）。"""
+    if coins_owned <= GOLD_COINS_THRESHOLD:
+        # rand.Next(6) → type 43(%) / 201~205 → style 0~5
+        return rng.randrange(6)
+    # rand.Next(5)+527 → style 6~10
+    return 6 + rng.randrange(5)
 
-    `damage` 0~3：0 是完好的墓碑，1/2/3 分别叠原版裂纹表里越来越密的那三档。
+
+def tombstone_image(k: float = 1.0, damage: int = 0, style: int = 0) -> Image.Image:
+    """原版墓碑（按 style 取 Tiles_85 对应档），按游戏像素拼好、叠裂纹再放大。
+
+    `damage` 0~3：0 是完好的墓碑，1/2/3 分别叠原版 TileCracks 越来越密的那三档。
     裂纹按 2x2 格逐格叠 —— 原版图格就是这么叠的，不是整块盖一张大裂纹。
     """
-    key = (int(damage), round(float(k), 3))
+    style = max(0, min(10, int(style)))
+    key = (style, int(damage), round(float(k), 3))
     got = _STONES.get(key)
     if got is not None:
         return got
-    base = Image.open(paths.TOMBSTONE).convert("RGBA")
+    base = Image.open(paths.TOMBSTONE_TILES[style]).convert("RGBA")
     if damage > 0:
-        frame = pet_art._crack_frame(int(damage)).crop((1, 1, 17, 17))   # 去掉 1px 留边
+        frame = pet_art._crack_frame(int(damage)).crop((1, 1, 17, 17))
         for gx in (0, 1):
             for gy in (0, 1):
                 base.alpha_composite(frame, (gx * 16, gy * 16))
@@ -104,85 +123,129 @@ def tombstone_image(k: float = 1.0, damage: int = 0) -> Image.Image:
     return base
 
 
-class Tombstone:
-    """一块墓碑（自己的透明小窗，鼠标穿透）。
+def projectile_image(style: int, k: float, rotation: float = 0.0) -> Image.Image:
+    """原版飞行中墓碑射弹贴图（Projectile_43 / 201~205 / 527~531），按 rotation 旋转。"""
+    style = max(0, min(10, int(style)))
+    key = (style, round(float(k), 3))
+    base = _FLIGHT_IMGS.get(key)
+    if base is None:
+        base = Image.open(paths.TOMBSTONE_PROJECTILES[style]).convert("RGBA")
+        if abs(k - 1.0) > 1e-6:
+            base = base.resize((max(1, int(round(base.width * k))),
+                                max(1, int(round(base.height * k)))), Image.NEAREST)
+        _FLIGHT_IMGS[key] = base
+    if abs(rotation) < 1e-6:
+        return base
+    # C# SpriteBatch 正角度是屏幕顺时针；PIL rotate 正角度是逆时针，取负号。
+    return base.rotate(-math.degrees(rotation), resample=Image.NEAREST, expand=True)
 
-    生命周期：collected（抛出）→ placed（找到 2 格宽平地放下）→ 被挖掉，
-    或者找不到位置 → despawn。放下后一直留着，绝不自发消失。
+
+def fling_velocity_x(hit_direction: int, rng=random) -> float:
+    """原版 Player.DropTombstone 的水平初速（px/tick）：保证 |num| >= 2。"""
+    num = rng.randrange(-35, 36) * 0.1
+    while -2.0 < num < 2.0:
+        num += rng.randrange(-30, 31) * 0.1
+    return rng.randrange(10, 30) * 0.1 * hit_direction + num
+
+
+def fling_velocity_y(rng=random) -> float:
+    """原版 Player.DropTombstone 的竖直初速（px/tick）：rand(-40,-20)*0.1。"""
+    return rng.randrange(-40, -20) * 0.1
+
+
+def tombstone_loot_kind(style: int) -> str:
+    """WorldGen style 85 掉物：style 0→tombstone；1~10→tombstone_1~10。"""
+    style = max(0, min(10, int(style)))
+    return "tombstone" if style == 0 else "tombstone_%d" % style
+
+
+class Tombstone:
+    """一块墓碑（自己的透明小窗，鼠标穿透；悬停显示死亡信息+日期）。
+
+    生命周期：fly（原版抛出+弹跳+旋转）→ placed（找到 2 格宽平地放下）→
+    被挖掉/despawn。放下后一直留着，绝不自发消失。
     """
 
-    def __init__(self, pet, owner=None):
+    def __init__(self, pet, owner=None, style: int = 0, misc_text: str = ""):
         self.pet = pet
         self.owner = owner if owner is not None else getattr(pet, "graveyard", None)
+        self.style = max(0, min(10, int(style)))
+        self.misc_text = misc_text
         self.win = None
         self.canvas = None
         self.item = None
         self.w = self.h = 0
-        self.cx = 0.0          # 屏幕坐标：墓碑中心 x
-        self.feet = 0.0        # 屏幕坐标：墓碑底边 y
+        self.cx = 0.0          # 屏幕坐标：墓碑/射弹中心 x
+        self.feet = 0.0        # 屏幕坐标：墓碑底边 y（飞行时 = 射弹中心 + 16k）
         self.damage = 0
         self.dust = []
         self._top = None
         self._pos = None
-        # 状态：idle（没立起来）/ fly（原版抛出+弹跳）/ placed（已放下）
-        self.state = "idle"
+        self.state = "idle"    # idle / fly / placed
         self.placed = False
-        self._closing = False  # 被挖掉后：石屑飘完再收窗
+        self._closing = False
         self._despawned = False
         self._restack_at = 0.0
-        self._chip_t = 0.0     # 石屑上一帧时刻（真实 dt 积分，对齐 tree.py）
-        # 抛出/弹跳
-        self._surface = 0.0    # 平地（脚底）y
-        self._lo = 0.0         # 可落地的左边界（墓碑中心 x 的最小值）
-        self._hi = 0.0
-        self._vx = 0.0
-        self._vy = 0.0
-        self._grounded = False
-        self._bounces = 0
-        self._born = 0.0
+        self._chip_t = 0.0
+        # 原版抛射体物理（游戏像素坐标，原点 = 虚拟屏左上）
+        self._k = 1.0
+        self._ox = self._oy = 0.0
+        self._gx = self._gy = 0.0
+        self._lo = self._hi = 0.0
+        self._surface_g = 0.0   # 平地线（游戏 y）
+        self._vx = self._vy = 0.0   # 游戏 px/tick
+        self._rotation = 0.0
+        self._time_left = TIME_LEFT_TICKS
+        self._acc = 0.0
         self._fly_t = 0.0
+        self._pad = 12
+        # 悬停读墓碑文字
+        self._tip = None
+        self._tip_label = None
+        self._tip_shown = False
+        self._hover_at = 0.0
 
     # ---------------- 原版死亡：抛出墓碑 ---------------- #
-    def place(self, cx: float, feet: float):
-        """死亡：在 (cx, 脚底 y) 抛出墓碑 → 弹跳 → 落到 2 格宽平地才放下。
-
-        注意：这里不再「立一块就完事」；放下要等 ``placed`` 变 True。
-        旧墓碑不会被这块顶掉（原版多块墓碑可以同时存在，由 Graveyard 管）。
-        """
-        self.close()                 # 先把自己上一次的窗口/石屑清干净
-        self._closing = False        # 关键：上一轮挖掉留下的收尾标记必须清掉，
-        self._despawned = False      # 否则新墓碑会在石屑飘完那一帧被误关
+    def place(self, cx: float, feet: float, hit_direction: int = 0):
+        """死亡：从死亡点（玩家中心）抛出墓碑，之后按原版 AI_017 物理落地。"""
+        self.close()
+        self._closing = False
+        self._despawned = False
         pet = self.pet
         k = pet.k
-        img0 = tombstone_image(k, 0)
+        self._k = k
+        img0 = tombstone_image(k, 0, self.style)
         w0, h0 = img0.size
-        # 立在「看得见的地方」：人贴着屏幕边、或者脚线正好压在任务栏那条线上时，
-        # 碑会有一半（甚至整块）跑到工作区外面 —— 看着就是「人死了，碑没出现」。
+        self.w, self.h = w0, h0
         vl, vt, vr, vb = virtual_screen()
-        lo = vl + w0 / 2.0 + 2.0
-        hi = vr - w0 / 2.0 - 2.0
-        if hi < lo:
-            lo = hi = (vl + vr) / 2.0
-        surface = max(vt + h0 + 4, min(float(feet), vb - 2))
-        self._lo, self._hi = lo, hi
-        self._surface = float(surface)
-        self.cx = max(lo, min(float(cx), hi))
-        self.feet = self._surface
+        self._ox, self._oy = float(vl), float(vt)
+        # 屏幕边界（按 32 宽墓碑整块可见约束）换算成游戏像素
+        lo_screen = vl + w0 / 2.0 + 2.0
+        hi_screen = vr - w0 / 2.0 - 2.0
+        if hi_screen < lo_screen:
+            lo_screen = hi_screen = (vl + vr) / 2.0
+        self._lo = (lo_screen - self._ox) / k
+        self._hi = (hi_screen - self._ox) / k
+        surface_screen = max(vt + h0 + 4, min(float(feet), vb - 2))
+        self._surface_g = (surface_screen - self._oy) / k
+        # 出生点：Player.position + (width/2, height/2) = 脚底往上 21 px
+        self._gx = (max(vl, min(float(cx), vr)) - self._ox) / k
+        self._gx = max(self._lo, min(self._gx, self._hi))
+        self._gy = (surface_screen - self._oy) / k - PLAYER_CENTER_H
+        # 初速：原版 DropTombstone 公式
+        self._vx = fling_velocity_x(hit_direction)     # px/tick
+        self._vy = fling_velocity_y()
+        self._rotation = 0.0
+        self._time_left = TIME_LEFT_TICKS
+        self._acc = 0.0
+        now = time.perf_counter()
+        self._fly_t = now
+        self._restack_at = now
+        self._hover_at = 0.0
         self.damage = 0
         self.placed = False
-        self._grounded = False
-        self._bounces = 0
-        self._born = time.perf_counter()
-        self._fly_t = self._born
-        # 原版：从尸体位置抛出去（向上 + 随机水平方向）
-        self._vx = random.choice((-1.0, 1.0)) * og.v(
-            random.uniform(*FLING_VX), pet.zoom)
-        self._vy = -og.v(FLING_VY, pet.zoom)
-        self._restack_at = self._born
         self.state = "fly"
 
-        self.w, self.h = img0.size
-        # 窗口留一圈给石屑飞
         pad = max(12, int(self.h * 0.4))
         self._pad = pad
         self.win = tk.Toplevel(self.pet.root)
@@ -195,13 +258,21 @@ class Tombstone:
         self.canvas = tk.Canvas(self.win, width=self.w + 2 * pad, height=self.h + pad,
                                 bg=KEY, highlightthickness=0, bd=0)
         self.canvas.pack()
-        photo = ImageTk.PhotoImage(self.pet._to_photo(img0))
-        self._photo = photo
-        self.item = self.canvas.create_image(pad, self.h + pad // 3,
-                                             image=photo, anchor="s")
+        self._slot_cx = pad + self.w / 2.0
+        self._slot_cy = self.h / 2.0 + pad // 3
+        # 飞行中：原版射弹贴图居中、按 rotation 旋转
+        self.item = self.canvas.create_image(self._slot_cx, self._slot_cy,
+                                             anchor="center")
+        self._set_flight_photo()
+        self._sync_screen_pos()
         self._place_window()
         self._mask()
         self.restack()
+
+    def _sync_screen_pos(self):
+        # 窗口按「32×32 图格中心 = 射弹中心」对齐：feet = 图格中心 y + 16 游戏 px
+        self.cx = self._ox + self._gx * self._k
+        self.feet = self._oy + (self._gy + STONE_GAME / 2.0) * self._k
 
     def _place_window(self):
         x = int(round(self.cx)) - self._pad - self.w // 2
@@ -222,12 +293,7 @@ class Tombstone:
             pass
 
     def restack(self):
-        """墓碑永远在人后面：插在桌宠窗口的下一层。
-
-        **不钉 HWND_BOTTOM**：人不置顶时（设置里「置顶」没勾）那个位置已经
-        沉到桌面后面去了，墓碑会整块看不见。插在人下面既不会盖住人，
-        也不会掉到壁纸后面 —— 实机上验过：不置顶时也能看见。
-        """
+        """墓碑永远在人后面：插在桌宠窗口的下一层（不钉 HWND_BOTTOM）。"""
         if self.win is None:
             return
         pet = self.pet
@@ -238,8 +304,6 @@ class Tombstone:
                 self.win.attributes("-topmost", top)
             except Exception:
                 pass
-        # 真置顶位丢了（别的程序抢走 / 按了 Win+D）就补回来：碑是独立小窗，
-        # 不补的话会出现「人补回来了、碑还压在别人窗口下面」——看着就是碑没了。
         try:
             ensure_shown(self.win.winfo_id(), top)
         except Exception:
@@ -249,115 +313,125 @@ class Tombstone:
     def alive(self) -> bool:
         return self.win is not None and not self._despawned
 
-    # ---------------- 撞不重叠 / 找 2 格宽平地 ---------------- #
+    # ---------------- 原版：2×2 放置条件 / 每 tick 检查 ---------------- #
     def _others(self):
-        """场上别的还立着的墓碑（已放下的才占位置；还在飞的不挡）。"""
         if self.owner is None:
             return ()
         return self.owner.others(self)
 
-    def _can_place_at(self, cx: float) -> bool:
-        """原版：两个墓碑不能重叠（一块占 2 格宽）。"""
+    def _can_place_at(self, gx: float) -> bool:
+        """原版 TileObject.CanPlace(85)：2 格宽空地，且不能与已放墓碑重叠。"""
         for other in self._others():
             if other is self or not other.placed:
                 continue
-            if abs(cx - other.cx) < (self.w + other.w) / 2.0:
+            if abs(gx - other._gx_center()) < STONE_GAME:
                 return False
         return True
 
-    def _find_slot(self):
-        """在屏幕横向范围里找一个最近的空位（原版找不到位置就会消失）。"""
-        step = max(2.0, 4.0 * self.pet.k)
-        cands = []
-        x = self._lo
-        while x <= self._hi + 1e-6:
-            cands.append(x)
-            x += step
-        # 最后补一个右边界，防步进落不到
-        if not cands or cands[-1] < self._hi - 1e-6:
-            cands.append(self._hi)
-        cands.sort(key=lambda v: abs(v - self.cx))
-        for c in cands:
-            if self._can_place_at(c):
-                return c
-        return None
+    def _gx_center(self):
+        return self._gx
 
-    def _plant(self, t: float):
-        """落到 2 格宽平地：变成 2×2 图格（原版 Tombstones：「lands ... places itself」）。"""
-        self.cx = max(self._lo, min(self.cx, self._hi))
-        self.feet = self._surface
-        self._vx = self._vy = 0.0
-        self._grounded = True
-        self.state = "placed"
+    def _set_flight_photo(self):
+        img = projectile_image(self.style, self._k, self._rotation)
+        photo = ImageTk.PhotoImage(self.pet._to_photo(img))
+        self._photo = photo
+        if self.item is not None and self.canvas is not None:
+            try:
+                self.canvas.itemconfig(self.item, image=photo)
+            except Exception:
+                pass
+
+    def _set_placed_photo(self):
+        img = tombstone_image(self.pet.k, 0, self.style)
+        photo = ImageTk.PhotoImage(self.pet._to_photo(img))
+        self._photo = photo
+        if self.canvas is not None:
+            try:
+                self.canvas.delete(self.item)
+            except Exception:
+                pass
+            self.item = self.canvas.create_image(
+                self._pad, self.h + self._pad // 3, image=photo, anchor="s")
+
+    def _plant(self):
+        """落到合适平地：变成 2×2 的 Tile 85（Place + 声音 + 写告示牌文字）。"""
         self.placed = True
+        self.state = "placed"
+        self._vx = self._vy = 0.0
+        self._rotation = 0.0
+        self.cx = self._ox + self._gx * self._k
+        self.feet = self._oy + self._surface_g * self._k
+        self._set_placed_photo()
         self._place_window()
-        self.chips()            # 放下那一下的落地灰（原版放方块也有）
+        sfx.play("dig")             # 原版 SoundEngine.PlaySound(0, tileX*16, tileY*16)
+        self.chips()
 
     def _despawn(self):
-        """原版：找不到合适位置时，墓碑最终消失（不是物品、捡不回来）。"""
+        """原版：timeLeft 3600 tick 到点 / 找不到位置 → 消失（不掉物品）。"""
         self._despawned = True
         self.state = "idle"
         self.placed = False
         self.close()
 
-    # ---------------- 每帧：抛出弹跳 → 找位置 → 放下 ---------------- #
-    def _tick_fly(self, t: float):
-        pet = self.pet
-        dt = t - self._fly_t
-        self._fly_t = t
-        dt = min(0.05, max(0.001, dt))
-        # 超时兜底：找不到位置就消失（原版最终 despawn）
-        if t - self._born > DESPAWN_TIME:
+    # ---------------- 原版 AI_017：每 tick 物理 ---------------- #
+    def _physics_step(self):
+        self._time_left -= 1
+        if self._time_left <= 0:
             self._despawn()
             return
-
-        if self._grounded:
-            # 已落地：当前这点若被别的墓碑占了（或原来就重叠），横着挪到最近的空位
-            if self._can_place_at(self.cx):
-                self._plant(t)
+        # 原版 Projectile.Update 顺序：先存 lastVelocity → 跑 AI（含 CanPlace）→
+        # 再移动 + 碰撞，最后按 lastVelocity 套 AI_017 的反弹系数。
+        last_vx = self._vx
+        last_vy = self._vy
+        # AI_017
+        if self._vy == 0.0:
+            self._vx *= GROUND_FRICTION
+        self._rotation += self._vx * ROT_PER_VX
+        self._vy += GRAVITY_TICK
+        # 原版每 tick 在移动之前检查 (centerX, bottom-4) 所在 2 格宽位置能否放墓碑
+        if self._gy + PROJ_HALF >= self._surface_g - 12.0:
+            if self._can_place_at(self._gx):
+                self._plant()
                 return
-            slot = self._find_slot()
-            if slot is None:
-                self._despawn()
-                return
-            step = og.v(SLIDE_V, pet.zoom) * dt
-            if abs(slot - self.cx) <= step:
-                self.cx = slot
+        # move
+        self._gx += self._vx
+        self._gy += self._vy
+        # 左右屏边当墙：撞 X → velocity.X = lastVelocity.X * -0.75f
+        if self._gx < self._lo:
+            self._gx = self._lo
+            self._vx = last_vx * BOUNCE_X
+        elif self._gx > self._hi:
+            self._gx = self._hi
+            self._vx = last_vx * BOUNCE_X
+        # 落地：24×24 射弹盒底边贴平地线
+        floor_y = self._surface_g - PROJ_HALF
+        if self._gy >= floor_y and self._vy > 0:
+            self._gy = floor_y
+            if last_vy > BOUNCE_Y_MIN:
+                self._vy = last_vy * BOUNCE_Y
             else:
-                self.cx += step if slot > self.cx else -step
-            self.feet = self._surface
-            self._place_window()
-            if self._can_place_at(self.cx) and abs(slot - self.cx) <= 0.5:
-                self._plant(t)
-            return
-
-        g = og.acc(og.GRAVITY, pet.zoom)
-        self._vy += g * dt
-        self.cx += self._vx * dt
-        self.feet += self._vy * dt
-        # 撞到屏幕左右边：像原版撞墙一样弹回来
-        if self.cx < self._lo:
-            self.cx = self._lo
-            self._vx = abs(self._vx) * BOUNCE_REST
-        elif self.cx > self._hi:
-            self.cx = self._hi
-            self._vx = -abs(self._vx) * BOUNCE_REST
-        # 落地弹跳
-        if self.feet >= self._surface and self._vy > 0:
-            self.feet = self._surface
-            self._bounces += 1
-            if self._vy > og.v(BOUNCE_STOP, pet.zoom) and self._bounces < 6:
-                self._vy = -self._vy * BOUNCE_REST
-                self._vx *= 0.6
-                self.chips()
-            else:
-                self._grounded = True
-                self._vx = 0.0
                 self._vy = 0.0
-        self._place_window()
+
+    def _tick_fly(self, t: float):
+        if self._fly_t <= 0:
+            self._fly_t = t
+        elapsed = t - self._fly_t
+        self._fly_t = t
+        self._acc += max(0.0, elapsed)
+        steps = 0
+        while self._acc >= og.TICK and steps < 8 and self.state == "fly":
+            self._acc -= og.TICK
+            steps += 1
+            self._physics_step()
+            if self.win is None or self.state != "fly":
+                break
+        if self.state == "fly":
+            self._sync_screen_pos()
+            self._place_window()
+            if steps:
+                self._set_flight_photo()
 
     def tick(self, t):
-        """推进：抛出/弹跳/找位置 + 石屑 + Z 序。"""
         if self.win is None:
             return
         if self.state == "fly":
@@ -365,17 +439,75 @@ class Tombstone:
             if self.win is None:
                 return
         if t - self._restack_at > 1.0:
-            # 每秒跟一次 Z 序：人自己「置顶」掉了又补回来时，碑也得跟着回来，
-            # 否则会出现「人看得见、碑不见」—— 那正是被报上来的现象。
             self._restack_at = t
             self.restack()
         self._tick_dust(t)
+        self._tick_hover(t)
+
+    # ---------------- 悬停读墓碑（原版 Sign.ReadSign 文本） ---------------- #
+    def _tick_hover(self, t):
+        if t - self._hover_at < 0.05:
+            return
+        self._hover_at = t
+        want = False
+        if self.state == "placed" and self.alive() and self.misc_text:
+            try:
+                mx, my = win32.cursor_pos()
+                want = (abs(mx - self.cx) <= self.w / 2.0
+                        and self.feet - self.h <= my <= self.feet)
+            except Exception:
+                want = False
+        if want:
+            if self._tip is None:
+                try:
+                    self._tip = tk.Toplevel(self.pet.root)
+                    self._tip.overrideredirect(True)
+                    self._tip.config(bg="#1e1b16")
+                    self._tip_label = tk.Label(
+                        self._tip, text=self.misc_text, justify="left",
+                        bg="#1e1b16", fg="#f2ead8", padx=8, pady=5,
+                        font=("Microsoft YaHei UI", 9))
+                    self._tip_label.pack()
+                    make_click_through(self._tip.winfo_id())
+                except Exception:
+                    self._tip = None
+            if self._tip is not None:
+                self._tip_shown = True
+                try:
+                    self._tip.update_idletasks()
+                    tw = self._tip.winfo_reqwidth()
+                    th = self._tip.winfo_reqheight()
+                    vl, vt, vr, vb = virtual_screen()
+                    x = int(round(self.cx - tw / 2.0))
+                    x = max(vl + 4, min(x, vr - tw - 4))
+                    y = int(round(self.feet - self.h - th - 6))
+                    if y < vt + 4:
+                        y = int(round(self.feet + 6))
+                    self._tip.geometry("+%d+%d" % (x, y))
+                    self._tip.deiconify()
+                    self._tip.lift()
+                except Exception:
+                    pass
+        elif self._tip_shown and self._tip is not None:
+            self._tip_shown = False
+            try:
+                self._tip.withdraw()
+            except Exception:
+                pass
+
+    def _hide_tip(self):
+        if self._tip is not None:
+            try:
+                self._tip.destroy()
+            except Exception:
+                pass
+        self._tip = None
+        self._tip_label = None
+        self._tip_shown = False
 
     def _tick_dust(self, t):
         if not self.dust or self.canvas is None:
             return
-        # 真实帧间隔积分（对齐 tree.py）：主循环偶尔挤帧，写死 0.016 会让碎屑
-        # 寿命 / 位移随帧率飘；夹到 0.001~0.05 防首帧或卡顿放大。
         dt = t - getattr(self, "_chip_t", t)
         self._chip_t = t
         dt = min(0.05, max(0.001, dt))
@@ -400,20 +532,18 @@ class Tombstone:
 
     # ---------------- 挨镐 ---------------- #
     def set_damage(self, damage: int):
-        """换裂纹更密的那一档（1~3）。"""
         if self.canvas is None:
             return
         damage = max(1, min(HITS, int(damage)))
         if damage == self.damage:
             return
         self.damage = damage
-        img = tombstone_image(self.pet.k, damage)
+        img = tombstone_image(self.pet.k, damage, self.style)
         photo = ImageTk.PhotoImage(self.pet._to_photo(img))
-        self._photo = photo           # 留住引用，不然会被 GC 掉
+        self._photo = photo
         self.canvas.itemconfig(self.item, image=photo)
 
     def chips(self):
-        """落地/挨一镐：从碑身崩几颗石头屑。"""
         if self.canvas is None:
             return
         k = self.pet.k
@@ -424,7 +554,6 @@ class Tombstone:
                              -random.uniform(60.0, 190.0) * k)
 
     def shatter(self):
-        """敲碎：墓碑当场消失，整块各崩一蓬石屑，窗口随后收掉。"""
         if self.canvas is None:
             return
         k = self.pet.k
@@ -439,6 +568,7 @@ class Tombstone:
             pass
         self.item = None
         self.placed = False
+        self._hide_tip()
 
     def _spawn_dust(self, x, y, vx, vy):
         if self.canvas is None:
@@ -453,6 +583,7 @@ class Tombstone:
                           "life": random.uniform(0.28, 0.44), "g": 900.0 * k})
 
     def close(self):
+        self._hide_tip()
         if self.win is not None:
             try:
                 self.win.destroy()
@@ -468,21 +599,31 @@ class Tombstone:
         self._chip_t = 0.0
         self._closing = False
         self.placed = False
+        self._fly_t = 0.0
+        self._acc = 0.0
         if self.state != "idle":
             self.state = "idle"
 
 
 class Graveyard:
-    """场上所有墓碑（原版可以同时立着多块，互不重叠）。"""
+    """场上所有墓碑（原版可同时立着多块，互不重叠）。"""
 
     def __init__(self, pet):
         self.pet = pet
         self.stones: list[Tombstone] = []
 
-    def spawn(self, cx: float, feet: float) -> Tombstone:
-        """死亡时抛出一块新墓碑；旧的墓碑保留（原版多块共存）。"""
-        g = Tombstone(self.pet, self)
-        g.place(cx, feet)
+    def spawn(self, cx: float, feet: float, misc_text: str = "",
+              style: int | None = None, hit_direction: int = 0,
+              coins_owned: int | None = None) -> Tombstone:
+        """死亡时抛出一块新墓碑；旧墓碑保留。样式按原版金币阈值选择。"""
+        if style is None:
+            if coins_owned is None:
+                # 桌宠 coins 采用铜:银:金 = 1:10:100 的简化口径（1 金 = 100），
+                # ×100 折算成原版铜币数：10 金 = 1000 coins = 100000 铜币。
+                coins_owned = int(getattr(self.pet, "coins", 0)) * 100
+            style = pick_tombstone_style(coins_owned)
+        g = Tombstone(self.pet, self, style=style, misc_text=misc_text)
+        g.place(cx, feet, hit_direction=hit_direction)
         self.stones.append(g)
         return g
 
@@ -490,7 +631,6 @@ class Graveyard:
         return [s for s in self.stones if s is not stone and s.alive()]
 
     def latest_placed(self):
-        """最近一块已经放下的墓碑（复活后优先去挖它）。"""
         for g in reversed(self.stones):
             if g.alive() and g.placed:
                 return g
@@ -503,7 +643,6 @@ class Graveyard:
         for g in list(self.stones):
             g.tick(t)
             close_when_idle(g)
-        # 窗口已关（挖掉/消失）且石屑也清空的就移出账本
         self.stones = [g for g in self.stones if g.alive() or g.dust]
 
     def clear(self):
@@ -513,11 +652,7 @@ class Graveyard:
 
 
 class GraveDig:
-    """复活之后：走到墓碑前 → 三镐 → 挖掉 → 掉一块墓碑。
-
-    `app._tick` 每帧调一次 `tick`。它只在「有墓碑」且「人活着、没在别的事里」
-    的时候动手，其余情况一律让路 —— 不抢走位、不抢战斗。
-    """
+    """复活之后：走到墓碑前 → 三镐 → 挖掉 → 掉一块墓碑。"""
 
     def __init__(self, pet):
         self.pet = pet
@@ -525,10 +660,9 @@ class GraveDig:
         self.state = "idle"        # idle / walk / dig
         self.hits = 0
         self.t0 = 0.0
-        self._pending = None       # 排队要挖的那块（复活那一刻挂上）
-        self.deadline = 0.0        # 这一趟的放弃时刻（见 GIVE_UP）
+        self._pending = None
+        self.deadline = 0.0
 
-    # ---------------- 指派 ----------------
     def assign(self, grave: Tombstone):
         self._pending = grave
         self.state = "idle"
@@ -544,7 +678,6 @@ class GraveDig:
         self.hits = 0
         self.deadline = 0.0
 
-    # ---------------- 每帧 ----------------
     def tick(self, t):
         pet = self.pet
         if self._pending is not None and pet.alive:
@@ -555,7 +688,6 @@ class GraveDig:
         if self.state == "idle" or self.grave is None or not self.grave.alive():
             return
         if self.deadline and t > self.deadline:
-            # 磨太久了（走不过去 / 一直有人抢）：这一趟放弃，墓碑留在原地
             self.clear()
             if pet.mode in ("walk", "mine"):
                 pet.set_mode("idle")
@@ -563,12 +695,8 @@ class GraveDig:
         if not pet.alive or pet.dragging or pet.takeover:
             self._abort_to_walk()
             return
-        # 优先级：玩家动作 > 打怪 > 挖墓碑 > 拾取。上面有人干着活就整段让路，
-        # 等它做完再接着走 —— 以前和状态机同帧抢 mode，来回拉锯永远挖不掉。
         gate = getattr(pet, "gate", None)
         if gate is not None and not gate.allows("grave"):
-            # 上面有人干着活（玩家动作 / 打怪）：挖碑这一趟原地让开，
-            # 别顺着旧 target_x 继续往碑那边溜，看着像「一边打怪一边挪」
             if pet.mode in ("walk", "mine"):
                 pet.set_mode("idle")
             self.state = "walk"
@@ -594,7 +722,6 @@ class GraveDig:
                 pet.wake("挖墓碑")
             reach = (g.w / 2.0 + DIG_GAP * pet.k)
             if gap <= reach:
-                # 站定了：面朝墓碑，起镐
                 pet.dir = 1 if g.cx > cx else -1
                 self.hits = 0
                 self.t0 = t
@@ -604,21 +731,17 @@ class GraveDig:
             side = 1.0 if cx < g.cx else -1.0
             tx = g.cx - side * (g.w / 2.0 + DIG_GAP * pet.k) - w / 2.0
             if not pet.walk_to(tx, min_gap=4.0) and pet.mode not in ("walk", "mine"):
-                # 够不着（贴着屏幕边）也别僵着：直接挪过去
                 pet.x = tx
                 pet._place()
             return
 
-        # ---- dig ----
         if pet.mode != "mine":
-            # 被拖、被接管、被别的动作打断：墓碑不动，等人闲下来再从走路开始
             self.state = "walk"
             self.hits = 0
             return
         el = t - self.t0
         done = int(el // SWING)
         into = el - done * SWING
-        # 命中跟着「镐头落地那一帧」走，不跟段边界走
         if into >= HIT_AT and self.hits <= done:
             self.hits = min(done + 1, HITS)
             g.set_damage(self.hits)
@@ -635,23 +758,20 @@ class GraveDig:
         self.hits = 0
 
     def _break(self):
-        """挖掉：墓碑碎成石屑、掉一块墓碑物品，人回 idle。"""
         pet = self.pet
         g = self.grave
         g.shatter()
-        pet.drop_loot(g.cx, g.feet, "tombstone")
+        pet.drop_loot(g.cx, g.feet, tombstone_loot_kind(g.style))
         sfx.play("dig")
         self.grave = None
         self.state = "idle"
         self.hits = 0
         if pet.mode == "mine":
             pet.set_mode("idle")
-        # 石屑还得飘一会儿，窗口等 dust 走完再收（由 Graveyard.tick 每帧 check）
         g._closing = True
 
 
 def pet_art_dust(pet):
-    """镐口那一撮石屑画在人自己的画布上（和挖矿同一路数）。"""
     try:
         from deskpet import fx
         fx.stone(pet, 5)
@@ -660,7 +780,6 @@ def pet_art_dust(pet):
 
 
 def close_when_idle(grave: Tombstone):
-    """石屑飘完了就把墓碑窗口收掉。`Graveyard.tick` 每帧调。"""
     if grave is None or not grave.alive():
         return
     if getattr(grave, "_closing", False) and not grave.dust:

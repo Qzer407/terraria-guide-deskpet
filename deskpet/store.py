@@ -47,6 +47,7 @@ def save(pet):
         "crates": int(getattr(pet, "crates", 0)),
         "stones": int(getattr(pet, "stones", 0)),
         "ores": int(getattr(pet, "ores", 0)),
+        "tombstones": int(getattr(pet, "tombstones", 0)),
         "sound_on": bool(getattr(pet, "sound_on", True)),
         "hotkey": hotkey.normalize(getattr(pet, "hotkey", hotkey.DEFAULT_HOTKEY)),
     }

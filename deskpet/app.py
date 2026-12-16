@@ -28,8 +28,8 @@ import deskpet.hotkey as hotkey
 import deskpet.input_hook as input_hook
 import deskpet.art as pet_art
 import deskpet.win32 as win32
-from deskpet import (action_priority, crash, fx, loot, perch, scenes, sfx, sprite,
-                     states, store, world)
+from deskpet import (action_priority, crash, death_text, fx, loot, perch, scenes,
+                     sfx, sprite, states, store, world)
 from deskpet.body import jump_takeoff
 from deskpet.loot import (LOOT_LIFE, LOOT_MAX, PICKUP_ARM, PICKUP_CLIP,
                           PICKUP_FLY, PICKUP_FPS, PICKUP_GRAB, PICKUP_REACH,
@@ -236,6 +236,7 @@ class DeskPet:
         self.crates = int(state.get("crates", 0))     # 钓上来的木匣
         self.stones = int(state.get("stones", 0))     # 挖矿崩出来的石头
         self.ores = int(state.get("ores", 0))         # 挖矿挖到的铜矿
+        self.tombstones = int(state.get("tombstones", 0))  # 挖回来的墓碑物品
 
         # 站到窗口标题栏上：perch 是当前站着的窗口，_hop 是一次跳跃的插值
         self.perch = None
@@ -260,6 +261,8 @@ class DeskPet:
         self.knock_left = 0.0
         self.knock_dir = 1.0
         self.knock_speed = 0.0
+        self._last_killer = None     # 最近一次受击来源（mob.spec.key），写墓碑死亡文字用
+        self._last_hit_dir = 0       # 致死那一下的 hitDirection（墓碑水平初速用）
         # 战斗生命：木套装玩家口径 100 HP、防御 3；归零进入死亡 → 墓碑 → 离场 → 复活
         self.max_hp = og.GUIDE_MAX_HP
         self.hp = self.max_hp
@@ -619,11 +622,12 @@ class DeskPet:
         top = h - w                      # 立绘顶边在窗口里的 y（立绘宽高相等）
         return self.x + ax * w, self.y + top + ay * w + int(round(2 * self.k))
 
-    def hit_by_mob(self, dx=0.0, damage=None):
+    def hit_by_mob(self, dx=0.0, damage=None, killer=None):
         """被怪打到（近战扑中 / 箭射中）：后仰、被击退、半秒无敌、按防御扣血。
 
         dx 是伤害来源相对人中心的水平偏移（>0 表示从右边来），用来决定往哪边退。
         damage 是攻击原值；实际承伤 = reduce_incoming（Classic 减半口径，保底 1）。血归零进死亡流程。
+        killer 是打死人的怪 key（mob.spec.key），记进墓碑 miscText 的死亡信息。
         """
         if not self.alive:
             return False
@@ -634,6 +638,8 @@ class DeskPet:
             return False              # 无敌帧里的后续伤害直接吞掉
         attack = og.GUIDE_CONTACT_DMG if damage is None else damage
         net = og.reduce_incoming(attack, og.GUIDE_DEFENSE)
+        self._last_killer = killer
+        self._last_hit_dir = -1 if dx >= 0 else 1
         # 原版：默认 40 tick(0.667s)；只擦到保底 1 点的伤害，无敌帧减半为 20 tick(0.33s)。
         iframe = INVULN_TIME * (0.5 if net <= 1 else 1.0)
         self.invuln_until = now + iframe
@@ -690,11 +696,19 @@ class DeskPet:
                 self.canvas.itemconfig(self.sprite_item, state="hidden")
         except Exception:
             pass
-        # 原版：死亡时墓碑从死亡位置被抛出，弹跳后落到 2 格宽平地；多块墓碑可共存
+        # 原版：死亡时墓碑从死亡位置被抛出，弹跳后落到 2 格宽平地；多块墓碑可共存。
+        # miscText = 死亡信息 + 日期（Player.DropTombstone / Lang.CreateDeathMessage）；
+        # 样式按 coinsOwned（原版铜币数）选，持 >10 金出金色墓碑。
         try:
-            self.grave = self.graveyard.spawn(self.death_x, self.death_y)
+            msg = death_text.misc_text(self._last_killer)
+            self.grave = self.graveyard.spawn(
+                self.death_x, self.death_y, misc_text=msg,
+                hit_direction=self._last_hit_dir,
+                coins_owned=int(self.coins) * 100)
         except Exception as exc:            # 立碑失败不能连带复活流程一起废掉
             crash.log_error("立墓碑", exc)
+        self._last_killer = None
+        self._last_hit_dir = 0
         self._mobs_leave()
         self.revive_at = time.perf_counter() + og.GUIDE_REVIVE_SECONDS
         sfx.play("hurt")
@@ -709,6 +723,8 @@ class DeskPet:
             return
         self.invuln_until = 0.0
         self.hp = 0
+        self._last_killer = None
+        self._last_hit_dir = 0
         self._die()
 
     def _revive(self):

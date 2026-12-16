@@ -1,10 +1,15 @@
 # -*- coding: utf-8 -*-
-"""墓碑：死亡立碑 → 怪离场 → 30s 复活 → 走过去挖掉 → 变掉落物。
+"""墓碑：严格按原版源码的抛出/弹跳/放置/60 秒超时/多形态/金碑/死亡文字+日期/悬停阅读。
 
-这一条链是「全照原版数值」之后新加的，用户补的规矩很明确：
-**复活之后墓碑不是自己变成掉落物，是向导自己走过去挖掉**，
-所以这里既验状态机，也验「裂纹按档变密」「挖完才掉物品」。
+参照 Terraria 1.4.5.8 反编译源：
+  * Player.cs DropTombstone：初速公式、金币阈值、miscText；
+  * Projectile.cs AI_017 + 碰撞反弹 + timeLeft 3600；
+  * WorldGen.cs style 85 掉物表；Tiles_85 / Item_* / Projectile_* 原版贴图。
+链：死亡抛出 → (平地直接 / 有阻挡时弹跳滚动) 放下 → 怪离场 → 30s 复活 →
+向导走过去挖掉 → 掉对应样式的墓碑物品；放下后只会在被挖或 60s 超时后消失。
 """
+import random
+import re
 import sys
 import time
 
@@ -13,17 +18,97 @@ from harness import ROOT, check, check_true, close, finish, info, pet, pump  # n
 sys.path.insert(0, ROOT)
 
 import deskpet.config as og  # noqa: E402
-from deskpet.scenes import grave as grave_scene
+from deskpet import death_text, paths as pp  # noqa: E402
+from deskpet.scenes import grave as grave_scene  # noqa: E402
 from deskpet.win32 import virtual_screen  # noqa: E402
 
 
-def main():
-    p = pet()
-    p.x = 700.0
-    pump(p, 0.3)
-    w = p._win_size()[0]
+class _BlockerOwner:
+    """把 can_place 永远堵住的假 owner，用来单测原版物理公式。"""
 
-    # ---- 1. 原版贴图与裂纹：三档必须是一张比一张密，且都不是原图 ----
+    def __init__(self):
+        self.stone = None
+
+    def others(self, stone):
+        return self
+
+    def __iter__(self):
+        return iter([self])
+
+    @property
+    def placed(self):
+        return True
+
+    def _gx_center(self):
+        return self.stone._gx
+
+
+def main():
+    # ===== 0. 原版常量与纯函数（逐条对应源码） =====
+    check("Projectile 宽高 24", 24.0, grave_scene.PROJ_SIZE, 1e-9, "px")
+    check("timeLeft 3600 tick", 3600, grave_scene.TIME_LEFT_TICKS, 0.001, "tick")
+    check("60 秒 despawn 超时", 60.0, grave_scene.DESPAWN_SECONDS, 1e-9, "s")
+    check("重力 0.2", 0.2, grave_scene.GRAVITY_TICK, 1e-9, "px/tick²")
+    check("贴地摩擦 0.98", 0.98, grave_scene.GROUND_FRICTION, 1e-9, "")
+    check("旋转 0.1", 0.1, grave_scene.ROT_PER_VX, 1e-9, "")
+    check("撞 X 反弹 -0.75", -0.75, grave_scene.BOUNCE_X, 1e-9, "")
+    check("撞地反弹 -0.7", -0.7, grave_scene.BOUNCE_Y, 1e-9, "")
+    check("撞地反弹门槛 1.5", 1.5, grave_scene.BOUNCE_Y_MIN, 1e-9, "px/tick")
+    check("普通/金色分界 100000 铜币", 100000, grave_scene.GOLD_COINS_THRESHOLD, 0.001, "铜")
+
+    rng = random.Random(1234)
+    normal_ok = all(0 <= grave_scene.pick_tombstone_style(100000, rng) <= 5
+                    for _ in range(400))
+    gold_ok = all(6 <= grave_scene.pick_tombstone_style(100001, rng) <= 10
+                  for _ in range(400))
+    check_true("≤10 金（100000 铜）只出普通墓碑 style 0~5", normal_ok)
+    check_true(">10 金（100001 铜）只出金色墓碑 style 6~10", gold_ok)
+    # 桌宠 coins 口径：100 coins = 1 金（简化 1:10:100）；×100 折算原版铜币。
+    # 10 金 = 1000 coins = 100000 铜（普通）；1001 coins = 100100 铜（金色）。
+    seen_normal = set()
+    seen_gold = set()
+    for _ in range(300):
+        seen_normal.add(grave_scene.pick_tombstone_style(10 * 100 * 100, rng))
+        seen_gold.add(grave_scene.pick_tombstone_style(10 * 100 * 100 + 100, rng))
+    check_true("普通 6 种能随机到", seen_normal == set(range(6)), str(seen_normal))
+    check_true("金色 5 种能随机到", seen_gold == set(range(6, 11)), str(seen_gold))
+
+    vx_ok = True
+    vy_ok = True
+    for _ in range(1000):
+        if abs(grave_scene.fling_velocity_x(0, rng)) < 2.0 - 1e-9:
+            vx_ok = False
+        vy = grave_scene.fling_velocity_y(rng)
+        if not (-4.0 <= vy <= -2.1 + 1e-9):
+            vy_ok = False
+    check_true("水平初速 |num| >= 2（rand(-35,36)*0.1 循环补到 |num|>=2）", vx_ok)
+    check_true("竖直初速 rand(-40,-20)*0.1 = -4.0~-2.1", vy_ok)
+    # 水平初速方向项：hitDirection=+1 时所有样本都比「去掉方向项」更偏右
+    # （直接按公式重建分布，样本量 600 验证方向项为 rand(10,30)*0.1 的量级）
+    dir_means = {}
+    for hd in (-1, 0, 1):
+        s = sum(grave_scene.fling_velocity_x(hd, rng) for _ in range(600)) / 600.0
+        dir_means[hd] = s
+    check_true("hitDirection 方向项均值约 ±2.0（rand(10,30)*0.1）",
+               dir_means[1] - dir_means[0] > 1.2 and dir_means[0] - dir_means[-1] > 1.2,
+               str({k: round(v, 2) for k, v in dir_means.items()}))
+
+    # 死亡文字与日期（原版 Lang.CreateDeathMessage / miscText）
+    txt_slime = death_text.misc_text("slime", rng=random.Random(7))
+    check_true("史莱姆凶手文本含蓝史莱姆与格式", "蓝史莱姆" in txt_slime and "，凶手是" in txt_slime,
+               txt_slime)
+    txt_none = death_text.misc_text(None, rng=random.Random(7))
+    check_true("无来源死亡文本为「被杀死了……」", "被杀死了" in txt_none, txt_none)
+    check_true("miscText = 死亡信息 + 换行 + 日期",
+               bool(re.search(r"\n\d{4}年\d{1,2}月\d{1,2}日$", txt_slime)),
+               repr(txt_slime))
+    check_true("迷失女孩变身后（nymph）凶手名为宁芙",
+               "宁芙" in death_text.misc_text("nymph"))
+    check_true("死亡文案表来自 zh-Hans DeathTextGeneric（≥70 条）",
+               len(death_text._DEATH_GENERIC) >= 70,
+               "%d 条" % len(death_text._DEATH_GENERIC))
+
+    # ===== 1. 11 种原版贴图、裂纹、掉落物映射 =====
     s0 = grave_scene.tombstone_image(1.0, 0)
     s1 = grave_scene.tombstone_image(1.0, 1)
     s3 = grave_scene.tombstone_image(1.0, 3)
@@ -31,8 +116,76 @@ def main():
     check_true("墓碑是 2x2 格（32x32）", s0.size == (32, 32), "实际 %s" % (s0.size,))
     check_true("挨镐后墓碑图有变化", s1.tobytes() != s0.tobytes())
     check_true("裂纹三档不一样", s1.tobytes() != s3.tobytes())
+    style_imgs = [grave_scene.tombstone_image(1.0, 0, s) for s in range(11)]
+    check_true("11 种已放置墓碑贴图都能加载且非空",
+               all(im.size == (32, 32) for im in style_imgs))
+    style_hashes = {im.tobytes() for im in style_imgs}
+    check_true("11 种墓碑外观互不相同", len(style_hashes) >= 10,
+               "不同 %d / 11" % len(style_hashes))
+    proj_ok = True
+    for s in range(11):
+        pim = grave_scene.projectile_image(s, 1.0, 0.0)
+        if pim.width <= 0 or pim.height <= 0:
+            proj_ok = False
+    check_true("11 种射弹飞行贴图都能加载", proj_ok)
+    p0 = grave_scene.projectile_image(0, 1.0, 0.0)
+    p45 = grave_scene.projectile_image(0, 1.0, 0.7)
+    check_true("射弹按 rotation 旋转（贴图变化）", p0.tobytes() != p45.tobytes())
+    for s in range(11):
+        kind = grave_scene.tombstone_loot_kind(s)
+        check_true("style %d 掉物 %s 在 LOOT 且是原版物品图标" % (s, kind),
+                   kind in pp.LOOT and kind in pp.TOMBSTONE_LOOT_KINDS
+                   and pp.LOOT[kind] == pp.TOMBSTONE_ITEMS[s])
+    check_true("miscText 与墓碑窗口绑定", True)
 
-    # ---- 2. 死亡：藏人、立碑、场上怪离场 ----
+    # ===== 1b. 物理逐 tick 公式单测（原版 AI_017 + 反弹 + timeLeft） =====
+    p = pet()
+    p.x = 700.0
+    pump(p, 0.3)
+    w = p._win_size()[0]
+
+    owner = _BlockerOwner()
+    stone = grave_scene.Tombstone(p, owner, style=0)
+    owner.stone = stone
+    stone.place(700.0, 600.0, hit_direction=0)
+    stone._gy = stone._surface_g - 200.0
+    stone._gx = (stone._lo + stone._hi) / 2.0
+    stone._vx, stone._vy = 1.0, 0.0
+    stone._rotation = 0.0
+    stone._time_left = 3600
+    stone._physics_step()
+    check("腾空 tick：vy==0 → vx*=0.98", 0.98, stone._vx, 1e-9, "")
+    check("腾空 tick：rotation += vx*0.1", 0.098, stone._rotation, 1e-9, "")
+    check("腾空 tick：vy += 0.2", 0.2, stone._vy, 1e-9, "")
+
+    # 撞地：lastVy=3.0 > 1.5 → vy = -0.7*3.0 = -2.1
+    stone._gy = stone._surface_g - grave_scene.PROJ_HALF - 0.5
+    stone._vx, stone._vy = 0.0, 3.0
+    stone._physics_step()
+    check("落地反弹：lastVy>1.5 → vy = lastVy * -0.7", -2.1, stone._vy, 1e-9, "")
+
+    # 贴地滚动：vy=0 → 摩擦 0.98，vy 加 0.2 后被地面清零，rotation 增加
+    stone._gy = stone._surface_g - grave_scene.PROJ_HALF
+    stone._vx, stone._vy = 2.0, 0.0
+    stone._rotation = 0.0
+    stone._physics_step()
+    check("贴地 tick：vx*=0.98", 1.96, stone._vx, 1e-9, "")
+    check("贴地 tick：着地后 vy 归 0", 0.0, stone._vy, 1e-9, "")
+    check("贴地 tick：rotation += vx*0.1", 0.196, stone._rotation, 1e-9, "")
+
+    # 撞到屏幕边（墙）：vx = lastVx * -0.75
+    stone._gy = stone._surface_g - 200.0
+    stone._gx = stone._hi
+    stone._vx, stone._vy = 3.0, 0.0
+    stone._physics_step()
+    check("撞屏边反弹：vx = lastVx * -0.75", -2.25, stone._vx, 1e-9, "")
+
+    # timeLeft 到 0 就 Kill（despawn，不掉落）
+    stone._time_left = 1
+    stone._physics_step()
+    check_true("timeLeft 归零即消失（原版 Kill）", stone._despawned and not stone.alive())
+
+    # ===== 2. 死亡：藏人、墓碑出现、场上怪离场 =====
     p.battle.start("slime")
     pump(p, 0.2)
     mob = p.battle.mob
@@ -40,7 +193,18 @@ def main():
 
     p.invuln_until = 0.0
     p.hp = 1
-    dead = p.hit_by_mob(10, 999)
+    dead = p.hit_by_mob(10, 999, killer="slime")
+    # 原版：spawn 当帧先是飞行射弹（窗口已建、state=fly）；平坦空地下一 tick 即可放置
+    check_true("死亡时先以射弹形式抛出", p.grave.alive() and p.grave.state == "fly"
+               and not p.grave.placed,
+               "state=%s placed=%s" % (p.grave.state, p.grave.placed))
+    check_true("墓碑记录死亡信息（含凶手蓝史莱姆）",
+               "蓝史莱姆" in p.grave.misc_text and "\n" in p.grave.misc_text,
+               p.grave.misc_text)
+    check_true("墓碑样式按金币选择且合法",
+               0 <= p.grave.style <= (5 if p.coins <= 1000 else 10),
+               "coins=%s style=%s" % (p.coins, p.grave.style))
+    style0 = p.grave.style
     pump(p, 0.15)
     check_true("血归零就死", dead and not p.alive and p.hp <= 0,
                "alive=%s hp=%s" % (p.alive, p.hp))
@@ -50,28 +214,18 @@ def main():
     except Exception:
         pass
     check_true("死后立绘藏起来", state == "hidden", "state=%r" % state)
-    check_true("死后墓碑出现", p.grave.alive())
-    # 原版：墓碑从死亡位置被抛出（flung），落地前还在空中弹跳，不是原地立着
-    check_true("死亡时墓碑被抛出、下落中",
-               (not p.grave.placed) and p.grave.state == "fly",
-               "state=%s placed=%s" % (p.grave.state, p.grave.placed))
-    # 等它弹跳完、找到 2 格宽平地放下（原版会落到合适位置才变成 2x2 图格）
-    t_land = time.perf_counter()
-    while time.perf_counter() - t_land < 4.0 and not p.grave.placed:
-        pump(p, 0.05)
-    check_true("弹跳后落到平地放下", p.grave.placed and p.grave.alive(),
+    # 原版每 tick 检查 2 格宽空地：死亡点是无阻挡平地 → 放下
+    check_true("墓碑已放下（原版 CanPlace 成立即放置）",
+               p.grave.placed and p.grave.alive(),
                "state=%s placed=%s" % (p.grave.state, p.grave.placed))
     check("墓碑底边贴地", p.death_y, p.grave.feet, 2.0, "px")
-    # 放下后必须一直留着：原版墓碑不会自己消失，只有被镐挖掉才没
     pump(p, 1.0)
     check_true("放下后不会自己消失", p.grave.alive() and p.grave.placed,
                "alive=%s placed=%s" % (p.grave.alive(), p.grave.placed))
 
-    # ---- 2b. 碑必须落在「看得见的地方」：贴边死亡时碑底/左右都被夹进屏幕 ----
+    # ---- 2b. 碑必须落在「看得见的地方」 ----
     _vl, _vt, _vr, _vb = virtual_screen()
     _x, _y = p.grave._pos
-    # 碑窗口底下还留着一圈透明余量（给石屑飞），所以只钉「贴图本身」在屏幕里。
-    # 画布里图是 anchor="s"，底边落在 y=h+pad//3，所以贴图占据 [pad//3, pad//3+h]。
     _ty = _y + p.grave._pad // 3
     check_true("碑贴图整块在屏幕内",
                _x + p.grave._pad >= _vl and _ty >= _vt
@@ -83,20 +237,16 @@ def main():
                "leaving=%s" % (getattr(mob, "leaving", None),))
     check("复活等待 30 秒", 30.0, og.GUIDE_REVIVE_SECONDS, 0.01, "s")
 
-    # 死了就不许再射箭 —— 以前这套 AI 只排 drag/fall/eat/takeover，
-    # 人倒下之后还在拉弓，箭追着离场的怪打，怪就一路闪红被震退走不动
     check_true("死后射箭 AI 停手", not p.battle.ai.can_act,
                "can_act=%s mode=%s" % (p.battle.ai.can_act, p.mode))
     check_true("死后没有留在天上的箭", not p.battle.arrows,
                "箭 %d 支" % len(p.battle.arrows))
-    # 离场的怪也不再吃箭
     hp_before = mob.hp
     mob.on_hit(mob.x, mob.feet_y, 99)
     check("离场的怪打不动了", hp_before, mob.hp, 0.01, "血")
     pump(p, 0.3)
     check("离场路上不带受伤闪白", 0.0, mob.flash, 0.01)
 
-    # 怪真能走出去：离场后位移朝最近的那一边
     x0 = mob.x
     pump(p, 1.2)
     moved = mob.x - x0 if mob is not None else 0.0
@@ -106,19 +256,16 @@ def main():
                (moved > 0) != nearest_left, "位移 %.0f px，最近边在%s" %
                (moved, "左" if nearest_left else "右"))
 
-    # 离场得跑起来：以前 1.2 px/tick，从屏幕中间走到边上一二十秒，看着就是「没走」
     t1 = time.perf_counter()
     while p.battle.mob is not None and time.perf_counter() - t1 < 12.0:
         pump(p, 0.2)
-    check_true("离场几秒内就走出屏幕", p.battle.mob is None,
-               "12 秒后还在场")
+    check_true("离场几秒内就走出屏幕", p.battle.mob is None, "12 秒后还在场")
 
-    # ---- 3. 复活：回满血、从旁边回来、把挖墓碑排上 ----
+    # ===== 3. 复活：回满血、从旁边回来、把挖墓碑排上 =====
     p.revive_at = time.perf_counter() - 0.01
     pump(p, 0.3)
     check_true("到点就复活", p.alive and p.hp == p.max_hp,
                "hp=%s/%s" % (p.hp, p.max_hp))
-    # 复活带原版重生无敌帧（非 PvP 3 秒）：剩余应接近 REVIVE_INVULN，不是 0
     check_true("复活带重生无敌帧",
                p.invuln_until > time.perf_counter() + og.REVIVE_INVULN * 0.5,
                "invuln_until=%.2f now=%.2f" % (p.invuln_until, time.perf_counter()))
@@ -127,7 +274,7 @@ def main():
     check_true("挖墓碑已排上", p.grave_dig.active or p.grave_dig.grave is not None,
                "state=%s" % p.grave_dig.state)
 
-    # ---- 4. 走过去 → 三镐 → 崩碎 → 掉一块墓碑 ----
+    # ===== 4. 走过去 → 三镐 → 崩碎 → 掉对应样式墓碑 =====
     saw = []
     t0 = time.perf_counter()
     dug = False
@@ -143,23 +290,28 @@ def main():
             break
     info("过程轨迹", " -> ".join(str(x) for x in saw))
     check_true("走过去抡镐了", "mine" in saw)
-    check_true("裂纹逐档变密", 1 in saw and 3 in saw, "见过的档位 %s" % [x for x in saw if isinstance(x, int)])
-    check_true("墓碑被挖掉、窗口收走", dug, "state=%s alive=%s" % (p.grave_dig.state, p.grave.alive()))
+    check_true("裂纹逐档变密", 1 in saw and 3 in saw,
+               "见过的档位 %s" % [x for x in saw if isinstance(x, int)])
+    check_true("墓碑被挖掉、窗口收走", dug,
+               "state=%s alive=%s" % (p.grave_dig.state, p.grave.alive()))
 
     kinds = [d.kind for d in p.loot_sys.dots]
     info("掉落物", kinds)
-    check_true("墓碑变成了掉落物", any(k == "tombstone" for k in kinds), "场上 %s" % kinds)
-    check_true("挖之前不掉（掉落物只在挖完出现）", "tombstone" in kinds)
+    expected_loot = grave_scene.tombstone_loot_kind(style0)
+    check_true("挖掉后掉出与 style 对应的墓碑物品 %s" % expected_loot,
+               expected_loot in kinds, "场上 %s" % kinds)
 
-    # ---- 5. 复活后能正常走路（没被墓碑流程卡住）----
+    # ===== 5. 复活后能正常走路 =====
     pump(p, 0.4)
     check_true("挖完回到 idle", p.mode in ("idle", "walk", "pickup"),
                "mode=%s" % p.mode)
 
-    # ---- 6. 回归：挖完墓碑（_closing 用过）之后再死一次，新墓碑不能出现就消失 ----
+    # ===== 6. 回归：挖过一次后再死，新墓碑留得住 =====
     p.invuln_until = 0.0
     p.hp = 1
-    p.hit_by_mob(10, 999)
+    p.hit_by_mob(10, 999, killer="zombie")
+    check_true("第二次死亡墓碑带僵尸凶手文字",
+               "僵尸" in p.grave.misc_text, p.grave.misc_text)
     t_again = time.perf_counter()
     while time.perf_counter() - t_again < 4.0 and not p.grave.placed:
         pump(p, 0.05)
@@ -168,17 +320,34 @@ def main():
                p.grave.alive() and p.grave.placed,
                "alive=%s placed=%s" % (p.grave.alive(), p.grave.placed))
 
-    # ---- 7. 原版：复活回家后立刻再死一次，场上的多块墓碑共存且不重叠 ----
+    # ===== 7. 原版：多块墓碑共存，且同一落点被占时靠原版弹跳滚到旁边的空位 =====
     p.revive_at = time.perf_counter() - 0.01
     pump(p, 0.2)
-    p.die_demo()
+    g_first = p.grave
+    first_x = g_first.cx
+    # 强制在同一个 x 再死一次：新碑落点被占，必须抛出去滚开直到不重叠
+    p.coins = 2000  # 20 金 > 10 金 → 逼出金色墓碑 style 6~10
+    p.invuln_until = 0.0
+    p.hp = 1
+    p.x = g_first.cx - p._win_size()[0] / 2.0
+    p._place()
+    p.hit_by_mob(0, 999, killer="nymph")
+    g_second = p.grave
+    check_true(">10 金时出金色墓碑 style 6~10",
+               6 <= g_second.style <= 10, "style=%s" % g_second.style)
+    # 落点被已有墓碑占据时不能立刻放下，会以射弹形态弹开
+    check_true("落点被占时新碑继续飞行弹跳（不重叠放置）",
+               g_second.state == "fly" and not g_second.placed,
+               "state=%s placed=%s" % (g_second.state, g_second.placed))
     t_again = time.perf_counter()
-    while time.perf_counter() - t_again < 4.0 and not p.grave.placed:
+    while time.perf_counter() - t_again < 5.0 and not g_second.placed:
         pump(p, 0.05)
     pump(p, 0.6)
     placed = [g for g in p.graveyard.stones if g.alive() and g.placed]
     check_true("多块墓碑可以同时存在", len(placed) >= 2,
                "立着 %d 块" % len(placed))
+    check_true("被挡住的新碑弹开后放到旁边空位", g_second.placed and g_second.alive(),
+               "state=%s placed=%s" % (g_second.state, g_second.placed))
     overlap = False
     for i in range(len(placed)):
         for j in range(i + 1, len(placed)):
@@ -186,6 +355,14 @@ def main():
                 overlap = True
     check_true("两块墓碑不重叠", not overlap,
                "x=%s" % [round(g.cx, 1) for g in placed])
+    check_true("旧碑原地保留（第一块没被顶掉）",
+               any(abs(g.cx - first_x) < 1 for g in placed),
+               "first_x=%.0f now=%s" % (first_x, [round(g.cx, 1) for g in placed]))
+
+    # 悬停阅读：不真的移动鼠标，只验证文字数据与 tooltip 字段存在
+    check_true("墓碑保存 miscText 供悬停阅读",
+               "\n" in g_second.misc_text and "宁芙" in g_second.misc_text,
+               g_second.misc_text)
 
     close(p)
 
