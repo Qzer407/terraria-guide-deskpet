@@ -359,10 +359,55 @@ def main():
                any(abs(g.cx - first_x) < 1 for g in placed),
                "first_x=%.0f now=%s" % (first_x, [round(g.cx, 1) for g in placed]))
 
-    # 悬停阅读：不真的移动鼠标，只验证文字数据与 tooltip 字段存在
+    # 悬停阅读：文字数据 + 原版 2×2 图格热区（额外 6 游戏像素容差）+ 原版气泡
     check_true("墓碑保存 miscText 供悬停阅读",
                "\n" in g_second.misc_text and "宁芙" in g_second.misc_text,
                g_second.misc_text)
+    _k = p.k
+    _mid_y = g_second.feet - g_second.h / 2.0
+    check_true("悬停热区含整块 2×2 图格的透明边",
+               g_second.hit_test(g_second.cx - g_second.w / 2.0 + 1,
+                                 g_second.feet - g_second.h + 1,
+                                 grave_scene.HOVER_SLACK_GAME * _k),
+               "w=%.1f h=%.1f" % (g_second.w, g_second.h))
+    check_true("悬停热区比图格大 6px 容差、再远不触发",
+               g_second.hit_test(g_second.cx + g_second.w / 2.0 + 5 * _k, _mid_y,
+                                 grave_scene.HOVER_SLACK_GAME * _k)
+               and not g_second.hit_test(g_second.cx + g_second.w / 2.0 + 10 * _k,
+                                         _mid_y,
+                                         grave_scene.HOVER_SLACK_GAME * _k),
+               "slack=%.1f" % (grave_scene.HOVER_SLACK_GAME * _k))
+    _tip_im = grave_scene.tooltip_image(g_second.misc_text, 1.0)
+    _nlines = len(grave_scene._wrap_tip(g_second.misc_text,
+                                       grave_scene._tip_font(32),
+                                       grave_scene.TIP_WRAP * 2))
+    check_true("气泡按原版高度公式 30*行数+7",
+               _tip_im.height == int(grave_scene.TIP_LINE_H * _nlines
+                                     + grave_scene.TIP_PAD_TOP
+                                     + grave_scene.TIP_PAD_BOTTOM),
+               "高=%d 行=%d" % (_tip_im.height, _nlines))
+    _mid = _tip_im.getpixel((_tip_im.width // 2, 2))
+    check_true("气泡是深蓝底圆角框（角透明、底深蓝）",
+               _tip_im.getpixel((0, 0))[3] == 0 and _mid[2] > _mid[0] + 20,
+               "角=%s 底=%s" % (_tip_im.getpixel((0, 0)), _mid))
+    # 真悬停一次（假光标 400,300）：气泡出现在鼠标右下、文字原点 ≈ 鼠标+(24,18)
+    _old_cursor = grave_scene.win32.cursor_pos
+    try:
+        grave_scene.win32.cursor_pos = lambda: (400, 300)
+        g_second._hover_at = 0.0
+        g_second._tick_hover(time.perf_counter() + 0.1, hover=True)
+        g_second._tip.update_idletasks()
+        _geo = g_second._tip.geometry()
+        _m = re.search(r"\+(-?\d+)\+(-?\d+)$", _geo)
+        _gx, _gy = (int(_m.group(1)), int(_m.group(2))) if _m else (-1, -1)
+        check_true("悬停气泡出现在鼠标右下（原版 +14,+13 框位）",
+                   g_second._tip_shown and _gx == 414 and _gy == 313,
+                   "geometry=%s" % _geo)
+        check_true("移动鼠标后气泡收起",
+                   (g_second._tick_hover(time.perf_counter() + 0.2, hover=False)
+                    is None) and not g_second._tip_shown, "")
+    finally:
+        grave_scene.win32.cursor_pos = _old_cursor
 
     close(p)
 

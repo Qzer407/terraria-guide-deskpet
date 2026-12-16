@@ -44,11 +44,12 @@ https://github.com/11NU0/Terraria-1.4.5.8-decomp-recomp）：
 from __future__ import annotations
 
 import math
+import os
 import random
 import time
 import tkinter as tk
 
-from PIL import Image, ImageTk
+from PIL import Image, ImageDraw, ImageFont, ImageTk
 
 import deskpet.art as pet_art
 import deskpet.config as og
@@ -159,6 +160,109 @@ def tombstone_loot_kind(style: int) -> str:
     return "tombstone" if style == 0 else "tombstone_%d" % style
 
 
+# ---------------- 悬停读墓碑（对齐原版 Main.cs 61154~61198 的气泡） ----------------
+# 原版行为（1.4.5.8）：
+#   * 光标所在图格落在墓碑 2×2 图格内（32x32 游戏像素）就显示；不要求点在
+#     石头不透明像素上。桌宠另给 6 游戏像素容差，免得桌面上箭头尖梢难以对准。
+#   * 气泡 = 文具盒式深蓝圆角框：底色 Color(23,25,81) 乘 0.925*0.85（约 #12143f，
+#     半透明；桌面配色键窗口做不了逐像素半透明，取合成后的不透明深蓝），
+#     文本用 MouseText 字体、白字黑描边、行高 30px、自动换行宽 460px、
+#     左/右留 10px、上留 5px、框高 = 30*行数 + 7。
+#   * 位置跟着鼠标：不透明框开启时文字原点 = 鼠标 + (24,18)，框左上 = 鼠标 + (14,13)，
+#     贴边时往屏幕内收。
+HOVER_SLACK_GAME = 6.0
+TIP_WRAP = 460.0
+TIP_LINE_H = 30.0
+TIP_PAD_X = 10.0
+TIP_PAD_TOP = 5.0
+TIP_PAD_BOTTOM = 2.0
+TIP_BG = (24, 26, 74, 255)
+TIP_BORDER = (10, 11, 34, 255)
+TIP_FG = (240, 240, 240, 255)
+TIP_STROKE = (6, 6, 10, 255)
+_TIP_IMGS: dict[tuple, Image.Image] = {}
+_TIP_FONT_CACHE: dict[int, ImageFont.FreeTypeFont] = {}
+
+
+def _tip_font(px: int):
+    px = max(8, int(px))
+    got = _TIP_FONT_CACHE.get(px)
+    if got is not None:
+        return got
+    windir = os.environ.get("WINDIR", r"C:\Windows")
+    for name in ("msyhbd.ttc", "msyh.ttc", "simhei.ttf"):
+        p = os.path.join(windir, "Fonts", name)
+        if os.path.exists(p):
+            try:
+                f = ImageFont.truetype(p, px)
+                _TIP_FONT_CACHE[px] = f
+                return f
+            except Exception:
+                pass
+    f = ImageFont.load_default()
+    _TIP_FONT_CACHE[px] = f
+    return f
+
+
+def _wrap_tip(text: str, font, max_w: float) -> list[str]:
+    lines: list[str] = []
+    for para in text.split("\n"):
+        if not para:
+            lines.append("")
+            continue
+        cur = ""
+        for ch in para:
+            if not cur or font.getlength(cur + ch) <= max_w:
+                cur += ch
+            else:
+                lines.append(cur)
+                cur = ch
+        lines.append(cur)
+    return lines or [""]
+
+
+def tooltip_image(text: str, scale: float = 1.0) -> Image.Image:
+    """按原版墓碑气泡规格烘一张 RGBA 图（2x 画再缩，圆角和字都干净）。"""
+    scale = max(0.75, float(scale))
+    key = (text, round(scale, 3))
+    got = _TIP_IMGS.get(key)
+    if got is not None:
+        return got
+    S = 2
+    font = _tip_font(int(round(16 * scale * S)))
+    lines = _wrap_tip(text, font, TIP_WRAP * scale * S)
+    line_h = TIP_LINE_H * scale * S
+    pad_x = TIP_PAD_X * scale * S
+    pad_top = TIP_PAD_TOP * scale * S
+    pad_bot = TIP_PAD_BOTTOM * scale * S
+    widths = [font.getlength(ln) for ln in lines]
+    text_w = max(widths) if widths else 0.0
+    w = int(math.ceil(text_w + pad_x * 2))
+    h = int(math.ceil(line_h * len(lines) + pad_top + pad_bot))
+    img = Image.new("RGBA", (max(4, w), max(4, h)), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    radius = max(3, int(round(5 * scale * S)))
+    d.rounded_rectangle((0, 0, w - 1, h - 1), radius=radius,
+                        fill=TIP_BG, outline=TIP_BORDER,
+                        width=max(1, int(round(1.5 * scale * S))))
+    stroke_w = max(1, int(round(1.0 * scale * S)))
+    for i, ln in enumerate(lines):
+        d.text((pad_x, pad_top + i * line_h), ln, font=font, fill=TIP_FG,
+               stroke_width=stroke_w, stroke_fill=TIP_STROKE, anchor="la")
+    if S != 1:
+        img = img.resize((max(4, int(round(img.width / S))),
+                          max(4, int(round(img.height / S)))), Image.LANCZOS)
+        # Tk 的 -transparentcolor 只认「纯色键」：半透明边缘混到键色上会留一圈
+        # 脏边。圆角轮廓做二值 alpha：要么完全不透明、要么完全透明。
+        px = img.load()
+        for yy in range(img.height):
+            for xx in range(img.width):
+                r, g, b, a = px[xx, yy]
+                px[xx, yy] = (r, g, b, 255) if a >= 128 else (0, 0, 0, 0)
+    _TIP_IMGS[key] = img
+    return img
+
+
 class Tombstone:
     """一块墓碑（自己的透明小窗，鼠标穿透；悬停显示死亡信息+日期）。
 
@@ -202,8 +306,12 @@ class Tombstone:
         # 悬停读墓碑文字
         self._tip = None
         self._tip_label = None
+        self._tip_photo = None
+        self._tip_size = (0, 0)
+        self._tip_text = None
         self._tip_shown = False
         self._hover_at = 0.0
+        self._tip_mx = self._tip_my = 0
 
     # ---------------- 原版死亡：抛出墓碑 ---------------- #
     def place(self, cx: float, feet: float, hit_direction: int = 0):
@@ -431,7 +539,7 @@ class Tombstone:
             if steps:
                 self._set_flight_photo()
 
-    def tick(self, t):
+    def tick(self, t, hover=None):
         if self.win is None:
             return
         if self.state == "fly":
@@ -442,52 +550,98 @@ class Tombstone:
             self._restack_at = t
             self.restack()
         self._tick_dust(t)
-        self._tick_hover(t)
+        self._tick_hover(t, hover=hover)
 
-    # ---------------- 悬停读墓碑（原版 Sign.ReadSign 文本） ---------------- #
-    def _tick_hover(self, t):
-        if t - self._hover_at < 0.05:
+    # ---------------- 悬停读墓碑（原版 Sign.ReadSign 文本 + 原版气泡） ---------------- #
+    def hit_test(self, mx, my, slack_px: float = 0.0) -> bool:
+        """光标是否落在墓碑的 2×2 图格（32×32 游戏像素）内。"""
+        if self.state != "placed" or not self.alive():
+            return False
+        return (self.cx - self.w / 2.0 - slack_px <= mx <= self.cx + self.w / 2.0 + slack_px
+                and self.feet - self.h - slack_px <= my <= self.feet + slack_px)
+
+    def _ensure_tip(self):
+        if self._tip is not None:
+            return True
+        try:
+            tip = tk.Toplevel(self.pet.root)
+            tip.overrideredirect(True)
+            tip.config(bg=KEY)
+            try:
+                tip.wm_attributes("-transparentcolor", KEY)
+            except Exception:
+                pass
+            try:
+                tip.attributes("-topmost", True)
+            except Exception:
+                pass
+            label = tk.Label(tip, bg=KEY, bd=0, highlightthickness=0)
+            label.pack()
+            self._tip = tip
+            self._tip_label = label
+            self._tip_shown = False
+            self._tip_size = (0, 0)
+            self._tip_text = None
+            make_click_through(tip.winfo_id())
+            return True
+        except Exception:
+            self._tip = None
+            self._tip_label = None
+            return False
+
+    def _sync_tip_image(self):
+        """文字变了才重新烘气泡图（死亡文字+日期，一辈子只在第一次悬停烘一次）。"""
+        scale = float(getattr(self.pet, "ui", 1.0) or 1.0)
+        key = (self.misc_text, round(scale, 3))
+        if self._tip_text == key and self._tip_photo is not None:
+            return
+        img = tooltip_image(self.misc_text, scale)
+        photo = ImageTk.PhotoImage(self.pet._to_photo(img))
+        self._tip_photo = photo
+        self._tip_size = img.size
+        self._tip_text = key
+        try:
+            self._tip_label.config(image=photo)
+        except Exception:
+            pass
+
+    def _tick_hover(self, t, hover=None):
+        if t - self._hover_at < 0.016:
             return
         self._hover_at = t
-        want = False
-        if self.state == "placed" and self.alive() and self.misc_text:
-            try:
-                mx, my = win32.cursor_pos()
-                want = (abs(mx - self.cx) <= self.w / 2.0
-                        and self.feet - self.h <= my <= self.feet)
-            except Exception:
-                want = False
+        try:
+            mx, my = win32.cursor_pos()
+        except Exception:
+            mx, my = 0, 0
+        slack = HOVER_SLACK_GAME * self.pet.k
+        if hover is None:
+            hover = self.hit_test(mx, my, slack)
+        want = bool(hover and self.alive() and self.misc_text and self.state == "placed")
         if want:
-            if self._tip is None:
+            if not self._ensure_tip():
+                return
+            self._sync_tip_image()
+            self._tip_shown = True
+            self._tip_mx, self._tip_my = mx, my
+            try:
+                self._tip.update_idletasks()
+                tw, th = self._tip_size
+                vl, vt, vr, vb = virtual_screen()
+                # 原版：文字原点 = 鼠标 + (24,18)（开启了气泡底框时），
+                # 框左上 = 文字原点 - (10,5) = 鼠标 + (14,13)。
+                x = int(round(mx + 14))
+                y = int(round(my + 13))
+                x = max(vl + 4, min(x, vr - tw - 4))
+                y = max(vt + 4, min(y, vb - th - 4))
+                self._tip.geometry("%dx%d+%d+%d" % (tw, th, x, y))
+                self._tip.deiconify()
                 try:
-                    self._tip = tk.Toplevel(self.pet.root)
-                    self._tip.overrideredirect(True)
-                    self._tip.config(bg="#1e1b16")
-                    self._tip_label = tk.Label(
-                        self._tip, text=self.misc_text, justify="left",
-                        bg="#1e1b16", fg="#f2ead8", padx=8, pady=5,
-                        font=("Microsoft YaHei UI", 9))
-                    self._tip_label.pack()
-                    make_click_through(self._tip.winfo_id())
-                except Exception:
-                    self._tip = None
-            if self._tip is not None:
-                self._tip_shown = True
-                try:
-                    self._tip.update_idletasks()
-                    tw = self._tip.winfo_reqwidth()
-                    th = self._tip.winfo_reqheight()
-                    vl, vt, vr, vb = virtual_screen()
-                    x = int(round(self.cx - tw / 2.0))
-                    x = max(vl + 4, min(x, vr - tw - 4))
-                    y = int(round(self.feet - self.h - th - 6))
-                    if y < vt + 4:
-                        y = int(round(self.feet + 6))
-                    self._tip.geometry("+%d+%d" % (x, y))
-                    self._tip.deiconify()
-                    self._tip.lift()
+                    self._tip.attributes("-topmost", True)
                 except Exception:
                     pass
+                self._tip.lift()
+            except Exception:
+                pass
         elif self._tip_shown and self._tip is not None:
             self._tip_shown = False
             try:
@@ -503,6 +657,9 @@ class Tombstone:
                 pass
         self._tip = None
         self._tip_label = None
+        self._tip_photo = None
+        self._tip_size = (0, 0)
+        self._tip_text = None
         self._tip_shown = False
 
     def _tick_dust(self, t):
@@ -640,8 +797,24 @@ class Graveyard:
         return sum(1 for g in self.stones if g.alive())
 
     def tick(self, t):
+        # 原版同时只有一个 signHover（Main.signHover 单值）：光标同时压到多块
+        # 墓碑的热区时，取离光标最近的那块，只弹一个气泡。
+        try:
+            mx, my = win32.cursor_pos()
+        except Exception:
+            mx = my = None
+        chosen = None
+        if mx is not None:
+            slack = HOVER_SLACK_GAME * self.pet.k
+            best = None
+            for g in self.stones:
+                if g.alive() and g.hit_test(mx, my, slack):
+                    d = (mx - g.cx) ** 2 + (my - (g.feet - g.h / 2.0)) ** 2
+                    if best is None or d < best:
+                        best = d
+                        chosen = g
         for g in list(self.stones):
-            g.tick(t)
+            g.tick(t, hover=(g is chosen))
             close_when_idle(g)
         self.stones = [g for g in self.stones if g.alive() or g.dust]
 
