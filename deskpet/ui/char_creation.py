@@ -444,7 +444,7 @@ class CharacterCreatorPanel:
         self.hair_chosen = bool(getattr(base, "custom", False))
         self._old_male_for_voice_auto_switch = bool(self.draft.male)
         # 原版 Click_Naming → UIVirtualKeyboard（allowEmpty=True, maxLength=20）
-        self.player_name = ""
+        self.player_name = str(getattr(base, "name", "") or "")
         self.naming = False
         self.name_text = ""
         self.naming_allow_empty = True
@@ -585,6 +585,7 @@ class CharacterCreatorPanel:
             return
         draft = self.draft.copy().sanitize()
         draft.custom = True
+        draft.name = str(getattr(self, "player_name", "") or "").strip()[:20]
         try:
             self.pet.apply_character(draft)
         finally:

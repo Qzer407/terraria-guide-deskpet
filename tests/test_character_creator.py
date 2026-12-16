@@ -31,6 +31,15 @@ def main():
           str(b.colors["skin_color"]))
     back = ch.Character.from_dict(b.to_dict())
     check("序列化往返不丢", back.to_dict() == b.to_dict())
+    named = ch.Character.default("ash", custom=True)
+    named.name = " 勇者 "
+    named.sanitize()
+    check("角色名字存档往返且 trim/20 字上限",
+          named.name == "勇者" and
+          ch.Character.from_dict(named.to_dict()).name == "勇者")
+    named.name = "名" * 25
+    named.sanitize()
+    check("角色名字最多 20 字符", len(named.name) == 20)
     check("坏存档回默认", ch.Character.from_dict("bad").hair == ch.Character.default().hair)
 
     # ---------------- 发型表（原版 HairstyleUnlocksHelper） ----------------
@@ -561,7 +570,9 @@ def main():
         check("填写名字后提交完成创建并保存",
               panel.player_name == "勇者" and
               p.applied is not None and
-              p.applied.custom is True and p.applied.hair == panel.hair_styles[target_i] and
+              p.applied.custom is True and
+              p.applied.name == "勇者" and
+              p.applied.hair == panel.hair_styles[target_i] and
               p.applied.skin_variant == ch.CLOTH_STYLES[2])
         check("面板保存后关闭", panel._closed)
     finally:

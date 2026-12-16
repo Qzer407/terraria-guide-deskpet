@@ -101,6 +101,8 @@ class Character:
     colors: dict = field(default_factory=lambda: dict(GUIDE_COLORS))
     # 用户点过「保存」后才切到玩家全身建模，老存档/未自定义时保持原皮肤帧表
     custom: bool = False
+    # 原版角色名（UIVirtualKeyboard / Click_Naming）：最多 20 字符，保存时 trim
+    name: str = ""
 
     @classmethod
     def default(cls, form: str = "ash", custom: bool = False) -> "Character":
@@ -110,7 +112,7 @@ class Character:
 
     def copy(self) -> "Character":
         return Character(self.hair, self.skin_variant, self.male,
-                         dict(self.colors), self.custom)
+                         dict(self.colors), self.custom, self.name)
 
     def sanitize(self) -> "Character":
         self.hair = max(0, min(MAX_HAIR, int(self.hair)))
@@ -122,6 +124,7 @@ class Character:
             cols[k] = _clamp_color(self.colors.get(k, GUIDE_COLORS[k]))
         self.colors = cols
         self.custom = bool(self.custom)
+        self.name = str(getattr(self, "name", "") or "").strip()[:20]
         return self
 
     def to_dict(self) -> dict:
@@ -131,6 +134,7 @@ class Character:
             "male": bool(self.male),
             "colors": {k: [int(x) for x in self.colors[k]] for k in COLOR_KEYS},
             "custom": bool(self.custom),
+            "name": str(self.name),
         }
 
     @classmethod
@@ -149,6 +153,10 @@ class Character:
             except Exception:
                 ch.colors[k] = GUIDE_COLORS[k]
         ch.custom = bool(data.get("custom", False))
+        try:
+            ch.name = str(data.get("name", "") or "")
+        except Exception:
+            ch.name = ""
         return ch.sanitize()
 
 
