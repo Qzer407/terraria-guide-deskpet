@@ -180,6 +180,54 @@ def main():
           cc.ui_tex("scrollbarinner.png").size == (20, 16))
     check("底部两个 240x50 按钮", g.bottom_rect(0) == (0, cc.BOTTOM_Y, 240, 50) and
           g.bottom_rect(1) == (260, cc.BOTTOM_Y, 240, 50))
+    # 194 轮：官方简中文案 / 类型页底部控件 / 分隔线 / 语音音调
+    check("官方按钮与名字文案", cc.TEXT_BACK == "返回" and cc.TEXT_CREATE == "创建"
+          and cc.NAME_TITLE == "名字：" and cc.NAME_EMPTY == "名称为空。")
+    check("官方四项难度名与描述",
+          [x[1] for x in cc.INFO_DIFF_SPECS] == ["经典", "中核", "硬核", "旅行"] and
+          [x[3] for x in cc.INFO_DIFF_SPECS] == [
+              "经典人物死亡时会掉落金钱。", "中核人物死亡时会掉落物品。",
+              "硬核人物会永久性死亡。",
+              "旅行人物一开始会配备额外装备。只能在旅行世界使用。"])
+    check("官方十项分类名",
+          cc.CATEGORY_NAMES == ["信息", "类型", "发型", "头发", "眼睛",
+                                "皮肤", "衬衫", "内衣", "裤装", "鞋子"])
+    check("顶部/类型页分隔线几何",
+          g.top_separator_rect() == (10, 130, 475, 4) and
+          g.cloth_separator_rect() == (16, 223, 462, 4))
+    sep = cc.make_separator(475)
+    check("UIHorizontalSeparator 尺寸与颜色", sep.size == (475, 4) and
+          sep.getpixel((237, 2)) == (40, 41, 74, 229),
+          str(sep.getpixel((237, 2))))
+    check("类型页套装五键/模板三键/语音几何",
+          [g.cloth_armor_rect(i) for i in range(5)] == [
+              (276, 231, 32, 32), (310, 231, 32, 32), (345, 231, 32, 32),
+              (379, 231, 32, 32), (414, 231, 32, 32)] and
+          [g.cloth_template_rect(i) for i in range(3)] == [
+              (310, 267, 32, 32), (344, 267, 32, 32), (378, 267, 32, 32)] and
+          g.cloth_voice_prev_rect() == (100, 231, 32, 32) and
+          g.cloth_voice_next_rect() == (158, 231, 32, 32) and
+          g.cloth_voice_play_rect() == (119, 221, 52, 52) and
+          g.cloth_pitch_bar_rect() == (105, 272, 178, 16) and
+          g.cloth_pitch_hit_rect() == (108, 276, 174, 8))
+    check("音调渐变色（原版 4 段波形^5）",
+          cc.get_voice_pitch_color_at(0.0) == (255, 255, 255) and
+          cc.get_voice_pitch_color_at(0.125) == (90, 90, 120) and
+          cc.get_voice_pitch_color_at(0.25) == (255, 255, 255),
+          str((cc.get_voice_pitch_color_at(0.0),
+               cc.get_voice_pitch_color_at(0.125))))
+    check("官方 tooltip 全覆盖",
+          cc.TOOLTIPS[("cat", 0)] == "信息" and
+          cc.TOOLTIPS[("armor", 0)] == "查看你的套装" and
+          cc.TOOLTIPS[("armor", 4)] == "预览泳装" and
+          cc.TOOLTIPS[("template", "random")] == "随机玩家" and
+          cc.TOOLTIPS[("pitch", None)] == "调整语音音调" and
+          cc.TOOLTIPS[("voice", "play")] == "播放所选语音")
+    check("第 194 轮原版贴图已就位",
+          cc.ui_tex("item_271.png").size == (30, 28) and
+          cc.ui_tex("texturepackbuttons.png").size == (64, 64) and
+          cc.ui_tex("texturepackbuttonsoutline.png").size == (64, 64) and
+          cc.ui_tex("voice.png").size == (26, 32))
 
     # ---------------- 面板交互 smoke（需要 Tk 窗口） ----------------
     try:
@@ -214,6 +262,23 @@ def main():
         check("面板窗口 500x412", panel.win.winfo_width() == 500 and
               panel.win.winfo_height() == 412,
               "%sx%s" % (panel.win.winfo_width(), panel.win.winfo_height()))
+        texts = [panel.canvas.itemcget(i, "text") for i in
+                 panel.canvas.find_all() if panel.canvas.type(i) == "text"]
+        check("底部按钮官方文案 返回/创建", "返回" in texts and "创建" in texts,
+              str(texts[:8]))
+        check("信息页官方名字空状态",
+              "名字：" in texts and "名称为空。" in texts, str(texts[:8]))
+        name_fills = [panel.canvas.itemcget(i, "fill") for i in
+                      panel.canvas.find_all()
+                      if panel.canvas.type(i) == "text"
+                      and panel.canvas.itemcget(i, "text") == "名称为空。"]
+        check("空名字为灰色 Color.Gray", name_fills and
+              "#808080" in [f.lower() for f in name_fills], str(name_fills))
+        check("困难描述垂直居中（不再 nw 顶对齐）",
+              any(panel.canvas.itemcget(i, "text") ==
+                  "经典人物死亡时会掉落金钱。" for i in
+                  panel.canvas.find_all()
+                  if panel.canvas.type(i) == "text"))
         # 信息页：点难度按钮切换描述
         dx, dy, dw, dh = panel.info_difficulty_rect(1)
         click(panel, dx + dw / 2, dy + dh / 2)
@@ -248,6 +313,8 @@ def main():
         x, y, w, h = panel.category_rect(cc.CAT_HAIRCOLOR)
         click(panel, x + w / 2, y + h / 2)
         check("点击分类切到发色页", panel.page == cc.CAT_HAIRCOLOR)
+        check("HEX 文本带 # 前缀", panel._hex_text().startswith("#") and
+              len(panel._hex_text()) == 7, panel._hex_text())
         simg = panel._slider_image(0)
         colors = {simg.getpixel((x, 20))[:3] for x in range(30, 190, 20)}
         check("滑块用原版 ColorBar+ColorBlip 渐变", simg.size == (210, 34) and
@@ -283,6 +350,50 @@ def main():
         click(panel, cx + cw / 2, cy + chh / 2)
         check("点击衣服体型按钮", panel.draft.skin_variant == ch.CLOTH_STYLES[2],
               str(panel.draft.skin_variant))
+        # 类型页底部控件：语音切换/试听、音调滑块、模板往返、tooltip
+        v0 = panel.voice_variant
+        vx, vy, vw, vh = panel.cloth_voice_next_rect()
+        click(panel, vx + vw / 2, vy + vh / 2)
+        check("点击语音下一个切到下一语音类型",
+              panel.voice_variant != v0 and panel.voice_variant in cc.VOICE_ORDER,
+              str(panel.voice_variant))
+        p0 = panel.voice_play_count
+        px, py, pw, ph = panel.cloth_voice_play_rect()
+        click(panel, px + pw / 2, py + ph / 2)
+        check("点击语音播放触发试听计数", panel.voice_play_count == p0 + 1)
+        hx2, hy2, hw2, hh2 = panel.cloth_pitch_hit_rect()
+        click(panel, hx2 + hw2 * 0.25, hy2 + hh2 / 2)
+        check("音调滑块按 1/20 步长取值", panel.pitch_pos == 0.25,
+              str(panel.pitch_pos))
+        pimg = panel._value_bar_image(190, 5, 10, panel.pitch_pos,
+                                      cc.get_voice_pitch_color_at, True)
+        check("音调滑块绘制 190x34 且非空", pimg.size == (190, 34) and
+              pimg.getbbox() is not None)
+        panel._on_release(None)
+        import json as _json
+        tpl = panel._player_template()
+        tpl_obj = _json.loads(tpl)
+        check("玩家模板 JSON 字段与颜色格式",
+              tpl_obj["version"] == 1 and tpl_obj["voiceStyle"] == panel.voice_variant
+              and tpl_obj["voicePitch"] == round((panel.pitch_pos - 0.5) * 2.0, 4)
+              and all(tpl_obj[k].startswith("#") and len(tpl_obj[k]) == 7
+                      for k in ("hairColor", "eyeColor", "skinColor", "shirtColor",
+                                "underShirtColor", "pantsColor", "shoeColor")))
+        old_hair = panel.draft.hair
+        old_pitch = panel.pitch_pos
+        panel.draft.hair = 0
+        panel.pitch_pos = 1.0
+        check("粘贴玩家模板恢复发型/音调",
+              panel._paste_player_template(tpl) and panel.draft.hair == old_hair and
+              panel.pitch_pos == old_pitch)
+        panel.hover = ("template", "copy")
+        panel.mouse_xy = (200, 200)
+        panel.redraw()
+        tip_texts = [panel.canvas.itemcget(i, "text") for i in
+                     panel.canvas.find_all() if panel.canvas.type(i) == "text"]
+        check("hover 控件显示官方中文 tooltip",
+              "将玩家模板复制到剪贴板" in tip_texts)
+        panel.hover = None
         # 保存
         x, y, w, h = panel.bottom_rect(1)
         click(panel, x + w / 2, y + h / 2)

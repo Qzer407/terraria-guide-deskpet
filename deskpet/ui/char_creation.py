@@ -22,12 +22,18 @@
       底部两个 240x50 按钮 (0/260, 317)。
     * 发型按钮头部图标：DrawPlayerHead 第 0 帧 40x56 原尺寸、不裁剪不缩放，
       帧左上 = 按钮中心 + (-21,-19)。
+    * 类型页（衣服）：原版底部还包含 5 个套装预览按钮（Item 271/5660/91/
+      239/237）、3 个模板按钮（Copy/Paste/Randomize）、语音切换/播放/音调
+      滑块（TexturePackButtons 帧 + Voice 图标）、UIHorizontalSeparator；
+      这些元素全部按 1.4.5.8 源码坐标与贴图绘制，并提供原版中文悬停提示。
     * 已知剩余差异：文字仍用系统 Tk 字体（未取得原版中文 DynamicSpriteFont），
-      但字号/描边按 MouseText(16) / DeathText*0.7(28) 近似。
+      但字号/描边按 MouseText(16) / DeathText*0.7(28) 近似；套装预览点击只
+      记录选中状态，未叠加盔甲图层（缺少原版盔甲贴图组）。
 颜色/头发/体型数据在 deskpet.character；角色分层合成在 deskpet.player_rig。
 """
 from __future__ import annotations
 
+import json
 import os
 import random
 import tkinter as tk
@@ -69,16 +75,62 @@ BOTTOM_HOVER_RGB = (73, 94, 171)           # new Color(73,94,171)
 LIGHT_GRAY = (211, 211, 211)               # Color.LightGray
 INFO_DIFF_SPECS = [
     # (difficulty, 标题, 基础色, 描述, 纵向对齐 0..1)
-    (0, "经典", (0, 255, 255), "经典模式：标准的游戏体验。死亡后你会掉落一部分金币。", 1.0 / 3.0),
-    (1, "专家", (255, 153, 0), "专家模式：敌人更强大，战利品也更丰厚。死亡后你会掉落更多金币。", 2.0 / 3.0),
-    (2, "大师", (255, 38, 25), "大师模式：最艰难的挑战。敌人极其危险，死亡后你会失去所有金币。", 1.0),
-    (3, "旅途", (255, 120, 188), "旅途模式：可在额外的菜单中调整游戏难度，所有物品都可获得。", 0.0),
+    # 官方简体中文：Lang.menu[31/30/29] + UI.Creative / UI.CreativeDescriptionPlayer
+    (0, "经典", (0, 255, 255), "经典人物死亡时会掉落金钱。", 1.0 / 3.0),
+    (1, "中核", (255, 153, 0), "中核人物死亡时会掉落物品。", 2.0 / 3.0),
+    (2, "硬核", (255, 38, 25), "硬核人物会永久性死亡。", 1.0),
+    (3, "旅行", (255, 120, 188), "旅行人物一开始会配备额外装备。只能在旅行世界使用。", 0.0),
 ]
 
+# 官方简体中文分类名（UI.PlayerCreateCategory*）
 CATEGORY_NAMES = [
-    "角色信息", "衣服体型", "发型", "发色", "眼睛",
-    "肤色", "上衣", "内衬", "裤子", "鞋子",
+    "信息", "类型", "发型", "头发", "眼睛",
+    "皮肤", "衬衫", "内衣", "裤装", "鞋子",
 ]
+
+# 官方简体中文本地化字符串（UI.xxx）
+NAME_TITLE = "名字："
+NAME_EMPTY = "名称为空。"
+TEXT_BACK = "返回"
+TEXT_CREATE = "创建"
+TOOLTIPS = {
+    ("small", "copy"): "将颜色代码复制到剪贴板",
+    ("small", "paste"): "从剪贴板粘贴颜色代码",
+    ("small", "random"): "随机颜色",
+    ("template", "copy"): "将玩家模板复制到剪贴板",
+    ("template", "paste"): "从剪贴板粘贴玩家模板",
+    ("template", "random"): "随机玩家",
+    ("armor", 0): "查看你的套装",
+    ("armor", 1): "预览神圣盔甲",
+    ("armor", 2): "预览银盔甲",
+    ("armor", 3): "预览正装",
+    ("armor", 4): "预览泳装",
+    ("pitch", None): "调整语音音调",
+    ("voice", "prev"): "选择上一个语音类型",
+    ("voice", "next"): "选择下一个语音类型",
+    ("voice", "play"): "播放所选语音",
+}
+for _cid, _nm in enumerate(CATEGORY_NAMES):
+    TOOLTIPS[("cat", _cid)] = _nm
+
+# 语音类型：PlayerVoiceID.VariantOrder = [1,2,3]，颜色来自 PlayerVoiceID.Sets.Colors
+VOICE_ORDER = (1, 2, 3)
+VOICE_COLORS = {
+    1: (100, 149, 237),   # Color.CornflowerBlue
+    2: (255, 105, 180),   # Color.HotPink
+    3: (50, 205, 50),     # Color.LimeGreen
+}
+
+# 底部套装预览图标：(贴图, 是否按发色着色)
+ARMOR_ICON_SPECS = (
+    ("item_271.png", True),
+    ("item_5660.png", False),
+    ("item_91.png", False),
+    ("item_239.png", False),
+    ("item_237.png", False),
+)
+SEPARATOR_RGB = (81, 83, 149)
+SEPARATOR_ALPHA = 229
 
 # CategoryId（和原版一致）
 CAT_INFO, CAT_CLOTH, CAT_HAIR, CAT_HAIRCOLOR = 0, 1, 2, 3
@@ -296,6 +348,40 @@ def get_slider_color_at(hsl, which: int, x: float):
     return character.scaled_hsl_to_rgb(h, s, x)
 
 
+def make_separator(width: int, rgb=SEPARATOR_RGB, alpha: int = SEPARATOR_ALPHA,
+                   height: int = 4) -> Image.Image:
+    """UIHorizontalSeparator：Utils.DrawPanel(Separator1, EdgeWidth=2, edgeShove=0)。
+
+    原版左 2px + 中段 (源 x=2 起 2px) 拉伸到 width-4 + 右 2px，高 4px。
+    """
+    tex = tint_rgba(ui_tex("separator1.png"), rgb, alpha)
+    tw, th = tex.size
+    out = Image.new("RGBA", (max(1, int(width)), int(height)), (0, 0, 0, 0))
+    w = out.width
+    edge = 2
+    if w <= edge * 2:
+        out.alpha_composite(tex.crop((0, 0, min(w, tw), min(th, height))), (0, 0))
+        return out
+    out.alpha_composite(tex.crop((0, 0, edge, th)), (0, 0))
+    mid = _resize_piece(tex.crop((edge, 0, min(tw - edge, edge + 2), th)),
+                        w - edge * 2, th)
+    out.alpha_composite(mid, (edge, 0))
+    out.alpha_composite(tex.crop((tw - edge, 0, tw, th)), (w - edge, 0))
+    return out
+
+
+def get_voice_pitch_color_at(x: float):
+    """原版 GetVoicePitchColorAt：4 段起伏的蓝灰→白渐变（num^5 锐化）。"""
+    f = (float(x) * 4.0 + 0.5) % 1.0
+    a = (f - 0.0) / 0.5 * 1.0 + 0.0
+    b = (f - 0.5) / 0.5 * (0.0 - 1.0) + 1.0
+    num = a * b
+    num2 = num ** 5
+    c0 = (90.0, 90.0, 120.0)
+    return tuple(max(0, min(255, int(c0[i] + (255.0 - c0[i]) * num2)))
+                 for i in range(3))
+
+
 def set_hsl_component(hsl, which: int, value: float):
     h, s, l = hsl
     value = max(0.0, min(1.0, float(value)))
@@ -326,9 +412,16 @@ class CharacterCreatorPanel:
         self.drag_slider = None
         self.drag_scroll = False
         self.drag_scroll_off = 0.0
+        self.drag_pitch = False
         self.drag_win = None
         self.info_difficulty = 0
         self.anim_row = 6
+        # 原版：男性默认语音类型 1（CornflowerBlue），女性默认 2（HotPink）
+        self.voice_variant = 1 if self.draft.male else 2
+        self.pitch_pos = 0.5          # 原版 _pitchAmount=0 → 滑块位置 0.5
+        self.armor_preview = 0        # 套装预览选择（仅记录状态）
+        self.voice_play_count = 0
+        self.mouse_xy = (0.0, 0.0)
         self.hair_styles = list(character.available_hair_styles())
         self._photos: dict = {}
         self._items = []
@@ -530,8 +623,55 @@ class CharacterCreatorPanel:
         x = i * 46 + (11 if i < 5 else 29)
         return (x, MIDDLE_INNER_Y, 44, 80)
 
+    # ---- 类型页底部控件（UICharacterCreation.MakeClothStylesMenu） ----
+    def cloth_armor_container_rect(self):
+        return (276, 222, 170, 50)
+
+    def cloth_armor_rect(self, i: int):
+        """5 个 32x32 小面板：Left=26+0.5*500=276，宽 170，HAlign 0/.25/.5/.75/1。"""
+        x = int(276 + (170 - 32) * (i / 4.0))
+        return (x, 231, 32, 32)
+
+    def cloth_template_container_rect(self):
+        return (310, 258, 100, 50)
+
+    def cloth_template_rect(self, i: int):
+        """3 个模板按钮 32x32：Left=60+0.5*500=310，宽 100，HAlign 0/.5/1。"""
+        return (310 + int((100 - 32) * (i / 2.0)), 267, 32, 32)
+
+    def cloth_voice_prev_rect(self):
+        return (100, 231, 32, 32)
+
+    def cloth_voice_next_rect(self):
+        return (158, 231, 32, 32)
+
+    def cloth_voice_play_rect(self):
+        # 52x52，HAlign/VAlign=.5 于 (100,222,90,50)
+        return (119, 221, 52, 52)
+
+    def cloth_voice_icon_rect(self):
+        # UIImage Voice 26x32，居中于 52x52 播放按钮
+        px, py, pw, ph = self.cloth_voice_play_rect()
+        return (px + (pw - 26) // 2, py + (ph - 32) // 2, 26, 32)
+
+    def cloth_pitch_bar_rect(self):
+        # UIColoredSlider 元素 (106.5,262,187,0)；DrawValueBar 条框 x=(int)(...)=105,y=272
+        return (105, 272, 178, 16)
+
+    def cloth_pitch_hit_rect(self):
+        # 条框内缩：(bar_x+3, bar_y+4, 174, 8)
+        return (108, 276, 174, 8)
+
     def category_rect(self, cid: int):
         return (10 + cid * 48, PANEL_Y + 4, 44, 44)
+
+    def top_separator_rect(self):
+        # 顶栏 inner y=82,h=46；VAlign=1,Top=6,宽=-25+100%=475,HAlign=.5,Left=-2.5
+        return (10, 130, 475, 4)
+
+    def cloth_separator_rect(self):
+        # 类型容器 (0,137,500,157)：Top=-67,VAlign=1,宽=-38+100%=462,Left=-3
+        return (16, 223, 462, 4)
 
     def slider_rect(self, which: int):
         # UIColoredSlider 元素 (140, 150+30w, 210)，返回包含滑块手柄的绘制包围盒
@@ -579,6 +719,87 @@ class CharacterCreatorPanel:
     def bottom_rect(self, i: int):
         return (i * 260, BOTTOM_Y, BOTTOM_W, BOTTOM_H)
 
+    # ---------------- 原版提示 / 玩家模板 ----------------
+    def _tooltip_text(self):
+        if self.drag_slider is not None or self.drag_pitch or self.drag_scroll:
+            return None
+        if self.hover is None:
+            return None
+        return TOOLTIPS.get(self.hover)
+
+    def _player_template(self) -> str:
+        """GetPlayerTemplateValues：version=1 的 JSON 模板（颜色带 #）。"""
+        ap = self.draft
+        d = {
+            "version": 1,
+            "hairStyle": int(ap.hair),
+            "clothingStyle": int(ap.skin_variant),
+            "voiceStyle": int(self.voice_variant),
+            "voicePitch": round((self.pitch_pos - 0.5) * 2.0, 4),
+        }
+        keymap = {
+            "hairColor": "hair_color", "eyeColor": "eye_color",
+            "skinColor": "skin_color", "shirtColor": "shirt_color",
+            "underShirtColor": "under_shirt_color",
+            "pantsColor": "pants_color", "shoeColor": "shoe_color",
+        }
+        for k, ck in keymap.items():
+            d[k] = "#" + character.rgb_hex(ap.colors.get(ck, (255, 255, 255)))
+        return json.dumps(d, ensure_ascii=False, indent=2)
+
+    def _paste_player_template(self, text: str) -> bool:
+        try:
+            d = json.loads(text)
+        except Exception:
+            return False
+        if not isinstance(d, dict) or d.get("version") != 1:
+            return False
+        ap = self.draft
+        try:
+            if "hairStyle" in d:
+                ap.hair = int(d["hairStyle"])
+            if "clothingStyle" in d:
+                ap.skin_variant = int(d["clothingStyle"])
+            if "voiceStyle" in d:
+                v = int(d["voiceStyle"])
+                if v in VOICE_ORDER:
+                    self.voice_variant = v
+            if "voicePitch" in d:
+                off = max(-1.0, min(1.0, float(d["voicePitch"])))
+                self.pitch_pos = round((off + 1.0) * 0.5 * 20.0) / 20.0
+            keymap = {
+                "hairColor": "hair_color", "eyeColor": "eye_color",
+                "skinColor": "skin_color", "shirtColor": "shirt_color",
+                "underShirtColor": "under_shirt_color",
+                "pantsColor": "pants_color", "shoeColor": "shoe_color",
+            }
+            for k, ck in keymap.items():
+                if k in d:
+                    rgb = parse_hex_original(str(d[k]))
+                    if rgb is not None:
+                        ap.colors[ck] = rgb
+        except Exception:
+            return False
+        ap.sanitize()
+        if self.page in COLOR_CAT_KEY:
+            rgb = tuple(ap.colors.get(COLOR_CAT_KEY[self.page], (255, 255, 255)))
+            self.hsl = list(character.rgb_to_scaled_hsl(rgb))
+        return True
+
+    def _randomize_player(self):
+        ap = self.draft
+        styles = list(character.available_hair_styles())
+        ap.hair = random.choice(styles) if styles else 0
+        ap.skin_variant = random.choice(list(character.CLOTH_STYLES))
+        for ck in character.COLOR_KEYS:
+            ap.colors[ck] = (random.randrange(256), random.randrange(256),
+                             random.randrange(256))
+        self.voice_variant = random.choice(list(VOICE_ORDER))
+        self.pitch_pos = round(random.randrange(21) / 20.0, 2)
+        if self.page in COLOR_CAT_KEY:
+            rgb = tuple(ap.colors.get(COLOR_CAT_KEY[self.page], (255, 255, 255)))
+            self.hsl = list(character.rgb_to_scaled_hsl(rgb))
+
     # ---------------- 点击命中 ----------------
     def _hit(self, mx: float, my: float):
         # 底部按钮
@@ -600,6 +821,27 @@ class CharacterCreatorPanel:
                 if x <= mx < x + w and y <= my < y + h:
                     return ("info_diff", diff)
         elif self.page == CAT_CLOTH:
+            # 原版子元素后 Append 者优先命中：play 覆盖 prev/next 的左边
+            vx, vy, vw, vh = self.cloth_voice_play_rect()
+            if vx <= mx < vx + vw and vy <= my < vy + vh:
+                return ("voice", "play")
+            vx, vy, vw, vh = self.cloth_voice_prev_rect()
+            if vx <= mx < vx + vw and vy <= my < vy + vh:
+                return ("voice", "prev")
+            vx, vy, vw, vh = self.cloth_voice_next_rect()
+            if vx <= mx < vx + vw and vy <= my < vy + vh:
+                return ("voice", "next")
+            x, y, w, h = self.cloth_pitch_hit_rect()
+            if x <= mx < x + w and y <= my < y + h:
+                return ("pitch", None)
+            for i, name in enumerate(("copy", "paste", "random")):
+                x, y, w, h = self.cloth_template_rect(i)
+                if x <= mx < x + w and y <= my < y + h:
+                    return ("template", name)
+            for i in range(len(ARMOR_ICON_SPECS)):
+                x, y, w, h = self.cloth_armor_rect(i)
+                if x <= mx < x + w and y <= my < y + h:
+                    return ("armor", i)
             for i in range(len(character.CLOTH_STYLES)):
                 x, y, w, h = self.cloth_rect(i)
                 if x <= mx < x + w and y <= my < y + h:
@@ -640,8 +882,12 @@ class CharacterCreatorPanel:
         if self._closed:
             return
         mx, my = self._mouse(event)
+        self.mouse_xy = (mx, my)
         if self.drag_slider is not None:
             self._drag_slider_to(mx)
+            return
+        if self.drag_pitch:
+            self._drag_pitch_to(mx)
             return
         if self.drag_scroll:
             self._drag_scroll_to(my)
@@ -652,6 +898,9 @@ class CharacterCreatorPanel:
         hit = self._hit(mx, my)
         if hit != self.hover:
             self.hover = hit
+            self.redraw()
+        elif self._tooltip_text() is not None:
+            # 原版提示跟随鼠标（mouseX/mouseY + 16）
             self.redraw()
 
     def _on_click(self, event):
@@ -717,8 +966,50 @@ class CharacterCreatorPanel:
             elif val == "random":
                 self.hsl = [random.random(), random.random(), random.random()]
                 self._apply_hsl()
+        elif kind == "armor":
+            self.armor_preview = int(val)
+            self.redraw()
+        elif kind == "template":
+            if val == "copy":
+                try:
+                    self.win.clipboard_clear()
+                    self.win.clipboard_append(self._player_template())
+                except Exception:
+                    pass
+            elif val == "paste":
+                try:
+                    txt = self.win.clipboard_get()
+                except Exception:
+                    txt = ""
+                if self._paste_player_template(txt):
+                    self.redraw()
+            elif val == "random":
+                self._randomize_player()
+                self.redraw()
+        elif kind == "voice":
+            if val == "prev":
+                idx = VOICE_ORDER.index(self.voice_variant)
+                self.voice_variant = VOICE_ORDER[(idx - 1) % len(VOICE_ORDER)]
+                self.redraw()
+            elif val == "next":
+                idx = VOICE_ORDER.index(self.voice_variant)
+                self.voice_variant = VOICE_ORDER[(idx + 1) % len(VOICE_ORDER)]
+                self.redraw()
+            elif val == "play":
+                # 原版播放 PlayerVoiceID 受伤音效；无原版语音素材，仅记录触发
+                self.voice_play_count = getattr(self, "voice_play_count", 0) + 1
+        elif kind == "pitch":
+            self.drag_pitch = True
+            self._drag_pitch_to(mx)
         elif kind in ("hairpad", "info_name"):
             pass
+
+    def _drag_pitch_to(self, mx: float):
+        x, y, w, h = self.cloth_pitch_hit_rect()
+        raw = max(0.0, min(1.0, (mx - x) / float(w)))
+        # 原版 RemapPitchSliderKnob 四舍五入到 1/20 步长
+        self.pitch_pos = round(raw * 20.0) / 20.0
+        self.redraw()
 
     def _drag_slider_to(self, mx: float):
         which = self.drag_slider
@@ -751,8 +1042,12 @@ class CharacterCreatorPanel:
     def _on_release(self, event):
         self.drag_slider = None
         self.drag_win = None
+        had_pitch = self.drag_pitch
+        self.drag_pitch = False
         if self.drag_scroll:
             self.drag_scroll = False
+            self.redraw()
+        elif had_pitch:
             self.redraw()
 
     def _on_wheel(self, event):
@@ -768,7 +1063,7 @@ class CharacterCreatorPanel:
         if self._closed:
             return
         try:
-            self._anim_id = self.win.after(90, self._tick_anim)
+            self._anim_id = self.win.after(70, self._tick_anim)
         except Exception:
             self._anim_id = None
 
@@ -809,7 +1104,7 @@ class CharacterCreatorPanel:
     # ---------------- 绘制 ----------------
     def _hex_text(self) -> str:
         key = COLOR_CAT_KEY.get(self.page, "hair_color")
-        return character.rgb_hex(self.draft.colors.get(key, (255, 255, 255)))
+        return "#" + character.rgb_hex(self.draft.colors.get(key, (255, 255, 255)))
 
     def _cat_color(self, cid: int):
         if cid == CAT_HAIR or cid == CAT_HAIRCOLOR:
@@ -839,9 +1134,10 @@ class CharacterCreatorPanel:
         if cid == CAT_HAIR:
             mid = ui_tinted("hairstyle_arrow.png", (255, 255, 255), 255)
             out = Image.new("RGBA", base.size, (0, 0, 0, 0))
-            out.alpha_composite(base, (0, 0))
+            # 原版 UIColoredImageButton：底图→…→middle(箭头)→texture(染发)
             out.alpha_composite(mid, ((base.width - mid.width) // 2,
                                       (base.height - mid.height) // 2))
+            out.alpha_composite(base, (0, 0))
             return out
         if cid == CAT_EYE:
             mid = ui_tinted("coloreyeback.png", (255, 255, 255), 255)
@@ -894,8 +1190,19 @@ class CharacterCreatorPanel:
         # 4) 顶部 10 个分类按钮
         self._draw_categories()
 
-        # 5) 底部 取消 / 保存
+        # 4.5) 顶栏底部分隔线 UIHorizontalSeparator (10,130,475,4)
+        sx, sy, sw, sh = self.top_separator_rect()
+        self._blit(("topsep",), make_separator(sw), sx, sy)
+
+        # 5) 底部 返回 / 创建
         self._draw_bottom_buttons()
+
+        # 6) 原版鼠标悬停提示（在所有控件之上，位置 mouse+(16,16)）
+        tip = self._tooltip_text()
+        if tip:
+            mx, my = getattr(self, "mouse_xy", (0.0, 0.0))
+            self._text(mx + 16, my + 16, tip, px=16, anchor="nw",
+                       fill="#ffffff")
 
     def _draw_categories(self):
         for cid in range(10):
@@ -923,7 +1230,7 @@ class CharacterCreatorPanel:
                        x + (w - icon.width) // 2, y + (h - icon.height) // 2)
 
     def _draw_bottom_buttons(self):
-        for i, (label, name) in enumerate((("取消", "cancel"), ("保存", "save"))):
+        for i, (label, name) in enumerate(((TEXT_BACK, "cancel"), (TEXT_CREATE, "save"))):
             x, y, w, h = self.bottom_rect(i)
             hovered = self.hover == ("bottom", name)
             if hovered:
@@ -949,13 +1256,15 @@ class CharacterCreatorPanel:
             bd = make_spliced("categorypanelborder.png", nw, nh, 10,
                               (255, 255, 255), 255)
             self._blit(("info_name_bd",), bd, nx, ny)
-        title = "角色名字"
-        value = "玩家"
-        self._text(nx + 10, ny + nh / 2.0, title, px=16, anchor="w",
+        title = NAME_TITLE
+        value = NAME_EMPTY
+        ty = ny + nh / 2.0 - 2
+        self._text(nx + 10, ty, title, px=16, anchor="w",
                    fill="#ffffff")
         tw = self._text_width(title, 16)
-        self._text(nx + 10 + tw + 20, ny + nh / 2.0, value, px=16, anchor="w",
-                   fill="#ffffff")
+        # UICharacterNameButton：空名字灰色 Color.Gray (128,128,128)
+        self._text(nx + 10 + tw + 20, ty, value, px=16, anchor="w",
+                   fill="#808080")
 
         # 2) 四个难度按钮（原版 PanelGrayscale 九宫格 + 颜色乘法）
         for diff, label, color, _, _ in INFO_DIFF_SPECS:
@@ -991,7 +1300,8 @@ class CharacterCreatorPanel:
             if diff == self.info_difficulty:
                 desc = d
                 break
-        self._text(dx + 20, dy + 15, desc, px=15, anchor="nw",
+        # UIText：VAlign=.5、WrappedTextBottomPadding=20 → 两行块中心约 dy+56.5
+        self._text(dx + dw / 2.0, dy + 56.5, desc, px=15, anchor="center",
                    fill="#ffffff", width=dw - 40)
 
     def _cloth_preview(self, variant: int) -> Image.Image | None:
@@ -1024,6 +1334,7 @@ class CharacterCreatorPanel:
                        self.draft.male,
                        tuple(self.draft.colors[k] for k in character.COLOR_KEYS))
                 self._blit(key, fr, x + (w - FW) // 2, y + (h - FH) // 2)
+        self._draw_cloth_bottom()
 
     def _head_icon(self, style: int) -> Image.Image:
         """UIHairStyleButton 里的头：DrawPlayerHead 原尺寸 40x56 第 0 帧。
@@ -1133,24 +1444,20 @@ class CharacterCreatorPanel:
                  self.hover == ("scroll_handle", None))
         self._blit(sbkey, sb, sbx, sby)
 
-    def _slider_image(self, which: int) -> Image.Image:
-        # UIColoredSlider.DrawSelf：滑块元素 (140,150+30w,210)
-        # DrawValueBar：ColorBar 178x16 画在 (slider_x+22, slider_y+10)，
-        # 167 个 ColorBlip(2x8) 步进 1px 叠加, ColorSlider(11x25) 以中心定位
-        out = Image.new("RGBA", (210, 34), (0, 0, 0, 0))
-        bx, by = 22, 10
+    def _value_bar_image(self, canvas_w: int, bx: int, by: int, pos: float,
+                         color_fn, hovered: bool) -> Image.Image:
+        """UIColoredSlider.DrawValueBar 通用绘制（ColorBar 178x16 + 167 blip + knob）。"""
+        out = Image.new("RGBA", (canvas_w, 34), (0, 0, 0, 0))
         out.alpha_composite(ui_tex("colorbar.png"), (bx, by))
         blip = ui_tex("colorblip.png")
         for i in range(167):
-            c = get_slider_color_at(self.hsl, which, i / 167.0)
+            c = color_fn(i / 167.0)
             b = tint_rgba(blip, c, 255)
             out.alpha_composite(b, (bx + 5 + i, by + 4))
-        hovered = self.hover == ("slider", which) or self.drag_slider == which
         if hovered:
-            hl = ui_tinted("slider_highlight.png",
-                           OUR_FAVORITE_RGB, 255)
+            hl = ui_tinted("slider_highlight.png", OUR_FAVORITE_RGB, 255)
             out.alpha_composite(hl, (bx, by))
-        pos = max(0.0, min(1.0, float(self.hsl[which])))
+        pos = max(0.0, min(1.0, float(pos)))
         knob = ui_tex("colorslider.png")
         cx = bx + 5 + 167 * pos
         cy = by + 4 + 4
@@ -1158,6 +1465,87 @@ class CharacterCreatorPanel:
         ky = int(round(cy - knob.height / 2.0))
         comp_clip(out, knob, kx, ky)
         return out
+
+    def _slider_image(self, which: int) -> Image.Image:
+        # UIColoredSlider.DrawSelf：滑块元素 (140,150+30w,210)
+        # DrawValueBar：ColorBar 178x16 画在 (slider_x+22, slider_y+10)
+        hovered = self.hover == ("slider", which) or self.drag_slider == which
+        return self._value_bar_image(
+            210, 22, 10, self.hsl[which],
+            lambda t, w=which: get_slider_color_at(self.hsl, w, t), hovered)
+
+    def _draw_cloth_small_button(self, key, x, y, icon_name, hovered,
+                                 icon_tint=(255, 255, 255)):
+        w = h = 32
+        tint = mul_color((255, 255, 255), 255, 1.0 if hovered else 0.4)
+        self._blit(("smallbg", key, tint),
+                   ui_tinted("smallpanel.png", tint[:3], tint[3]), x, y)
+        if hovered:
+            self._blit(("smallbd", key),
+                       ui_tinted("smallpanelborder.png", (255, 255, 255), 255), x, y)
+        icon = ui_tinted(icon_name, icon_tint, 255)
+        self._blit(("smallicon", key, icon_tint), icon,
+                   x + (w - icon.width) // 2, y + (h - icon.height) // 2)
+
+    def _draw_cloth_bottom(self):
+        # 5 个套装预览小按钮（Item 271 按发色 SetColor(hairColor)）
+        hair_rgb = tuple(self.draft.colors.get("hair_color", (255, 255, 255)))
+        for i, (fname, use_hair) in enumerate(ARMOR_ICON_SPECS):
+            x, y, _, _ = self.cloth_armor_rect(i)
+            hovered = self.hover == ("armor", i)
+            self._draw_cloth_small_button(
+                ("armor", i), x, y, fname, hovered,
+                hair_rgb if use_hair else (255, 255, 255))
+        # 3 个模板按钮 Copy / Paste / Randomize
+        tpl_icons = ("copy.png", "paste.png", "randomize.png")
+        tpl_names = ("copy", "paste", "random")
+        for i, (fname, name) in enumerate(zip(tpl_icons, tpl_names)):
+            x, y, _, _ = self.cloth_template_rect(i)
+            self._draw_cloth_small_button(
+                ("template", name), x, y, fname,
+                self.hover == ("template", name))
+        # 语音上一个 / 下一个：TexturePackButtons 右下帧，hover 叠 outline
+        base = ui_tex("texturepackbuttons.png")
+        outline = ui_tex("texturepackbuttonsoutline.png")
+        for name, rect, col in (
+                ("prev", self.cloth_voice_prev_rect(), 0),
+                ("next", self.cloth_voice_next_rect(), 1)):
+            x, y, _, _ = rect
+            hovered = self.hover == ("voice", name)
+            frame = base.crop((col * 32, 32, col * 32 + 32, 64))
+            self._blit(("voicebtn", name, hovered), frame, x, y)
+            if hovered:
+                ov = tint_rgba(outline.crop((col * 32, 32, col * 32 + 32, 64)),
+                               OUR_FAVORITE_RGB, 255)
+                self._blit(("voicebtnout", name), ov, x, y)
+        # 播放按钮：52x52 内含 44x44 CategoryPanel + Voice 图标 + 数字
+        px, py, pw, ph = self.cloth_voice_play_rect()
+        hovered_play = self.hover == ("voice", "play")
+        bgx, bgy = px + (pw - 44) // 2, py + (ph - 44) // 2
+        tint = mul_color((255, 255, 255), 255, 1.0 if hovered_play else 0.4)
+        self._blit(("voiceplaybg", tint),
+                   ui_tinted("categorypanel.png", tint[:3], tint[3]), bgx, bgy)
+        if hovered_play:
+            self._blit(("voiceplaybd",),
+                       ui_tinted("categorypanelborder.png", (255, 255, 255), 255),
+                       bgx, bgy)
+        vx, vy, vw, vh = self.cloth_voice_icon_rect()
+        vcol = VOICE_COLORS.get(self.voice_variant, VOICE_COLORS[1])
+        voice_icon = ui_tinted("voice.png", vcol, 255)
+        self._blit(("voiceicon", vcol), voice_icon, vx, vy)
+        num = str(self.voice_variant)
+        self._text(px + pw - 12, py + ph - 6, num, px=14, anchor="se",
+                   fill="#ffffff", shadow=True)
+        # 音调滑块：元素 (100,262,190,34)，条框 (105,272,178,16)
+        hovered_pitch = (self.hover == ("pitch", None) or
+                         getattr(self, "drag_pitch", False))
+        img = self._value_bar_image(
+            190, 5, 10, self.pitch_pos, get_voice_pitch_color_at, hovered_pitch)
+        self._blit(("pitchslider", round(self.pitch_pos, 4), hovered_pitch),
+                   img, 100, 262)
+        # 分隔线最后画（原版最后 Append，盖在底部控件之上）
+        sx, sy, sw, sh = self.cloth_separator_rect()
+        self._blit(("clothsep",), make_separator(sw), sx, sy)
 
     def _draw_color_page(self):
         # HSL 菜单：middle inner (0,137,500,157)，外层 220x158 居中 → x=140,y=137
