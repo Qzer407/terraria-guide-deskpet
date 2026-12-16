@@ -456,7 +456,8 @@ def _base_layers_guide(pose_col: int) -> tuple[Image.Image, Image.Image]:
     return back, arm
 
 
-def base_layers(pose_col: int, appearance=None, eye_frame: int = 0) -> tuple[Image.Image, Image.Image] | None:
+def base_layers(pose_col: int, appearance=None, eye_frame: int = 0,
+                use_current: bool = True) -> tuple[Image.Image, Image.Image] | None:
     """返回 (身体+头+前发, 前臂) 两层 40x56。
 
     原版 `DrawPlayer_28_ArmOverItemComposite` 是「前臂压在道具上面」：
@@ -466,7 +467,7 @@ def base_layers(pose_col: int, appearance=None, eye_frame: int = 0) -> tuple[Ima
     """
     if not available():
         return None
-    if appearance is None:
+    if appearance is None and use_current:
         cur = character.current()
         if getattr(cur, "custom", False):
             appearance = cur

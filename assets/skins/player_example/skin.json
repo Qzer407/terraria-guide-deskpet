@@ -1,0 +1,17 @@
+{
+  "label": "示例·玩家分层",
+  "character": {
+    "hair": 1,
+    "skin_variant": 0,
+    "name": "",
+    "colors": {
+      "hair_color": [45, 120, 95],
+      "eye_color": [70, 95, 80],
+      "skin_color": [215, 160, 130],
+      "shirt_color": [70, 140, 105],
+      "under_shirt_color": [195, 205, 190],
+      "pants_color": [65, 95, 110],
+      "shoe_color": [75, 70, 60]
+    }
+  }
+}

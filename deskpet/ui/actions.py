@@ -81,7 +81,7 @@ def sync_food(pet, t):
         pet.canvas.delete(pet.food_item)
         pet.food_item = None
         return
-    mx, my = pet_art.mouth_point()
+    mx, my = pet_art.mouth_point(pet.form)
     aw, ah = pet._food_photo.width(), pet._food_photo.height()
     w, _h = pet._win_size()
     # 这一帧的拳头位置：抬手的 24→23→22 三帧拳头一路往上，苹果跟着走

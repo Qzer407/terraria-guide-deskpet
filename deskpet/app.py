@@ -625,7 +625,7 @@ class DeskPet:
         箭口比弓心高出约 20px（芝麻档），看着就像「从脸上射出去的」。
         """
         w, h = self._win_size()
-        ax, ay = pet_art.hand_tip(pet_art.ATTACK_FRAME)
+        ax, ay = pet_art.hand_tip(pet_art.ATTACK_FRAME, self.form)
         # 持弓帧走原版玩家骨架，锚点是 Player_0 原生朝右坐标（见 HAND_OVERRIDE）；
         # 朝左时整帧镜像，手也跟着翻。以前按向导帧表一律当原生朝左，结果左右反了。
         if self.dir < 0:
@@ -863,7 +863,7 @@ class DeskPet:
         iw / ih 是「要握在手里的东西」的宽高，往手外侧让开半个、纵向坐在拳面之上，
         这样手会露在东西底下，看着是真握着。
         """
-        hx, hy = pet_art.hand_tip(frame)
+        hx, hy = pet_art.hand_tip(frame, self.form)
         sign = -1.0                     # 立绘朝左（dir<=0）时手在左边，镜像要翻
         if self.dir > 0:
             hx = 1.0 - hx

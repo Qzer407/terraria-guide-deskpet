@@ -1,15 +1,13 @@
 # -*- coding: utf-8 -*-
-"""自定义皮肤：往 `assets/skins/<名字>/` 里丢一张 `skin.png` 就能换人。
+"""自定义皮肤：`assets/skins/<名字>/` 支持两种定义方式。
 
-规则只有三条，都是为了「准备好素材就行」：
+1. 原版玩家分层（推荐）：`skin.json` 写 `label` 和 `character`，字段与角色创建
+   面板保存的 Character 完全一致（hair / skin_variant / colors 七色）。走原版
+   Player_* 分层与 Player_Hair_N 合成，和面板创建的角色是同一套渲染链路。
+2. 旧帧表：只有 `skin.png`（40x56 一帧，26 帧竖排或单帧静态）+ 可选 `label`。
+   保留兼容；若同时存在 `character`，优先走原版玩家分层。
 
-1. 一帧 **40x56**，工厂和向导立绘同一套尺寸（项目里所有挂点、床、
-   手心坐标都是按这个尺寸标定的，换尺寸会把弓、斧、苹果全挂歪）。
-2. 竖排拼图：26 帧就是完整动作表（走 2-13、抬手 22/23/24、张嘴 19）；
-   也可以只放 1 帧（当静态立绘，所有动作都用这一帧）。
-3. 可选的 `skin.json`：`{"label": "显示名"}`，不写就用文件夹名。
-
-`scan()` 每次启动扫一遍，坏图直接跳过、不报错（桌宠不该因为一张图挂掉）。
+`scan()` 每次启动扫一遍，坏图 / 坏档案直接跳过、不报错（桌宠不该因为一张图挂掉）。
 """
 from __future__ import annotations
 
@@ -18,12 +16,25 @@ import os
 
 from PIL import Image
 
+import deskpet.character as character
 import deskpet.paths as paths
 
 FRAME_W, FRAME_H = 40, 56
 N_FRAMES = 26
 
 _CACHE: dict[str, Image.Image] = {}
+
+
+def _read_meta(d: str) -> dict:
+    meta = os.path.join(d, "skin.json")
+    if not os.path.isfile(meta):
+        return {}
+    try:
+        with open(meta, encoding="utf-8") as f:
+            got = json.load(f)
+        return got if isinstance(got, dict) else {}
+    except Exception:
+        return {}
 
 
 def _dirs():
@@ -34,24 +45,42 @@ def _dirs():
     out = []
     for n in names:
         d = os.path.join(paths.SKINS, n)
-        if os.path.isdir(d) and os.path.isfile(os.path.join(d, "skin.png")):
+        if not os.path.isdir(d):
+            continue
+        has_png = os.path.isfile(os.path.join(d, "skin.png"))
+        meta = _read_meta(d)
+        has_char = isinstance(meta.get("character"), dict)
+        if has_png or has_char:
             out.append((n, d))
     return out
 
 
 def scan() -> dict[str, dict]:
-    """{皮肤 id: {"label": 显示名, "path": skin.png 路径}}。坏的不进表。"""
+    """{皮肤 id: {"label", "path", "frames", "character"}}。坏的不进表。
+
+    `character` 非空时走原版玩家分层（优先于 skin.png）；否则走旧帧表。
+    """
     found: dict[str, dict] = {}
     for n, d in _dirs():
         png = os.path.join(d, "skin.png")
-        label = n
-        meta = os.path.join(d, "skin.json")
-        if os.path.isfile(meta):
+        meta = _read_meta(d)
+        label = str(meta.get("label") or n)
+        profile = None
+        if isinstance(meta.get("character"), dict):
             try:
-                with open(meta, encoding="utf-8") as f:
-                    label = str(json.load(f).get("label") or n)
+                profile = character.Character.from_dict(meta["character"])
+                profile.custom = True
+                profile.sanitize()
             except Exception:
-                pass
+                profile = None
+        if profile is not None:
+            found["skin:" + n] = {
+                "label": label, "path": png if os.path.isfile(png) else None,
+                "frames": 26, "character": profile,
+            }
+            continue
+        if not os.path.isfile(png):
+            continue
         try:
             with Image.open(png) as im:
                 w, h = im.size
@@ -60,8 +89,15 @@ def scan() -> dict[str, dict]:
         if w % FRAME_W or h % FRAME_H or w != FRAME_W or h < FRAME_H:
             # 尺寸不合规就当没有：宁可少一个人，也别让挂点错位
             continue
-        found["skin:" + n] = {"label": label, "path": png, "frames": h // FRAME_H}
+        found["skin:" + n] = {"label": label, "path": png,
+                              "frames": h // FRAME_H, "character": None}
     return found
+
+
+def profile(skin_id: str):
+    """取文件夹皮肤的原版玩家角色档案（没有则 None）。"""
+    got = scan().get(skin_id)
+    return got.get("character") if got else None
 
 
 def load(skin_id: str) -> Image.Image | None:

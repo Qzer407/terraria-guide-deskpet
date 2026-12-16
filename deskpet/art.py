@@ -129,7 +129,18 @@ def form_ok(key: str) -> bool:
 
 def sheet(form: str = "ash") -> Image.Image:
     if form not in FORMS:
-        # 自定义皮肤：直接用它自己的图，不做调色
+        # 原版玩家分层档案的文件夹皮肤：按 26 帧预合成一张兼容旧接口的帧表
+        prof = skins.profile(form)
+        if prof is not None and player_rig.custom_available():
+            if form not in _SHEETS:
+                out = Image.new("RGBA", (FW, FH * N_FRAMES), (0, 0, 0, 0))
+                for i in range(N_FRAMES):
+                    im = player_rig.character_frame(prof, i, eye_frame=0)
+                    if im is not None:
+                        out.alpha_composite(im, (0, i * FH))
+                _SHEETS[form] = out
+            return _SHEETS[form]
+        # 旧帧表皮肤：直接用它自己的图，不做调色
         got = skins.load(form)
         if got is not None:
             _SHEETS[form] = got
@@ -142,15 +153,31 @@ def sheet(form: str = "ash") -> Image.Image:
     return _SHEETS[form]
 
 
-def _custom_active(form: str) -> bool:
-    # 角色创建面板创建的是「玩家」这一款皮肤的外观；霜色 / 赤岩是独立的
-    # 旧配色皮肤，文件夹皮肤是独立贴图皮肤，都不应套用玩家外观把彼此覆盖。
-    return (form == "ash" and getattr(character.current(), "custom", False)
-            and player_rig.custom_available())
+def _appearance_for(form: str = "ash"):
+    """当前皮肤对应的原版玩家档案：玩家皮肤取面板角色，文件夹分层皮肤取 skin.json。"""
+    if form == "ash":
+        return character.current()
+    if form in FORMS:
+        return None
+    return skins.profile(form)
 
 
-def _appearance_tag():
-    ap = character.current()
+def _custom_active(form: str = "ash") -> bool:
+    # 「玩家」皮肤：面板创建过自定义外观才启用；霜色/赤岩是独立旧配色。
+    # 文件夹皮肤：skin.json 带 character 档案则走同一套原版玩家分层。
+    if not player_rig.custom_available():
+        return False
+    if form == "ash":
+        return bool(getattr(character.current(), "custom", False))
+    if form in FORMS:
+        return False
+    return _appearance_for(form) is not None
+
+
+def _appearance_tag(form: str = "ash"):
+    ap = _appearance_for(form)
+    if ap is None:
+        return None
     return (int(ap.hair), int(ap.skin_variant), bool(ap.male),
             tuple(tuple(ap.colors[k]) for k in character.COLOR_KEYS))
 
@@ -168,6 +195,13 @@ def invalidate_appearance() -> None:
     _MOUTHS.clear()
 
 
+def invalidate_skins() -> None:
+    """重新扫描 assets/skins（测试或运行时加皮肤后调用）。"""
+    global _SKIN_FORMS
+    _SKIN_FORMS = None
+    invalidate_appearance()
+
+
 def _frame_source(index: int, form: str = "ash", eye_frame: int = 0):
     """返回 (原图, 素材是否原本朝右)。
 
@@ -179,7 +213,7 @@ def _frame_source(index: int, form: str = "ash", eye_frame: int = 0):
     index = max(0, min(N_FRAMES - 1, int(index)))
     # 保存过「角色外观」：整身走原版玩家分层（含发型/肤色/衣服颜色/体型）
     if _custom_active(form):
-        got = player_rig.character_frame(character.current(), index, eye_frame=eye_frame)
+        got = player_rig.character_frame(_appearance_for(form), index, eye_frame=eye_frame)
         if got is not None:
             return got, True
     # 21–24 是工具/持弓/吃东西等动作帧：内置皮肤改用原版玩家分层骨架，
@@ -202,19 +236,25 @@ _RIG_LAYERS: dict[tuple, tuple[Image.Image, Image.Image]] = {}
 
 def rig_layers(pose_col: int, form: str = "ash", eye_frame: int = 0):
     """(身体+头(+前发), 前臂) 两层原版玩家分层。"""
-    if form not in FORMS:
-        return None
     custom = _custom_active(form)
+    if form not in FORMS and not custom:
+        return None
     eye_frame = int(eye_frame) if custom else 0
-    key = (int(pose_col), form, _appearance_tag() if custom else None, eye_frame)
+    key = (int(pose_col), form, _appearance_tag(form) if custom else None, eye_frame)
     got = _RIG_LAYERS.get(key)
     if got is not None:
         return got
-    pair = player_rig.base_layers(int(pose_col), eye_frame=eye_frame)
+    # custom=False（霜色/赤岩/旧帧表皮肤）必须显式禁止 base_layers 回读面板自定义
+    # 外观，否则换到霜色后工具姿态仍会被玩家外观覆盖。
+    pair = player_rig.base_layers(
+        int(pose_col),
+        appearance=_appearance_for(form) if custom else None,
+        eye_frame=eye_frame,
+        use_current=custom)
     if pair is None:
         return None
     back, arm = pair
-    if form != "ash" and not custom:
+    if form in FORMS and form != "ash" and not custom:
         kw = RECOLOR[form]
         back = _recolor(back, **kw)
         arm = _recolor(arm, **kw)
@@ -225,14 +265,14 @@ def rig_layers(pose_col: int, form: str = "ash", eye_frame: int = 0):
 def rig_frame(pose_col: int, form: str = "ash", eye_frame: int = 0) -> Image.Image | None:
     """原版玩家分层合成的工具/持弓姿态帧（40x56）。
 
-    只给三个内置皮肤用；自定义皮肤（skin:...）没有玩家分层配色，返回
-    None 让调用方退回它自己的帧表。朝左/朝右由 render 统一镜像。
+    内置皮肤与带 character 档案的文件夹皮肤走原版玩家分层；只有旧 skin.png
+    帧表皮肤返回 None，让调用方退回它自己的帧表。朝左/朝右由 render 统一镜像。
     """
-    if form not in FORMS:
-        return None
     custom = _custom_active(form)
+    if form not in FORMS and not custom:
+        return None
     eye_frame = int(eye_frame) if custom else 0
-    key = (int(pose_col), form, _appearance_tag() if custom else None, eye_frame)
+    key = (int(pose_col), form, _appearance_tag(form) if custom else None, eye_frame)
     got = _RIGS.get(key)
     if got is not None:
         return got
@@ -663,7 +703,7 @@ def render(
         # 锚点是手心 —— 弓的中心压在拳头上，而不是按固定偏移挂在腰侧。
         bh = max(8, int(round(BOW_SRC_H * (img.height / float(FH)))))
         bim = bow_image(bh, flip)
-        hxn, hyn = hand_tip(frame_index)
+        hxn, hyn = hand_tip(frame_index, form)
         if mirror:
             hxn = 1.0 - hxn
         bx = int(round(hxn * size - bim.width / 2))
@@ -788,15 +828,16 @@ def sleeping_frame(form: str = "ash", closed: bool = True,
         eye_frame = 2 if closed else 0
     eye_frame = max(0, min(2, int(eye_frame)))
     closed = eye_frame == 2
-    key = (form, eye_frame, _appearance_tag() if custom else None)
+    key = (form, eye_frame, _appearance_tag(form) if custom else None)
     got = _SLEEP_FRAMES.get(key)
     if got is not None:
         return got
     im = frame(0, form).copy()
     if custom:
-        if eye_frame in (1, 2):
-            lid = player_rig.eyelid_frame(character.current().skin_variant, eye_frame,
-                                          tuple(character.current().colors["skin_color"]))
+        ap = _appearance_for(form)
+        if eye_frame in (1, 2) and ap is not None:
+            lid = player_rig.eyelid_frame(ap.skin_variant, eye_frame,
+                                          tuple(ap.colors["skin_color"]))
             if lid is not None:
                 im.alpha_composite(lid)
         # 自定义外观的 Player_0 分层原生朝右；render_lie 的旋转按朝左素材写，先翻成朝左。
@@ -937,16 +978,17 @@ def _rig_hand_canvas(pose_col: int) -> tuple[float, float] | None:
     return ((x0 + hp[0] * FW * k) / size, (y_top + hp[1] * FH * k) / size)
 
 
-def hand_tip(frame: int) -> tuple[float, float]:
+def hand_tip(frame: int, form: str = "ash") -> tuple[float, float]:
     """拳头位置（归一化 0-1，按立绘正方形边长算）。
 
-    自定义玩家优先取原版前臂层手端；旧向导皮肤没有分层手位，再按肤色像素质心找。
+    自定义玩家（含带 character 档案的文件夹皮肤）优先取原版前臂层手端；
+    旧向导皮肤没有分层手位，再按肤色像素质心找。
     """
-    custom = _custom_active("ash")
+    custom = _custom_active(form)
     if not custom and frame in HAND_OVERRIDE:
         return HAND_OVERRIDE[frame]
-    tag = _appearance_tag() if custom else None
-    key = (int(frame), tag)
+    tag = _appearance_tag(form) if custom else None
+    key = (int(frame), form, tag)
     if key in _HANDS:
         return _HANDS[key]
 
@@ -956,7 +998,7 @@ def hand_tip(frame: int) -> tuple[float, float]:
             _HANDS[key] = rig_hand
             return rig_hand
 
-    im = render("ash", frame, size=MEASURE).convert("RGBA")
+    im = render(form, frame, size=MEASURE).convert("RGBA")
     px = im.load()
 
     def skin(p):
@@ -993,15 +1035,15 @@ def _rig_point_canvas(px: float, py: float) -> tuple[float, float]:
     return ((x0 + px * k) / size, (y_top + py * k) / size)
 
 
-def mouth_point() -> tuple[float, float]:
+def mouth_point(form: str = "ash") -> tuple[float, float]:
     """嘴的位置（归一化 0-1，按立绘正方形边长算，坐标系朝左）。
 
-    自定义玩家没有原版嘴层：用原版站立头层的固定面部几何（眼位/脸前突）
-    直接换算锚点，不再做帧 0/19 差分——那会把手部像素混进来。
-    旧向导皮肤表才保留帧 0/19 差分。
+    自定义玩家（含带 character 档案的文件夹皮肤）没有原版嘴层：用原版站立
+    头层的固定面部几何（眼位/脸前突）直接换算锚点，不再做帧 0/19 差分——
+    那会把手部像素混进来。旧向导皮肤表才保留帧 0/19 差分。
     """
-    custom = _custom_active("ash")
-    key = _appearance_tag() if custom else None
+    custom = _custom_active(form)
+    key = (form, _appearance_tag(form)) if custom else (form, None)
     if key in _MOUTHS:
         return _MOUTHS[key]
     if custom:
@@ -1010,8 +1052,8 @@ def mouth_point() -> tuple[float, float]:
         # mouth_point 的约定是「朝左立绘」坐标；原生玩家素材朝右，x 镜像回来。
         _MOUTHS[key] = (1.0 - nx, ny)
         return _MOUTHS[key]
-    closed = render("ash", 0, size=MEASURE).convert("RGB")
-    opened = render("ash", 19, size=MEASURE).convert("RGB")
+    closed = render(form, 0, size=MEASURE).convert("RGB")
+    opened = render(form, 19, size=MEASURE).convert("RGB")
     pc, po = closed.load(), opened.load()
     xs, ys = [], []
     for y in range(MEASURE):
