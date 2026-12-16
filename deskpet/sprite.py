@@ -195,11 +195,14 @@ class SpriteView:
             # 睡觉是「床 + 人」合成一张图，不走 render() 的站立构图
             img = pet_art.render_lie(form=pet.form, size=size,
                                      breath=pose.get("breath", 0.0),
-                                     closed=pose.get("closed", True))
+                                     closed=pose.get("closed", True),
+                                     eye_frame=pose.get("eye_frame"))
         else:
+            eye_helper = getattr(pet, "eye_helper", None)
+            eye_frame = int(eye_helper.eye_frame_to_show) if eye_helper is not None else 0
             img = pet_art.render(form=pet.form, frame_index=frame_index,
                                  size=size, pad_x=pet.pad, pad_top=pet.pad_top,
-                                 pad_bottom=pet.pad_bottom, **pose)
+                                 pad_bottom=pet.pad_bottom, eye_frame=eye_frame, **pose)
         return ImageTk.PhotoImage(to_photo(img))
 
     def clip(self, mode):
@@ -209,11 +212,22 @@ class SpriteView:
         key = ("clip", mode, pet.form, round(pet.zoom, 3), right, pet.pad,
                pet.pad_top, pet.pad_bottom)
         closed = True
+        eye_frame = 0
+        if mode != "sleep":
+            eye_helper = getattr(pet, "eye_helper", None)
+            if eye_helper is not None:
+                eye_frame = int(eye_helper.eye_frame_to_show)
+        key = key + ("眼皮%d" % eye_frame,)
         if mode == "sleep":
-            # 躺下之后先睁着眼缓一会儿，过一两秒才真的闭眼（人睡着总要有个过程）。
-            # 睁眼 / 闭眼两套图分开缓存，切换那一刻多烘一次（十来毫秒），之后不再重烘。
-            closed = (time.perf_counter() - pet.mode_t0) >= SLEEP_EYES
-            key = key + ("闭眼" if closed else "睁眼",)
+            # 原版 PlayerEyeHelper.InBed：入睡 60 tick(1s) 半闭、120 tick(2s) 全闭。
+            eye_helper = getattr(pet, "eye_helper", None)
+            if eye_helper is not None and eye_helper.state == eye_helper.IN_BED:
+                eye_frame = int(eye_helper.eye_frame_to_show)
+            else:
+                sleep_ticks = int((time.perf_counter() - pet.mode_t0) * 60.0)
+                eye_frame = 0 if sleep_ticks < 60 else (1 if sleep_ticks < 120 else 2)
+            closed = eye_frame == 2
+            key = key[:-1] + ("眼皮%d" % eye_frame,)
         got = self.clips.get(key)
         if got is None:
             seq, fps, loop, poser = CLIPS[mode]
@@ -223,6 +237,7 @@ class SpriteView:
                 pose.update(poser(i, len(seq)))
                 if mode == "sleep":
                     pose["closed"] = closed
+                    pose["eye_frame"] = eye_frame
                 if "lean_away" in pose:
                     # 「往后仰」是相对朝向说的：朝右时整帧已经镜像过，
                     # 屏幕上的角度得反过来，不然会往攻击者怀里倒
@@ -243,7 +258,9 @@ class SpriteView:
 
     def single(self, name, pose):
         pet = self.pet
-        key = (name, pet.form, round(pet.zoom, 3), pet.dir > 0)
+        eye_helper = getattr(pet, "eye_helper", None)
+        eye_frame = int(eye_helper.eye_frame_to_show) if eye_helper is not None else 0
+        key = (name, pet.form, round(pet.zoom, 3), pet.dir > 0, eye_frame)
         img = self.clips.get(key)
         if img is None:
             img = self.bake(0, dict(pose, flip=pet.dir > 0))

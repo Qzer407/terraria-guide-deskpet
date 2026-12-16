@@ -143,7 +143,9 @@ def sheet(form: str = "ash") -> Image.Image:
 
 
 def _custom_active(form: str) -> bool:
-    return (form in FORMS and getattr(character.current(), "custom", False)
+    # 角色创建面板创建的是「玩家」这一款皮肤的外观；霜色 / 赤岩是独立的
+    # 旧配色皮肤，文件夹皮肤是独立贴图皮肤，都不应套用玩家外观把彼此覆盖。
+    return (form == "ash" and getattr(character.current(), "custom", False)
             and player_rig.custom_available())
 
 
@@ -166,7 +168,7 @@ def invalidate_appearance() -> None:
     _MOUTHS.clear()
 
 
-def _frame_source(index: int, form: str = "ash"):
+def _frame_source(index: int, form: str = "ash", eye_frame: int = 0):
     """返回 (原图, 素材是否原本朝右)。
 
     向导皮肤帧表来自 NPC 立绘，原生朝左；
@@ -177,37 +179,38 @@ def _frame_source(index: int, form: str = "ash"):
     index = max(0, min(N_FRAMES - 1, int(index)))
     # 保存过「角色外观」：整身走原版玩家分层（含发型/肤色/衣服颜色/体型）
     if _custom_active(form):
-        got = player_rig.character_frame(character.current(), index)
+        got = player_rig.character_frame(character.current(), index, eye_frame=eye_frame)
         if got is not None:
             return got, True
     # 21–24 是工具/持弓/吃东西等动作帧：内置皮肤改用原版玩家分层骨架，
     # 不再用向导 NPC 的抬手帧；取不到分层素材时退回原图。
     pose = player_rig.DEFAULT_POSES.get(index)
     if pose is not None:
-        got = rig_frame(pose, form)
+        got = rig_frame(pose, form, eye_frame=eye_frame)
         if got is not None:
             return got, True
     return sheet(form).crop((0, index * FH, FW, (index + 1) * FH)), False
 
 
-def frame(index: int, form: str = "ash") -> Image.Image:
-    return _frame_source(index, form)[0]
+def frame(index: int, form: str = "ash", eye_frame: int = 0) -> Image.Image:
+    return _frame_source(index, form, eye_frame)[0]
 
 
 _RIGS: dict[tuple, Image.Image] = {}
 _RIG_LAYERS: dict[tuple, tuple[Image.Image, Image.Image]] = {}
 
 
-def rig_layers(pose_col: int, form: str = "ash"):
+def rig_layers(pose_col: int, form: str = "ash", eye_frame: int = 0):
     """(身体+头(+前发), 前臂) 两层原版玩家分层。"""
     if form not in FORMS:
         return None
     custom = _custom_active(form)
-    key = (int(pose_col), form, _appearance_tag() if custom else None)
+    eye_frame = int(eye_frame) if custom else 0
+    key = (int(pose_col), form, _appearance_tag() if custom else None, eye_frame)
     got = _RIG_LAYERS.get(key)
     if got is not None:
         return got
-    pair = player_rig.base_layers(int(pose_col))
+    pair = player_rig.base_layers(int(pose_col), eye_frame=eye_frame)
     if pair is None:
         return None
     back, arm = pair
@@ -219,7 +222,7 @@ def rig_layers(pose_col: int, form: str = "ash"):
     return _RIG_LAYERS[key]
 
 
-def rig_frame(pose_col: int, form: str = "ash") -> Image.Image | None:
+def rig_frame(pose_col: int, form: str = "ash", eye_frame: int = 0) -> Image.Image | None:
     """原版玩家分层合成的工具/持弓姿态帧（40x56）。
 
     只给三个内置皮肤用；自定义皮肤（skin:...）没有玩家分层配色，返回
@@ -228,11 +231,12 @@ def rig_frame(pose_col: int, form: str = "ash") -> Image.Image | None:
     if form not in FORMS:
         return None
     custom = _custom_active(form)
-    key = (int(pose_col), form, _appearance_tag() if custom else None)
+    eye_frame = int(eye_frame) if custom else 0
+    key = (int(pose_col), form, _appearance_tag() if custom else None, eye_frame)
     got = _RIGS.get(key)
     if got is not None:
         return got
-    pair = rig_layers(int(pose_col), form)
+    pair = rig_layers(int(pose_col), form, eye_frame=eye_frame)
     if pair is None:
         return None
     back, arm = pair
@@ -585,6 +589,7 @@ def render(
     pad_x: int = 0,
     pad_top: int = 0,
     pad_bottom: int = 0,
+    eye_frame: int = 0,
     **legacy,
 ) -> Image.Image:
     """把某一帧画成 size x size 的透明立绘（脚底对齐）。
@@ -600,11 +605,11 @@ def render(
     # 工具/持弓姿态：用原版玩家分层骨架合成的手臂，不再借向导 NPC
     # 的 21–24 帧“抬手/指手”。其它动作仍走当前皮肤的 26 帧表。
     pose = action_pose(frame_index, axe=axe, pick=pick, rod=rod, bow=bow)
-    src = rig_frame(pose, form) if pose is not None else None
+    src = rig_frame(pose, form, eye_frame=eye_frame) if pose is not None else None
     if src is not None:
         native_right = True          # 玩家骨架 / Player_0 分层默认朝右（direction=1 不翻转）
     else:
-        src, native_right = _frame_source(frame_index, form)
+        src, native_right = _frame_source(frame_index, form, eye_frame)
 
     # flip 表示「最终希望朝右」（不是字面镜像开关）：朝左时 flip=False。
     # 朝右素材（玩家分层/自定义外观）要朝左才镜像；朝左素材（向导帧表）要朝右才镜像。
@@ -626,7 +631,7 @@ def render(
     # 先在道具绘制前把前臂单独留出来，最后再盖上去，手才真正握着柄。
     front_src = None
     if pose is not None:
-        pair = rig_layers(pose, form)
+        pair = rig_layers(pose, form, eye_frame=eye_frame)
         if pair is not None:
             front_src = pair[1].resize((w, h), Image.NEAREST)
             if mirror:
@@ -771,21 +776,26 @@ _SLEEP_FRAMES: dict[tuple, Image.Image] = {}
 EYE_BOX = (18, 20, 19, 23)
 
 
-def sleeping_frame(form: str = "ash", closed: bool = True) -> Image.Image:
-    """睡觉躺着用的那一帧。`closed=False` 就是睁着眼（刚躺下、还没睡着）。
+def sleeping_frame(form: str = "ash", closed: bool = True,
+                   eye_frame: int | None = None) -> Image.Image:
+    """睡觉躺着用的那一帧。原版 PlayerEyeHelper.InBed：睁眼 0 / 半闭 1 / 闭眼 2。
 
-    自定义玩家走原版 Player_*_15 眼皮层第 2 行（闭眼）；旧向导帧表没有闭眼层，
-    仍在固定眼框盒填肤色并压一条深色眼缝。
+    自定义玩家走原版 Player_*_15 眼皮层对应行；旧向导帧表没有眼皮层，
+    仍在固定眼框盒填肤色并压一条深色眼缝（只有闭眼档）。
     """
     custom = _custom_active(form)
-    key = (form, bool(closed), _appearance_tag() if custom else None)
+    if eye_frame is None:
+        eye_frame = 2 if closed else 0
+    eye_frame = max(0, min(2, int(eye_frame)))
+    closed = eye_frame == 2
+    key = (form, eye_frame, _appearance_tag() if custom else None)
     got = _SLEEP_FRAMES.get(key)
     if got is not None:
         return got
     im = frame(0, form).copy()
     if custom:
-        if closed:
-            lid = player_rig.eyelid_frame(character.current().skin_variant, 2,
+        if eye_frame in (1, 2):
+            lid = player_rig.eyelid_frame(character.current().skin_variant, eye_frame,
                                           tuple(character.current().colors["skin_color"]))
             if lid is not None:
                 im.alpha_composite(lid)
@@ -826,7 +836,8 @@ def _lowest_row_upto(im: Image.Image, x_end: int) -> int:
 
 
 def render_lie(form: str = "ash", size: int = int(BASE), breath: float = 0.0,
-               with_bed: bool = True, closed: bool = True) -> Image.Image:
+               with_bed: bool = True, closed: bool = True,
+               eye_frame: int | None = None) -> Image.Image:
     """躺着睡：床贴底，床头（枕头）朝左，人物头朝左、脸朝上压在被面上。
 
     位置照原版：帧的头端对齐床头，帧顶那 8 像素透明边保下来，
@@ -846,7 +857,7 @@ def render_lie(form: str = "ash", size: int = int(BASE), breath: float = 0.0,
         bed = bed_image(m["bed_w"]).transpose(Image.FLIP_LEFT_RIGHT)
         canvas.alpha_composite(bed, (bed_x, size - bed.height))
 
-    src = sleeping_frame(form, closed=closed)
+    src = sleeping_frame(form, closed=closed, eye_frame=eye_frame)
     k = m["unit"]          # 床上 1 像素 = 帧里 1 像素，整帧等比，不单拉内容
     body = src.resize((max(1, int(round(FW * k))), max(1, int(round(FH * k)))),
                       Image.NEAREST)
@@ -969,15 +980,35 @@ def hand_tip(frame: int) -> tuple[float, float]:
 _MOUTHS: dict[tuple, tuple[float, float]] = {}
 
 
-def mouth_point() -> tuple[float, float]:
-    """嘴的位置（归一化 0-1，按立绘正方形边长算）。
+def _rig_point_canvas(px: float, py: float) -> tuple[float, float]:
+    """40x56 帧内像素坐标 → 立绘画布归一化坐标（原生朝右、未镜像）。"""
+    size = MEASURE
+    body_h = size * 0.875
+    k = body_h / FH
+    w = FW * k
+    x0 = (size - w) // 2
+    h = FH * k
+    foot = int(round(2.0 * size / BASE))
+    y_top = size - h + foot
+    return ((x0 + px * k) / size, (y_top + py * k) / size)
 
-    张嘴帧 19 与闭嘴帧 0 只差嘴巴那一小块，把两张图做差分取变化像素的质心，
-    就是嘴。不用「暗红像素质心」——那会把帽檐、围巾一起算进去，偏到眼睛上。
+
+def mouth_point() -> tuple[float, float]:
+    """嘴的位置（归一化 0-1，按立绘正方形边长算，坐标系朝左）。
+
+    自定义玩家没有原版嘴层：用原版站立头层的固定面部几何（眼位/脸前突）
+    直接换算锚点，不再做帧 0/19 差分——那会把手部像素混进来。
+    旧向导皮肤表才保留帧 0/19 差分。
     """
     custom = _custom_active("ash")
     key = _appearance_tag() if custom else None
     if key in _MOUTHS:
+        return _MOUTHS[key]
+    if custom:
+        px, py = player_rig.mouth_pixel()
+        nx, ny = _rig_point_canvas(px, py)
+        # mouth_point 的约定是「朝左立绘」坐标；原生玩家素材朝右，x 镜像回来。
+        _MOUTHS[key] = (1.0 - nx, ny)
         return _MOUTHS[key]
     closed = render("ash", 0, size=MEASURE).convert("RGB")
     opened = render("ash", 19, size=MEASURE).convert("RGB")

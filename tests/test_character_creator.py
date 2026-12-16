@@ -95,8 +95,8 @@ def main():
     try:
         c0 = art.frame(0, "ash")
         check("自定义外观接入 art.frame", c0.size == (40, 56) and c0.getbbox())
-        check("自定义外观下皮肤调色不覆盖角色色",
-              art.frame(0, "ash").tobytes() == art.frame(0, "snow").tobytes())
+        check("自定义外观只作用于玩家皮肤，不覆盖霜色",
+              art.frame(0, "ash").tobytes() != art.frame(0, "snow").tobytes())
         for flip in (False, True):
             im = art.render("ash", 22, size=120, flip=flip, pick=True)
             check("自定义外观挥镐渲染非空 flip=%s" % flip, im.getbbox() is not None)

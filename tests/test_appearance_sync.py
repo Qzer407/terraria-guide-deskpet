@@ -10,6 +10,7 @@ from harness import check_true as check, finish, pet, pump, close
 import deskpet.art as art
 import deskpet.character as character
 import deskpet.player_rig as rig
+from deskpet.eye_helper import PlayerEyeHelper
 
 
 def main():
@@ -46,6 +47,16 @@ def main():
             check("切霜色不丢体型", p.character.skin_variant == 4, str(p.character.skin_variant))
             check("切霜色不丢角色名", p.character.name == "测试玩家", p.character.name)
             check("当前角色仍为自定义", character.current().custom is True)
+            check("玩家外观只作用于「玩家」皮肤", art._custom_active("ash") is True, "ash")
+            check("霜色皮肤不被玩家外观覆盖", art._custom_active("snow") is False, "snow")
+            check("赤岩皮肤不被玩家外观覆盖", art._custom_active("peach") is False, "peach")
+            snow_custom = art.render(form="snow", frame_index=0, size=64).tobytes()
+            character.current().custom = False
+            art.invalidate_appearance()
+            snow_plain = art.render(form="snow", frame_index=0, size=64).tobytes()
+            character.current().custom = True
+            art.invalidate_appearance()
+            check("霜色渲染与原旧配色一致", snow_custom == snow_plain, "snow 未走自定义分层")
             p.switch_form("ash", announce=False)
             check("切回玩家恢复自定义", p.character.hair == 12, str(p.character.hair))
         finally:
@@ -85,6 +96,47 @@ def main():
               any(key[-1] is not None for key in art._MOUTHS),
               "hands=%d mouths=%d" % (len(art._HANDS), len(art._MOUTHS)))
         _ = hand_b, mouth_b
+
+        # 原版 PlayerEyeHelper：4 秒周期眨眼 + 受击闭眼 + 床内 60/120 tick
+        eh = PlayerEyeHelper()
+        frames = []
+        for _ in range(240):
+            eh.update()
+            frames.append(eh.eye_frame_to_show)
+        check("原版眨眼周期 0..233 睁眼", all(v == 0 for v in frames[:234]), str(frames[232:240]))
+        check("原版眨眼 234-235 半闭", frames[234:236] == [1, 1], str(frames[234:236]))
+        check("原版眨眼 236-237 全闭", frames[236:238] == [2, 2], str(frames[236:238]))
+        check("原版眨眼 238-239 半闭", frames[238:240] == [1, 1], str(frames[238:240]))
+        eh = PlayerEyeHelper()
+        eh.blink_because_player_got_hurt()
+        hurt = []
+        for _ in range(25):
+            eh.update()
+            hurt.append(eh.eye_frame_to_show)
+        check("受击后 20 tick 保持闭眼", all(v == 2 for v in hurt[:20]) and hurt[20] == 0,
+              str(hurt[:22]))
+        eh = PlayerEyeHelper()
+        bed = []
+        for tick in range(130):
+            eh.update(sleeping=True, time_sleeping=tick)
+            bed.append(eh.eye_frame_to_show)
+        check("床内 0..59 tick 睁眼", all(v == 0 for v in bed[:60]), str(bed[:3]))
+        check("床内 60..119 tick 半闭", all(v == 1 for v in bed[60:120]), str(bed[58:63]))
+        check("床内 >=120 tick 全闭", all(v == 2 for v in bed[120:]), str(bed[118:123]))
+
+        # 眼皮层接入自定义玩家渲染：半闭/闭眼帧与睁眼帧不同
+        character.set_current(b)
+        art.invalidate_appearance()
+        eye_open = art.render(form="ash", frame_index=0, size=64, eye_frame=0)
+        eye_half = art.render(form="ash", frame_index=0, size=64, eye_frame=1)
+        eye_closed = art.render(form="ash", frame_index=0, size=64, eye_frame=2)
+        check("自定义玩家渲染消费眼皮帧", eye_open.tobytes() != eye_half.tobytes()
+              and eye_open.tobytes() != eye_closed.tobytes(), "eyelid layers differ")
+        check("自定义玩家嘴部锚点为固定原版几何",
+              art.mouth_point() == tuple([1.0 - v for v in [rig.MOUTH_PIXEL[0]]]) + (rig.MOUTH_PIXEL[1],)
+              or art.mouth_point() == (1.0 - art._rig_point_canvas(*rig.MOUTH_PIXEL)[0],
+                                       art._rig_point_canvas(*rig.MOUTH_PIXEL)[1]),
+              str(art.mouth_point()))
     finally:
         character.set_current(character.Character.from_dict(saved))
         art.invalidate_appearance()

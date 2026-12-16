@@ -254,7 +254,7 @@ def _compose_custom_impl(hair: int, variant: int, male: bool,
                          body_row: int, leg_row: int, hair_row: int,
                          front_col: int, front_row: int,
                          back_col: int, back_row: int,
-                         torso_col: int, torso_row: int):
+                         torso_col: int, torso_row: int, eye_frame: int = 0):
     back = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
     # 1. 后发垫底
     bh = _hair_tinted(hair, hair_row, hair_color, front=False)
@@ -291,6 +291,13 @@ def _compose_custom_impl(hair: int, variant: int, male: bool,
     back.alpha_composite(_strip_t(0, body_row, skin_color, variant))
     back.alpha_composite(_strip_t(1, body_row, (255, 255, 255), variant))
     back.alpha_composite(_strip_t(2, body_row, eye_color, variant))
+    # 7.1 原版 Player_*_15 眼皮层（PlayerDrawLayers.DrawPlayer_21_Head_TheFace_Eyelid）：
+    # 睁眼 0 不画，半闭 1 / 闭眼 2 画对应行；按头部同等的 headgear 偏移（步行上抬行 -2）。
+    if int(eye_frame) in (1, 2):
+        lid = _load_layer(15, variant)
+        if lid is not None:
+            lid = lid.crop((0, int(eye_frame) * FH, FW, (int(eye_frame) + 1) * FH))
+            _put_shift(back, _tint(lid, skin_color), dy)
     # 8. 前发（长后发只画顶部 26px，其余已在体后）
     fh = _hair_tinted(hair, hair_row, hair_color, front=True)
     if fh is not None:
@@ -314,7 +321,8 @@ def compose_custom_layers(appearance, body_row: int = 6, leg_row: int | None = N
                           hair_row: int | None = None,
                           front_col: int | None = None, front_row: int = 0,
                           back_col: int | None = None, back_row: int | None = None,
-                          torso_cell: tuple[int, int] | None = None):
+                          torso_cell: tuple[int, int] | None = None,
+                          eye_frame: int = 0):
     """按 Character 合成任意一帧，返回 (身体+头+前发, 前臂) 两层 40x56。"""
     if appearance is None:
         appearance = character.current()
@@ -351,16 +359,18 @@ def compose_custom_layers(appearance, body_row: int = 6, leg_row: int | None = N
         tuple(c["pants_color"]), tuple(c["shoe_color"]),
         int(body_row), int(leg_row), int(hair_row),
         int(front_col), int(front_row), int(back_col), int(back_row),
-        int(torso_col), int(torso_row))
+        int(torso_col), int(torso_row), int(eye_frame))
 
 
 def compose_custom_frame(appearance, body_row: int = 6, leg_row: int | None = None,
                          hair_row: int | None = None,
                          front_col: int | None = None, front_row: int = 0,
                          back_col: int | None = None, back_row: int | None = None,
-                         torso_cell: tuple[int, int] | None = None) -> Image.Image | None:
+                         torso_cell: tuple[int, int] | None = None,
+                         eye_frame: int = 0) -> Image.Image | None:
     got = compose_custom_layers(appearance, body_row, leg_row, hair_row,
-                                front_col, front_row, back_col, back_row, torso_cell)
+                                front_col, front_row, back_col, back_row, torso_cell,
+                                eye_frame)
     if got is None:
         return None
     back, arm = got
@@ -376,25 +386,27 @@ WAVE_POSE_COLS = (3, 3, 4, 4)
 DEFAULT_POSE_COLS = {20: 4, 21: 3, 22: 5, 23: 4, 24: 5, 25: 4}
 
 
-def character_frame(appearance, frame_index: int) -> Image.Image | None:
-    """自定义外观的 26 帧整身帧（40x56）。"""
+def character_frame(appearance, frame_index: int, eye_frame: int = 0) -> Image.Image | None:
+    """自定义外观的 26 帧整身帧（40x56）。eye_frame=原版 PlayerEyeHelper 选出的眼皮行。"""
     if appearance is None or not custom_available():
         return None
     idx = max(0, min(25, int(frame_index)))
     if idx <= 1:
-        return compose_custom_frame(appearance, body_row=6)
+        return compose_custom_frame(appearance, body_row=6, eye_frame=eye_frame)
     if idx <= 13:
         row = 7 + (idx - 2) % 12
-        return compose_custom_frame(appearance, body_row=row)
+        return compose_custom_frame(appearance, body_row=row, eye_frame=eye_frame)
     if idx <= 19:
         col = WAVE_POSE_COLS[(idx - 14) % len(WAVE_POSE_COLS)]
         return compose_custom_frame(appearance, body_row=6,
                                     front_col=col, front_row=0,
-                                    back_col=col, back_row=2)
+                                    back_col=col, back_row=2,
+                                    eye_frame=eye_frame)
     col = DEFAULT_POSE_COLS.get(idx, 4)
     return compose_custom_frame(appearance, body_row=6,
                                 front_col=col, front_row=0,
-                                back_col=col, back_row=2)
+                                back_col=col, back_row=2,
+                                eye_frame=eye_frame)
 
 
 def preview_row(appearance, row: int) -> Image.Image | None:
@@ -444,7 +456,7 @@ def _base_layers_guide(pose_col: int) -> tuple[Image.Image, Image.Image]:
     return back, arm
 
 
-def base_layers(pose_col: int, appearance=None) -> tuple[Image.Image, Image.Image] | None:
+def base_layers(pose_col: int, appearance=None, eye_frame: int = 0) -> tuple[Image.Image, Image.Image] | None:
     """返回 (身体+头+前发, 前臂) 两层 40x56。
 
     原版 `DrawPlayer_28_ArmOverItemComposite` 是「前臂压在道具上面」：
@@ -461,15 +473,16 @@ def base_layers(pose_col: int, appearance=None) -> tuple[Image.Image, Image.Imag
     if appearance is not None:
         got = compose_custom_layers(appearance, body_row=6,
                                     front_col=pose_col, front_row=0,
-                                    back_col=pose_col, back_row=2)
+                                    back_col=pose_col, back_row=2,
+                                    eye_frame=eye_frame)
         if got is not None:
             return got
     return _base_layers_guide(pose_col)
 
 
-def base_frame(pose_col: int, appearance=None) -> Image.Image | None:
+def base_frame(pose_col: int, appearance=None, eye_frame: int = 0) -> Image.Image | None:
     """合成一帧 40x56（未经过其它皮肤调色）。pose_col：3 抬手 / 4 身前 / 5 落下。"""
-    got = base_layers(pose_col, appearance)
+    got = base_layers(pose_col, appearance, eye_frame)
     if got is None:
         return None
     back, arm = got
@@ -520,3 +533,15 @@ def hand_pixel(pose_col: int) -> tuple[float, float] | None:
             break
     cy = sum(ys) / float(len(ys)) if ys else (y0 + y1) / 2.0
     return ((best_x + 0.5) / FW, (cy + 0.5) / FH)
+
+# 原版 Player_0_0 站立头层（帧行 6）的固定面部几何：
+# 头部 bbox (12,12)-(30,30)，眼白层 1 在 (20,20)-(24,24)，脸部前突在 y=24..25 的 x=24..29。
+# 原版玩家没有嘴部图层 / 独立嘴骨架，也不存在吃东西动作；桌宠投喂时把原版苹果
+# 对到这个由原版头层推导出的固定嘴位，而不是用帧 0/19 差分（自定义外观差分还会把
+# 手臂像素算进去）。
+MOUTH_PIXEL = (24.5, 25.5)
+
+
+def mouth_pixel() -> tuple[float, float]:
+    """原版玩家嘴部固定锚点（40x56 帧内像素坐标，原生朝右）。"""
+    return MOUTH_PIXEL

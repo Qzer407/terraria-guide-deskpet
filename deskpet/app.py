@@ -31,6 +31,7 @@ import deskpet.character as character
 import deskpet.win32 as win32
 from deskpet import (action_priority, crash, death_text, fx, loot, perch, scenes,
                      sfx, sprite, states, store, world)
+from deskpet.eye_helper import PlayerEyeHelper
 from deskpet.body import jump_takeoff
 from deskpet.loot import (LOOT_LIFE, LOOT_MAX, PICKUP_ARM, PICKUP_CLIP,
                           PICKUP_FLY, PICKUP_FPS, PICKUP_GRAB, PICKUP_REACH,
@@ -203,8 +204,9 @@ class DeskPet:
         self.vx = 0.0
         self.vy = 0.0
         self.target_x = self.x
-        self.blink_until = 0.0
-        self.next_blink = time.time() + random.uniform(2, 5)
+        # 原版 PlayerEyeHelper：每 tick 驱动眼皮帧（眨眼由它决定，不再随机计时）
+        self.eye_helper = PlayerEyeHelper()
+        self._eye_accum = 0.0
         self.next_guard = 0.0          # 下一次「显示自愈」检查的时刻
         self.next_wander = time.time() + random.uniform(9, 18)
         self.hover = False
@@ -656,6 +658,7 @@ class DeskPet:
             self.wake("挨打")          # 睡着被打，先醒
         elif self.mode == "pickup":
             self.loot_sys.abort()     # 手里那件先收进兜，别举着半只手挨打
+        self.eye_helper.blink_because_player_got_hurt()
         self.set_mode("hurt", HURT_TIME)
         self.dir = 1 if dx >= 0 else -1        # 面朝攻击来的方向，后仰才朝外
         self.knock_left = og.dist(KNOCK_DIST, self.zoom)
@@ -1701,10 +1704,19 @@ class DeskPet:
             except Exception:
                 pass
 
-        # ---- 眨眼 ----
-        if time.time() > self.next_blink:
-            self.blink_until = t + 0.13
-            self.next_blink = time.time() + random.uniform(2.2, 6.5)
+        # ---- 眨眼 / 眼皮：原版 PlayerEyeHelper 60Hz 状态机 ----
+        self._eye_accum += dt
+        eye_steps = min(6, int(self._eye_accum * 60.0))
+        if eye_steps > 0:
+            self._eye_accum -= eye_steps / 60.0
+            sleeping = self.mode == "sleep"
+            time_sleeping = (int((time.perf_counter() - self.mode_t0) * 60.0)
+                             if sleeping else 0)
+            damaged = self.hp <= self.max_hp * 0.25
+            for _ in range(eye_steps):
+                self.eye_helper.update(
+                    sleeping=sleeping, time_sleeping=time_sleeping,
+                    moderately_damaged=damaged)
 
         # ---- 复活：死亡计时到点后把人叫回来 ----
         if not self.alive and time.perf_counter() >= self.revive_at:

@@ -148,17 +148,20 @@ def main():
     check_true("合上眼皮后眼白消失", whites(shut_lie) == 0,
                "闭眼白 %d 像素" % whites(shut_lie))
 
-    # 精灵层：clip("sleep") 头一秒烘睁眼那套，过了 SLEEP_EYES 秒才换成闭眼那套
-    from deskpet import sprite as spmod
+    # 精灵层：原版 PlayerEyeHelper.InBed 60/120 tick → 睁眼 / 半闭 / 全闭
     p.sleep()
     p.sprite.clip("sleep")
     early = [k[-1] for k in p.sprite.clips if k[1] == "sleep"]
-    check_true("刚躺下烘的是睁眼帧", bool(early) and all(s == "睁眼" for s in early),
+    check_true("刚躺下烘的是睁眼帧", bool(early) and all(s == "眼皮0" for s in early),
                "缓存键尾 %s" % (early,))
-    p.mode_t0 -= spmod.SLEEP_EYES + 0.5
+    p.mode_t0 -= 1.1
+    p.sprite.clip("sleep")
+    mid = [k[-1] for k in p.sprite.clips if k[1] == "sleep"]
+    check_true("1 秒后换成半闭眼皮帧", "眼皮1" in mid, "缓存键尾 %s" % (mid,))
+    p.mode_t0 -= 1.1
     p.sprite.clip("sleep")
     late = [k[-1] for k in p.sprite.clips if k[1] == "sleep"]
-    check_true("过一会儿换成闭眼帧", "闭眼" in late, "缓存键尾 %s" % (late,))
+    check_true("2 秒后换成全闭眼皮帧", "眼皮2" in late, "缓存键尾 %s" % (late,))
     p.wake("test")
 
     # 三种配色都能躺，不能只有 ash 有床
