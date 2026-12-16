@@ -13,13 +13,13 @@
         （PanelGrayscale 着色）+ CategoryPanelHighlight 描述区。
       - 底部按钮：UIPanel 九宫格（默认 (63,82,151)*0.8f / 悬停 (73,94,171)
         + OurFavoriteColor 边框）。
-    * 布局（逻辑 500x412）：
-      TOP_OUTER=28, PANEL_Y=78, PANEL_H=230；middle inner (0,137,500,157)；
-      10 个 44x44 分类按钮 (10+id*48, 82)；发型 UIList (5,143,472,151)，
-      按钮 (15+col*46, 148+row*48)；滚动条 (475,153,20,127)；
-      HSL 面板 (140,147,220,104)，滑块条框 (162,160+30i,178,16)；
-      HEX (260,263,100,32)，Copy/Paste/Randomize (140+i*40,263,32,32)；
-      底部两个 240x50 按钮 (0/260, 317)。
+    * 布局（逻辑 500x421 = 顶部预览余量 37 + 原版 outer 高 384）：
+      TOP_OUTER=37, PANEL_Y=87, PANEL_H=230；middle inner (0,146,500,157)；
+      10 个 44x44 分类按钮 (10+id*48, 91)；发型 UIList (5,152,472,151)，
+      按钮 (15+col*46, 157+row*48)；滚动条 (475,162,20,127)；
+      HSL 面板 (140,156,220,104)，滑块条框 (162,169+30i,178,16)；
+      HEX (260,272,100,32)，Copy/Paste/Randomize (140+i*40,272,32,32)；
+      底部两个 240x50 按钮 (0/260, 326)；预览帧顶 0（= panel_top-87）。
     * 发型按钮头部图标：DrawPlayerHead 第 0 帧 40x56 原尺寸、不裁剪不缩放，
       帧左上 = 按钮中心 + (-21,-19)。
     * 类型页（衣服）：原版底部还包含 5 个套装预览按钮（Item 271/5660/91/
@@ -47,7 +47,10 @@ import deskpet.player_rig as player_rig
 
 FW, FH = 40, 56
 LOGICAL_W = 500
-TOP_OUTER = 28
+# 原版 outerLayer 高 384（380+4），顶部预览帧顶在 outer 上方 37px（panel_top-87）。
+# 窗口必须给预览留满 37px：TOP_OUTER=28 时窗口仅 412 高，会把预览顶部裁掉 9px，
+# 视觉上就是“窗口高度小了一点”。TOP_OUTER=37 → 窗口 500x421，预览帧顶正好 y=0。
+TOP_OUTER = 37
 LOGICAL_H = TOP_OUTER + 384
 PANEL_Y = TOP_OUTER + 50
 PANEL_H = 230
@@ -60,7 +63,7 @@ PREVIEW_SCALE = 1.5
 PREVIEW_X = 250
 # 原版 UICharacterCreation.MakeCharPreview：UICharacter 80x80 Top=-70（相对 panel），
 # UICharacter.DrawPlayer 未缩放帧顶 = widget_top+9，按脚底 (20,42) 放大 1.5 后
-# 帧顶再上移 8 => 最终帧顶 = panel_top - 87；旧值 -70 是小人下移 17px 的根因。
+# 帧顶再上移 8 => 最终帧顶 = panel_top - 87。
 PREVIEW_TOP = PANEL_Y - 87
 BOTTOM_Y = TOP_OUTER + 289
 BOTTOM_W = 240
@@ -626,9 +629,8 @@ class CharacterCreatorPanel:
 
     # ---------------- 几何 ----------------
     def hair_view(self):
-        # MakeHairstylesMenu：middle inner (0,137,500,157)；发型容器 (5,143,490,157)；
-        # UIList (5,143,472,151)，裁剪区就是 UIList 外尺寸。
-        return (5, 143, 472, 151)
+        # MakeHairstylesMenu：middle inner；发型容器 Top=6；UIList 外尺寸即裁剪区。
+        return (5, MIDDLE_INNER_Y + 6, 472, 151)
 
     def hair_list_inner_height(self) -> int:
         # UIList.SetPadding(4) 后的内高：151 - 8 = 143
@@ -639,18 +641,18 @@ class CharacterCreatorPanel:
         return rows * 48
 
     def hair_button_rect(self, i: int):
-        # innerList (9,147) 内 item 容器；按钮 Left=6+col*46, Top=1+row*48
+        # innerList 内 item 容器；按钮 Left=6+col*46, Top=1+row*48
         x = 15 + (i % 10) * 46
-        y = 148 + (i // 10) * 48
+        y = MIDDLE_INNER_Y + 11 + (i // 10) * 48
         return (x, y, 44, 44)
 
     def hair_scrollbar_rect(self):
-        # 发型容器 (5,143,490,157) 内 HAlign=1, Top=10, Width=20, Height=-30+100% = 127
-        return (475, 153, 20, 127)
+        # 发型容器内 HAlign=1, Top=10, Width=20, Height=-30+100% = 127
+        return (475, MIDDLE_INNER_Y + 16, 20, 127)
 
     def hair_scrollbar_inner_rect(self):
         # PaddingTop=5, PaddingBottom=5
-        return (475, 158, 20, 117)
+        return (475, MIDDLE_INNER_Y + 21, 20, 117)
 
     def hair_handle_rect(self):
         x, y, w, h = self.hair_scrollbar_inner_rect()
@@ -666,29 +668,30 @@ class CharacterCreatorPanel:
 
     # ---- 类型页底部控件（UICharacterCreation.MakeClothStylesMenu） ----
     def cloth_armor_container_rect(self):
-        return (276, 222, 170, 50)
+        return (276, MIDDLE_INNER_Y + 85, 170, 50)
 
     def cloth_armor_rect(self, i: int):
         """5 个 32x32 小面板：Left=26+0.5*500=276，宽 170，HAlign 0/.25/.5/.75/1。"""
         x = int(276 + (170 - 32) * (i / 4.0))
-        return (x, 231, 32, 32)
+        return (x, MIDDLE_INNER_Y + 94, 32, 32)
 
     def cloth_template_container_rect(self):
-        return (310, 258, 100, 50)
+        return (310, MIDDLE_INNER_Y + 121, 100, 50)
 
     def cloth_template_rect(self, i: int):
         """3 个模板按钮 32x32：Left=60+0.5*500=310，宽 100，HAlign 0/.5/1。"""
-        return (310 + int((100 - 32) * (i / 2.0)), 267, 32, 32)
+        return (310 + int((100 - 32) * (i / 2.0)),
+                MIDDLE_INNER_Y + 130, 32, 32)
 
     def cloth_voice_prev_rect(self):
-        return (100, 231, 32, 32)
+        return (100, MIDDLE_INNER_Y + 94, 32, 32)
 
     def cloth_voice_next_rect(self):
-        return (158, 231, 32, 32)
+        return (158, MIDDLE_INNER_Y + 94, 32, 32)
 
     def cloth_voice_play_rect(self):
-        # 52x52，HAlign/VAlign=.5 于 (100,222,90,50)
-        return (119, 221, 52, 52)
+        # 52x52，HAlign/VAlign=.5 于 (100,+85,90,50)
+        return (119, MIDDLE_INNER_Y + 84, 52, 52)
 
     def cloth_voice_icon_rect(self):
         # UIImage Voice 26x32，居中于 52x52 播放按钮
@@ -696,51 +699,51 @@ class CharacterCreatorPanel:
         return (px + (pw - 26) // 2, py + (ph - 32) // 2, 26, 32)
 
     def cloth_pitch_bar_rect(self):
-        # UIColoredSlider 元素 (106.5,262,187,0)；DrawValueBar 条框 x=(int)(...)=105,y=272
-        return (105, 272, 178, 16)
+        # UIColoredSlider；DrawValueBar 条框 (slider_x, slider_y+10, 178, 16)
+        return (105, MIDDLE_INNER_Y + 135, 178, 16)
 
     def cloth_pitch_hit_rect(self):
         # 条框内缩：(bar_x+3, bar_y+4, 174, 8)
-        return (108, 276, 174, 8)
+        return (108, MIDDLE_INNER_Y + 139, 174, 8)
 
     def category_rect(self, cid: int):
         return (10 + cid * 48, PANEL_Y + 4, 44, 44)
 
     def top_separator_rect(self):
-        # 顶栏 inner y=82,h=46；VAlign=1,Top=6,宽=-25+100%=475,HAlign=.5,Left=-2.5
-        return (10, 130, 475, 4)
+        # 顶栏 inner；VAlign=1,Top=6,宽=-25+100%=475,HAlign=.5,Left=-2.5
+        return (10, PANEL_Y + 52, 475, 4)
 
     def cloth_separator_rect(self):
-        # 类型容器 (0,137,500,157)：Top=-67,VAlign=1,宽=-38+100%=462,Left=-3
-        return (16, 223, 462, 4)
+        # 类型容器：Top=-67,VAlign=1,宽=-38+100%=462,Left=-3
+        return (16, MIDDLE_INNER_Y + 86, 462, 4)
 
     def slider_rect(self, which: int):
-        # UIColoredSlider 元素 (140, 150+30w, 210)，返回包含滑块手柄的绘制包围盒
-        return (140, 150 + 30 * which, 210, 34)
+        # UIColoredSlider 元素，返回包含滑块手柄的绘制包围盒
+        return (140, MIDDLE_INNER_Y + 13 + 30 * which, 210, 34)
 
     def slider_bar_rect(self, which: int):
         # DrawValueBar 的 ColorBar 条框 (slider_x+22, slider_y+10, 178, 16)
-        return (162, 160 + 30 * which, 178, 16)
+        return (162, MIDDLE_INNER_Y + 23 + 30 * which, 178, 16)
 
     def slider_hit_rect(self, which: int):
         # val2 = (bar_x+3, bar_y+4, 174, 8)
-        return (165, 164 + 30 * which, 174, 8)
+        return (165, MIDDLE_INNER_Y + 27 + 30 * which, 174, 8)
 
     def hex_rect(self):
-        # UIElement x=260, y=middleInner 137+126=263, 100x32
-        return (260, 263, 100, 32)
+        # UIElement x=260, y=middleInner+126, 100x32
+        return (260, MIDDLE_INNER_Y + 126, 100, 32)
 
     def small_rect(self, i: int):
-        return (140 + i * 40, 263, 32, 32)
+        return (140 + i * 40, MIDDLE_INNER_Y + 126, 32, 32)
 
     def info_name_rect(self):
-        # middle inner (0,137,500,157) PaddingLeft/Right=10 → (10,137,480,157)
+        # middle inner PaddingLeft/Right=10 → (10,inner,480,...)
         # UICharacterNameButton Height=40
-        return (10, 137, 480, 40)
+        return (10, MIDDLE_INNER_Y, 480, 40)
 
     def info_difficulty_container_rect(self):
         # Width=0.4*480-4=188, Height=157-50=107, HAlign=0, VAlign=1
-        return (10, 187, 188, 107)
+        return (10, MIDDLE_INNER_Y + 50, 188, 107)
 
     def info_difficulty_rect(self, diff: int):
         x, cy, w, ch = self.info_difficulty_container_rect()
@@ -755,7 +758,7 @@ class CharacterCreatorPanel:
 
     def info_desc_rect(self):
         # CategoryPanelHighlight HAlign=1, Left=-4, Width=0.6*480-8=280, Height=107
-        return (206, 187, 280, 107)
+        return (206, MIDDLE_INNER_Y + 50, 280, 107)
 
     def bottom_rect(self, i: int):
         return (i * 260, BOTTOM_Y, BOTTOM_W, BOTTOM_H)
@@ -1869,10 +1872,9 @@ class CharacterCreatorPanel:
         self._blit(("clothsep",), make_separator(sw), sx, sy)
 
     def _draw_color_page(self):
-        # HSL 菜单：middle inner (0,137,500,157)，外层 220x158 居中 → x=140,y=137
-        # 内 UIPanel：Top=10, PaddingTop=3 → (140,147,220,104)，默认底色
+        # HSL 菜单：外层 220x158 居中；内 UIPanel Top=10 → 局部 (140, MIDDLE_INNER_Y+10)
         panel = make_panel(220, 104, border=True)
-        self._blit(("hsl_panel",), panel, 140, 147)
+        self._blit(("hsl_panel",), panel, 140, MIDDLE_INNER_Y + 10)
         for which in range(3):
             x, y, w, h = self.slider_rect(which)
             img = self._slider_image(which)

@@ -161,27 +161,27 @@ def main():
     check("发型内容高度 = 48*ceil(n/10)",
           g.hair_content_height() == 48 * ((len(hstyles) + 9) // 10))
     check("UIList 可见区是 (5,143,472,151)",
-          g.hair_view() == (5, 143, 472, 151), str(g.hair_view()))
+          g.hair_view() == (5, 152, 472, 151), str(g.hair_view()))
     check("发型按钮首格 (15,148,44,44)",
-          g.hair_button_rect(0) == (15, 148, 44, 44), str(g.hair_button_rect(0)))
+          g.hair_button_rect(0) == (15, 157, 44, 44), str(g.hair_button_rect(0)))
     check("滚动条元素/内区/手柄几何按原版",
-          g.hair_scrollbar_rect() == (475, 153, 20, 127) and
-          g.hair_scrollbar_inner_rect() == (475, 158, 20, 117) and
-          g.hair_handle_rect()[0] == 475 and g.hair_handle_rect()[1] == 155,
+          g.hair_scrollbar_rect() == (475, 162, 20, 127) and
+          g.hair_scrollbar_inner_rect() == (475, 167, 20, 117) and
+          g.hair_handle_rect()[0] == 475 and g.hair_handle_rect()[1] == 164,
           "%s %s %s" % (g.hair_scrollbar_rect(), g.hair_scrollbar_inner_rect(),
                         g.hair_handle_rect()))
     check("滑块条框/命中框/HEX/小按钮按原版坐标",
-          g.slider_bar_rect(0) == (162, 160, 178, 16) and
-          g.slider_hit_rect(0) == (165, 164, 174, 8) and
-          g.hex_rect() == (260, 263, 100, 32) and
-          g.small_rect(0) == (140, 263, 32, 32))
+          g.slider_bar_rect(0) == (162, 169, 178, 16) and
+          g.slider_hit_rect(0) == (165, 173, 174, 8) and
+          g.hex_rect() == (260, 272, 100, 32) and
+          g.small_rect(0) == (140, 272, 32, 32))
     check("信息页名字/难度/描述几何按原版",
-          g.info_name_rect() == (10, 137, 480, 40) and
-          g.info_desc_rect() == (206, 187, 280, 107) and
-          g.info_difficulty_rect(3) == (10, 187, 188, 26) and
-          g.info_difficulty_rect(0) == (10, 213, 188, 26) and
-          g.info_difficulty_rect(1) == (10, 240, 188, 26) and
-          g.info_difficulty_rect(2) == (10, 267, 188, 26))
+          g.info_name_rect() == (10, 146, 480, 40) and
+          g.info_desc_rect() == (206, 196, 280, 107) and
+          g.info_difficulty_rect(3) == (10, 196, 188, 26) and
+          g.info_difficulty_rect(0) == (10, 222, 188, 26) and
+          g.info_difficulty_rect(1) == (10, 249, 188, 26) and
+          g.info_difficulty_rect(2) == (10, 276, 188, 26))
     check("原版滑块/滚动条贴图已就位",
           cc.ui_tex("colorbar.png").size == (178, 16) and
           cc.ui_tex("colorblip.png").size == (2, 8) and
@@ -204,23 +204,23 @@ def main():
           cc.CATEGORY_NAMES == ["信息", "类型", "发型", "头发", "眼睛",
                                 "皮肤", "衬衫", "内衣", "裤装", "鞋子"])
     check("顶部/类型页分隔线几何",
-          g.top_separator_rect() == (10, 130, 475, 4) and
-          g.cloth_separator_rect() == (16, 223, 462, 4))
+          g.top_separator_rect() == (10, 139, 475, 4) and
+          g.cloth_separator_rect() == (16, 232, 462, 4))
     sep = cc.make_separator(475)
     check("UIHorizontalSeparator 尺寸与颜色", sep.size == (475, 4) and
           sep.getpixel((237, 2)) == (40, 41, 74, 229),
           str(sep.getpixel((237, 2))))
     check("类型页套装五键/模板三键/语音几何",
           [g.cloth_armor_rect(i) for i in range(5)] == [
-              (276, 231, 32, 32), (310, 231, 32, 32), (345, 231, 32, 32),
-              (379, 231, 32, 32), (414, 231, 32, 32)] and
+              (276, 240, 32, 32), (310, 240, 32, 32), (345, 240, 32, 32),
+              (379, 240, 32, 32), (414, 240, 32, 32)] and
           [g.cloth_template_rect(i) for i in range(3)] == [
-              (310, 267, 32, 32), (344, 267, 32, 32), (378, 267, 32, 32)] and
-          g.cloth_voice_prev_rect() == (100, 231, 32, 32) and
-          g.cloth_voice_next_rect() == (158, 231, 32, 32) and
-          g.cloth_voice_play_rect() == (119, 221, 52, 52) and
-          g.cloth_pitch_bar_rect() == (105, 272, 178, 16) and
-          g.cloth_pitch_hit_rect() == (108, 276, 174, 8))
+              (310, 276, 32, 32), (344, 276, 32, 32), (378, 276, 32, 32)] and
+          g.cloth_voice_prev_rect() == (100, 240, 32, 32) and
+          g.cloth_voice_next_rect() == (158, 240, 32, 32) and
+          g.cloth_voice_play_rect() == (119, 230, 52, 52) and
+          g.cloth_pitch_bar_rect() == (105, 281, 178, 16) and
+          g.cloth_pitch_hit_rect() == (108, 285, 174, 8))
     check("音调渐变色（原版 4 段波形^5）",
           cc.get_voice_pitch_color_at(0.0) == (255, 255, 255) and
           cc.get_voice_pitch_color_at(0.125) == (90, 90, 120) and
@@ -329,7 +329,7 @@ def main():
           g5._cloth_preview(4, 0).tobytes() ==
           raw_f.transpose(Image.FLIP_LEFT_RIGHT).tobytes())
     check("预览帧顶 = panel - 87，缩放后脚底与面板留出原版间隔",
-          cc.PREVIEW_TOP == cc.PANEL_Y - 87 == -9 and
+          cc.PREVIEW_TOP == cc.PANEL_Y - 87 == 0 and
           0 < cc.PANEL_Y - (cc.PREVIEW_TOP +
                             rig.preview_row(ap, 6).resize((60, 84)).getbbox()[3]) <= 12)
     neck_ok = True
@@ -353,7 +353,7 @@ def main():
           g3._cloth_effective_hair(0) == 0 and
           g3._cloth_effective_hair(2) == 1 and
           g3._cloth_effective_hair(4) == 5 and
-          g3.cloth_rect(0) and g3.cloth_armor_rect(0) == (276, 231, 32, 32))
+          g3.cloth_rect(0) and g3.cloth_armor_rect(0) == (276, 240, 32, 32))
     check("原版命名键盘文案（Lang.menu[45]/UI.Submit/UI.Cancel）",
           cc.NAME_INPUT_TITLE == "输入人物名称：" and
           cc.NAME_SUBMIT == "提交" and cc.NAME_CANCEL == "取消")
@@ -395,8 +395,8 @@ def main():
     try:
         panel = cc.open_panel(p)
         root.update()
-        check("面板窗口 500x412", panel.win.winfo_width() == 500 and
-              panel.win.winfo_height() == 412,
+        check("面板窗口 500x421", panel.win.winfo_width() == 500 and
+              panel.win.winfo_height() == 421,
               "%sx%s" % (panel.win.winfo_width(), panel.win.winfo_height()))
         texts = [panel.canvas.itemcget(i, "text") for i in
                  panel.canvas.find_all() if panel.canvas.type(i) == "text"]
