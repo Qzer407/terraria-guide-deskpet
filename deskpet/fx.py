@@ -23,6 +23,7 @@ from PIL import Image, ImageTk
 
 import deskpet.art as pet_art
 import deskpet.paths as pet_paths
+import deskpet.scaling as scaling
 
 # 原版 PC 1.4.5.8 源码里 Sleeping Icon(ItemID 5013)只作为床的鼠标悬停光标
 # （Player.cs: cursorItemIconID = 5013），不悬浮在床内玩家头顶；因此桌宠睡觉时
@@ -56,7 +57,7 @@ def dust(pet, n=5):
     cy = h - 6.4 * pet.k
     cols = ("#9a8f80", "#aea292", "#887d6f")
     for _ in range(n):
-        r = max(1, int(random.uniform(1.2, 2.6) * pet.ui))
+        r = max(1, int(round(random.uniform(1.2, 2.6) * scaling.of(pet).k)))
         side = random.choice((-1, 1))
         x0 = cx + random.uniform(1.6, 8.8) * pet.k * side
         # 用矩形不用椭圆：step() 每帧只给两个坐标，椭圆要四个会抛 TclError
@@ -80,7 +81,7 @@ def hit_spark(pet, dx=0.0, n=7):
     side = -1.0 if dx >= 0 else 1.0          # 从哪边被打，就往另一边溅
     cols = ("#ffffff", "#ffd9d0", "#c8483f")
     for _ in range(n):
-        r = max(1, int(random.uniform(1.2, 2.4) * pet.ui))
+        r = max(1, int(round(random.uniform(1.2, 2.4) * scaling.of(pet).k)))
         x0 = w * 0.5 + random.uniform(-0.10, 0.10) * w
         y0 = h - w * 0.42 + random.uniform(-0.10, 0.10) * w
         item = pet.canvas.create_rectangle(x0 - r, y0 - r, x0 + r, y0 + r,
@@ -101,7 +102,7 @@ def splash(pet, x, y, n=7):
     """
     cols = ("#dff2ff", "#a8dcf2", "#77bcd8", "#f6fdff")
     for _ in range(n):
-        r = max(1, int(random.uniform(0.7, 1.4) * pet.ui))
+        r = max(1, int(round(random.uniform(0.7, 1.4) * scaling.of(pet).k)))
         item = pet.canvas.create_rectangle(x - r, y - r, x + r, y + r,
                                            fill=random.choice(cols), width=0)
         pet.particles.append({
@@ -119,7 +120,7 @@ def stone(pet, n=8):
     cy = h - 4.0 * pet.k
     cols = ("#8b8b8b", "#6e6e6e", "#a9a49b", "#c07a3a")
     for _ in range(n):
-        r = max(1, int(random.uniform(1.0, 2.2) * pet.ui))
+        r = max(1, int(round(random.uniform(1.0, 2.2) * scaling.of(pet).k)))
         side = random.choice((-1, 1))
         x0 = cx + random.uniform(0.0, 6.0) * pet.k * side
         item = pet.canvas.create_rectangle(x0 - r, cy - r, x0 + r, cy + r,

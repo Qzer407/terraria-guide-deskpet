@@ -22,6 +22,7 @@ import tkinter as tk
 from PIL import Image, ImageTk
 
 import deskpet.art as pet_art
+import deskpet.scaling as scaling
 from deskpet import sfx
 from deskpet import win32
 from deskpet.win32 import KEY, make_click_through, virtual_screen
@@ -207,7 +208,7 @@ class LootSystem:
                 if dot is self.target:
                     self.target = None
                 continue
-            bob = abs(math.sin(t * 2.6 + dot.x * 0.02)) * 3.0 * self.pet.ui
+            bob = abs(math.sin(t * 2.6 + dot.x * 0.02)) * scaling.of(self.pet).pxf(3.0)
             dot.move_to(dot.x, dot.base_y - bob)
             alive.append(dot)
         self.dots = alive

@@ -26,6 +26,7 @@ import random
 from PIL import Image
 
 from .sprite import sheet
+from .. import scaling
 
 
 class Behavior:
@@ -236,6 +237,11 @@ class Drops(Behavior):
 # --------------------------------------------------------------------------- #
 # 碎块
 # --------------------------------------------------------------------------- #
+def blood_debris_radius(pet) -> int:
+    """死亡血点碎屑半径：走全局缩放接口，随档位系数一起放大缩小。"""
+    return max(1, int(round(random.uniform(1.0, 2.4) * scaling.of(pet).k)))
+
+
 class Gore(Behavior):
     """把立绘按网格切碎弹出去 —— 原版怪物死亡的那套 gore。
 
@@ -287,7 +293,7 @@ class Gore(Behavior):
                                 random.uniform(0.7, 1.2))
         if sp.gore_blood:
             for _ in range(10):
-                r = max(1, int(random.uniform(1.0, 2.4) * pet.ui))
+                r = blood_debris_radius(pet)
                 px = mob.x - mob.stage.vl + random.uniform(-2.1, 2.1) * pet.k
                 py = top - mob.stage.vt + random.uniform(6, H * mob.k * 0.8)
                 mob.particles.block(px, py, r,

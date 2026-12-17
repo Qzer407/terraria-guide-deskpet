@@ -18,7 +18,7 @@ from tkinter import messagebox
 
 import deskpet.art as pet_art
 import deskpet.world as world
-from deskpet import store
+from deskpet import scaling, store
 from deskpet.paths import APP_NAME, AUTOSTART_VBS, CONFIG_PATH
 from deskpet.win32 import virtual_screen
 
@@ -222,6 +222,8 @@ def set_scale(pet, name):
     pet.zoom = pet.SIZES.get(name, 1.0) * pet.ui
     pet.clips.clear()
     pet.battle.stop()
+    # 换档广播：打开中的面板等已登记对象通过全局缩放接口收到通知并重建/收起
+    scaling.of(pet).notify()
     if pet.sprite_item is not None:
         pet.canvas.delete(pet.sprite_item)
         pet.sprite_item = None

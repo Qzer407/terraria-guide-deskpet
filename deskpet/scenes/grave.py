@@ -52,6 +52,7 @@ import tkinter as tk
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 
 import deskpet.art as pet_art
+import deskpet.scaling as scaling
 import deskpet.config as og
 import deskpet.paths as paths
 from deskpet import sfx
@@ -219,6 +220,11 @@ def _wrap_tip(text: str, font, max_w: float) -> list[str]:
                 cur = ch
         lines.append(cur)
     return lines or [""]
+
+
+def tooltip_scale(pet) -> float:
+    """悬停气泡的缩放：统一走全局缩放接口（档位×DPI），不再只跟 DPI。"""
+    return max(0.75, float(scaling.of(pet).k))
 
 
 def tooltip_image(text: str, scale: float = 1.0) -> Image.Image:
@@ -590,8 +596,8 @@ class Tombstone:
             return False
 
     def _sync_tip_image(self):
-        """文字变了才重新烘气泡图（死亡文字+日期，一辈子只在第一次悬停烘一次）。"""
-        scale = float(getattr(self.pet, "ui", 1.0) or 1.0)
+        """文字/档位变了才重新烘气泡图（死亡文字+日期）。"""
+        scale = tooltip_scale(self.pet)
         key = (self.misc_text, round(scale, 3))
         if self._tip_text == key and self._tip_photo is not None:
             return
@@ -613,7 +619,8 @@ class Tombstone:
             mx, my = win32.cursor_pos()
         except Exception:
             mx, my = 0, 0
-        slack = HOVER_SLACK_GAME * self.pet.k
+        sc = scaling.of(self.pet)
+        slack = sc.pxf(HOVER_SLACK_GAME)
         if hover is None:
             hover = self.hit_test(mx, my, slack)
         want = bool(hover and self.alive() and self.misc_text and self.state == "placed")
@@ -627,12 +634,13 @@ class Tombstone:
                 self._tip.update_idletasks()
                 tw, th = self._tip_size
                 vl, vt, vr, vb = virtual_screen()
-                # 原版：文字原点 = 鼠标 + (24,18)（开启了气泡底框时），
-                # 框左上 = 文字原点 - (10,5) = 鼠标 + (14,13)。
-                x = int(round(mx + 14))
-                y = int(round(my + 13))
-                x = max(vl + 4, min(x, vr - tw - 4))
-                y = max(vt + 4, min(y, vb - th - 4))
+                # 原版 1x：文字原点 = 鼠标 + (24,18)，框左上 = 鼠标 + (14,13)。
+                # 气泡本体随 k 放大后，偏移和贴边余量也按 k 同步换桌面像素。
+                edge = max(4, sc.px(4))
+                x = int(round(mx + sc.pxf(14)))
+                y = int(round(my + sc.pxf(13)))
+                x = max(vl + edge, min(x, vr - tw - edge))
+                y = max(vt + edge, min(y, vb - th - edge))
                 self._tip.geometry("%dx%d+%d+%d" % (tw, th, x, y))
                 self._tip.deiconify()
                 try:

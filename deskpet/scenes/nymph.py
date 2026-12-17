@@ -26,6 +26,7 @@ import tkinter as tk
 import deskpet.mobs as mobs
 import deskpet.paths as paths
 import deskpet.config as og
+import deskpet.scaling as scaling
 from deskpet.combat import guide_ai, projectile, target
 from deskpet.render import arena
 
@@ -416,7 +417,7 @@ class NymphEvent:
         pet = self.pet
         cols = ("#b9ad9c", "#9a8f80", "#cfc4b2")
         for _ in range(n):
-            r = max(1, int(random.uniform(1.2, 2.8) * pet.ui))
+            r = max(1, int(round(random.uniform(1.2, 2.8) * scaling.of(pet).k)))
             side = random.choice((-1, 1))
             x = self.x - self.stage.vl + random.uniform(0, 12) * side
             y = self.ground - self.stage.vt - random.uniform(0.5, 3.7) * pet.k

@@ -29,8 +29,8 @@ import deskpet.input_hook as input_hook
 import deskpet.art as pet_art
 import deskpet.character as character
 import deskpet.win32 as win32
-from deskpet import (action_priority, crash, death_text, fx, loot, perch, scenes,
-                     sfx, sprite, states, store, world)
+from deskpet import (action_priority, crash, death_text, fx, loot, perch, scaling,
+                     scenes, sfx, sprite, states, store, world)
 from deskpet.eye_helper import PlayerEyeHelper
 from deskpet.body import jump_takeoff
 from deskpet.loot import (LOOT_LIFE, LOOT_MAX, PICKUP_ARM, PICKUP_CLIP,
@@ -173,6 +173,8 @@ class DeskPet:
 
         self.scale_name = state.get("scale_name", "芝麻")
         self.zoom = SIZES.get(self.scale_name, 1.0) * self.ui
+        # 全局缩放接口：所有可视化/面板统一从这里取 k、px、font，换档时 notify()
+        self.scale_api = scaling.GlobalScale(self)
         # 睡姿 / Zzz 位置固定用代码默认值，不再提供现场微调入口
         self.pad = 0            # 挥斧时窗口左右各撑开的像素（平时 0）
         self.pad_bottom = 0     # 脚底下面给道具（镐头挥到地面线以下）多留的一截
@@ -362,8 +364,11 @@ class DeskPet:
     @property
     def k(self) -> float:
         """1 游戏像素等于多少桌面像素（含 DPI）。长度换算一律走这里，
-        不要直接乘 zoom —— zoom 是「世界缩放」，两者只在 DENSITY=1 时数值相等。"""
-        return og.k(self.zoom)
+        不要直接乘 zoom —— zoom 是「世界缩放」，两者只在 DENSITY=1 时数值相等。
+
+        实际数值由全局缩放接口 `self.scale_api.k` 提供，保持旧调用兼容。
+        """
+        return self.scale_api.k
 
     def _win_size(self):
         w = int(PET_BASE * self.k) + 2 * self.pad
@@ -381,6 +386,14 @@ class DeskPet:
     def art_size(self) -> int:
         """立绘那一格的边长（不含挥斧留边）。"""
         return int(PET_BASE * self.k)
+
+    def ui_px(self, value: float) -> int:
+        """兼容门面：等价于 `self.scale_api.px(value)`。"""
+        return self.scale_api.px(value)
+
+    def ui_font(self, pt: float, weight: str | None = None):
+        """兼容门面：等价于 `self.scale_api.font(pt, weight)`。"""
+        return self.scale_api.font(pt, weight)
 
     def _win_xy(self):
         return int(self.x), int(self.y)
@@ -1032,50 +1045,57 @@ class DeskPet:
         外观照着菜单做（浅灰底、左对齐、紧凑行高）。
         """
         self._close_spawn_panel()
+        sc = self.scale_api
+        off = sc.px(14)
         if x is None or y is None:
             cx, cy = win32.cursor_pos()
-            x, y = cx + 14, cy + 14
+            x, y = cx + off, cy + off
         x, y = int(x), int(y)
 
         win = tk.Toplevel(self.root)
         win.overrideredirect(True)
         win.attributes("-topmost", True)
-        win.configure(bg=MENU_BG, bd=1, relief="solid")
+        win.configure(bg=MENU_BG, bd=sc.px(1), relief="solid")
 
+        px = sc.px
         vars_map = self._ensure_pool_vars()
         for i, (kind, label) in enumerate(self.SPAWN_KINDS):
             var = vars_map[kind]
             tk.Checkbutton(win, text=label, variable=var, anchor="w", bg=MENU_BG,
                            activebackground=MENU_HOVER, selectcolor="#ffffff",
                            relief="flat", bd=0, highlightthickness=0,
-                           font=("Microsoft YaHei UI", 10), padx=8,
+                           font=sc.font(10), padx=px(8),
                            command=lambda k=kind: self.toggle_spawn(k)).pack(
-                fill="x", padx=2, pady=(6, 0) if i == 0 else 0)
+                fill="x", padx=px(2), pady=(px(6), 0) if i == 0 else 0)
 
-        tk.Frame(win, height=1, bg="#d6d6d6").pack(fill="x", padx=6, pady=(4, 2))
+        tk.Frame(win, height=px(1), bg="#d6d6d6").pack(
+            fill="x", padx=px(6), pady=(px(4), px(2)))
         bar = tk.Frame(win, bg=MENU_BG)
-        bar.pack(fill="x", padx=6, pady=(0, 5))
+        bar.pack(fill="x", padx=px(6), pady=(0, px(5)))
         for text, on in (("全选", True), ("全不选", False)):
             tk.Button(bar, text=text, relief="flat", bd=0, bg=MENU_BG,
-                      activebackground=MENU_HOVER, font=("Microsoft YaHei UI", 9),
-                      padx=6, command=lambda v=on: self._all_spawn(v)).pack(side="left")
+                      activebackground=MENU_HOVER, font=sc.font(9),
+                      padx=px(6), command=lambda v=on: self._all_spawn(v)).pack(side="left")
         # 点面板外面会自动收（见 _watch_spawn_panel），这里再给一个明确的关闭方式
         tk.Button(bar, text="关闭", relief="flat", bd=0, bg=MENU_BG,
-                  activebackground=MENU_HOVER, font=("Microsoft YaHei UI", 9),
-                  padx=6, command=self._close_spawn_panel).pack(side="right")
+                  activebackground=MENU_HOVER, font=sc.font(9),
+                  padx=px(6), command=self._close_spawn_panel).pack(side="right")
         win.bind("<Escape>", lambda _e: self._close_spawn_panel())
 
         win.update_idletasks()
         # 贴着菜单右侧开；屏幕右边界放不下就往左翻
         w, h = win.winfo_reqwidth(), win.winfo_reqheight()
         sw, _sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
-        if x + w + 6 > sw:
-            x = max(0, x - w - 12)
-        if y + h + 6 > _sh:
-            y = max(0, _sh - h - 6)
+        gap, flip = px(6), px(12)
+        if x + w + gap > sw:
+            x = max(0, x - w - flip)
+        if y + h + gap > _sh:
+            y = max(0, _sh - h - gap)
         win.geometry("+%d+%d" % (x, y))
         win.update_idletasks()    # 别用 update()：菜单还挂着 grab，泵消息会重入
         self.spawn_panel = win
+        # 全局换档通知：打开中的面板按创建时的 k 排版，档位一变就收起，下次按新档位重建
+        self._spawn_scale_hook = sc.register(lambda _s: self._close_spawn_panel())
         self._panel_t0 = time.time()
         self._panel_job = self.root.after(80, self._watch_spawn_panel)
         return win
@@ -1142,6 +1162,10 @@ class DeskPet:
     def _close_spawn_panel(self):
         win = getattr(self, "spawn_panel", None)
         self.spawn_panel = None
+        hook = getattr(self, "_spawn_scale_hook", None)
+        self._spawn_scale_hook = None
+        if hook is not None:
+            self.scale_api.unregister(hook)
         job = getattr(self, "_panel_job", None)
         self._panel_job = None
         if job is not None:
@@ -1160,26 +1184,30 @@ class DeskPet:
         """设置 → 老板键：看当前快捷键，点「修改」按一组新组合，保存落存档。"""
         self._close_hotkey_panel()
         self._close_spawn_panel()
+        sc = self.scale_api
+        px = sc.px
         cx, cy = cursor_pos()
-        x, y = int(cx + 14), int(cy + 14)
+        off = px(14)
+        x, y = int(cx + off), int(cy + off)
 
         win = tk.Toplevel(self.root)
         win.overrideredirect(True)
         win.attributes("-topmost", True)
-        win.configure(bg=MENU_BG, bd=1, relief="solid")
+        win.configure(bg=MENU_BG, bd=px(1), relief="solid")
 
         self._hk_tmp = dict(self.hotkey)
         self._hk_recording = False
 
         tk.Label(win, text="老板键（一键隐藏 / 显示）", bg=MENU_BG, anchor="w",
-                 font=("Microsoft YaHei UI", 9)).pack(fill="x", padx=10, pady=(8, 2))
+                 font=sc.font(9)).pack(fill="x", padx=px(10),
+                                            pady=(px(8), px(2)))
         key_lab = tk.Label(win, text=hotkey.pretty(self.hotkey), bg=MENU_BG,
-                           anchor="center", font=("Microsoft YaHei UI", 12, "bold"),
+                           anchor="center", font=sc.font(12, "bold"),
                            width=16)
-        key_lab.pack(fill="x", padx=10, pady=2)
+        key_lab.pack(fill="x", padx=px(10), pady=px(2))
         hint = tk.Label(win, text="", bg=MENU_BG, anchor="center",
-                        font=("Microsoft YaHei UI", 8), fg="#666")
-        hint.pack(fill="x", padx=10)
+                        font=sc.font(8), fg="#666")
+        hint.pack(fill="x", padx=px(10))
 
         def start_record():
             self._hk_recording = True
@@ -1208,10 +1236,10 @@ class DeskPet:
         win.bind("<Key>", on_key)
 
         bar = tk.Frame(win, bg=MENU_BG)
-        bar.pack(fill="x", padx=6, pady=(6, 6))
+        bar.pack(fill="x", padx=px(6), pady=px(6))
         tk.Button(bar, text="修改", relief="flat", bd=0, bg=MENU_BG,
-                  activebackground=MENU_HOVER, font=("Microsoft YaHei UI", 9),
-                  padx=4, command=start_record).pack(side="left")
+                  activebackground=MENU_HOVER, font=sc.font(9),
+                  padx=px(4), command=start_record).pack(side="left")
 
         def save():
             self.hotkey = hotkey.normalize(self._hk_tmp)
@@ -1219,27 +1247,34 @@ class DeskPet:
             self._close_hotkey_panel()
 
         tk.Button(bar, text="保存", relief="flat", bd=0, bg=MENU_BG,
-                  activebackground=MENU_HOVER, font=("Microsoft YaHei UI", 9),
-                  padx=4, command=save).pack(side="right")
+                  activebackground=MENU_HOVER, font=sc.font(9),
+                  padx=px(4), command=save).pack(side="right")
         tk.Button(bar, text="取消", relief="flat", bd=0, bg=MENU_BG,
-                  activebackground=MENU_HOVER, font=("Microsoft YaHei UI", 9),
-                  padx=4, command=self._close_hotkey_panel).pack(side="right", padx=4)
+                  activebackground=MENU_HOVER, font=sc.font(9),
+                  padx=px(4), command=self._close_hotkey_panel).pack(
+            side="right", padx=px(4))
         win.bind("<Escape>", lambda _e: self._close_hotkey_panel())
 
         win.update_idletasks()
         w, h = win.winfo_reqwidth(), win.winfo_reqheight()
         sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
-        if x + w + 6 > sw:
-            x = max(0, x - w - 12)
-        if y + h + 6 > sh:
-            y = max(0, sh - h - 6)
+        gap, flip = px(6), px(12)
+        if x + w + gap > sw:
+            x = max(0, x - w - flip)
+        if y + h + gap > sh:
+            y = max(0, sh - h - gap)
         win.geometry("+%d+%d" % (x, y))
         win.update_idletasks()
         self.hotkey_panel = win
+        self._hk_scale_hook = sc.register(lambda _s: self._close_hotkey_panel())
 
     def _close_hotkey_panel(self):
         win = getattr(self, "hotkey_panel", None)
         self.hotkey_panel = None
+        hook = getattr(self, "_hk_scale_hook", None)
+        self._hk_scale_hook = None
+        if hook is not None:
+            self.scale_api.unregister(hook)
         if win is not None:
             try:
                 win.destroy()
