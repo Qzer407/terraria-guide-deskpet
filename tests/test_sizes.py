@@ -4,7 +4,7 @@
 对照的是原版比例（角色帧高 56 游戏像素）：
     木弓 44 游戏像素（32x32 斜弓转正后的包围盒）
     木箭 32 游戏像素
-但 44 在芝麻档会顶到画布边，实际取 40，见 docs/原版数值对照.md。
+但 44 在小档会顶到画布边，实际取 40，见 docs/原版数值对照.md。
 """
 import sys
 
@@ -21,7 +21,7 @@ FRAME = pet_art.ATTACK_FRAME   # 射箭用的持弓帧
 # 档位现在是「世界缩放」，1.0 = 原版 100%；画布 = 64 游戏像素 × 缩放
 from deskpet.app import SIZES as PET_SIZES  # noqa: E402
 
-for scale in ("芝麻", "中", "大"):
+for scale in ("小", "中", "大"):
     zoom = PET_SIZES[scale] * UI
     size = int(pet_art.BASE * zoom)
     body_h = size * 0.875

@@ -39,12 +39,15 @@ check_true("app 的画布基准和 art 同源",
            "PET_BASE=%s art.BASE=%s" % (pet_a.PET_BASE, pet_art.BASE))
 
 # ---------- 2. 档位 = 世界缩放，1.0 就是原版 ----------
-check_true("最小档就是 1.0（原版密度）", pet_a.SIZES["芝麻"] == 1.0,
-           "芝麻=%s" % pet_a.SIZES["芝麻"])
-check_true("档位单调递增",
-           all(pet_a.SIZES[a] <= pet_a.SIZES[b]
-               for a, b in zip(("芝麻", "袖珍", "迷你", "小", "中"),
-                               ("袖珍", "迷你", "小", "中", "大"))),
+check_true("最小档就是 1.0（原版密度）", pet_a.SIZES["小"] == 1.0,
+           "小=%s" % pet_a.SIZES["小"])
+check_true("菜单只保留 小 / 中 / 大 三档且单调递增",
+           list(pet_a.SIZES.keys()) == ["小", "中", "大"]
+           and all(pet_a.SIZES[a] < pet_a.SIZES[b]
+                   for a, b in zip(("小", "中"), ("中", "大"))),
+           str(pet_a.SIZES))
+check_true("中/大沿用原来中等/大的倍率",
+           pet_a.SIZES["中"] == 3.75 and pet_a.SIZES["大"] == 4.95,
            str(pet_a.SIZES))
 
 # 原版档（1.0，不乘 DPI）：窗口就是 64x(64+26.667)，角色 56 像素高，一格 16 像素
@@ -71,14 +74,14 @@ check_true("1.0 档 1920 宽的屏放下 120 格",
            "%.1f 格" % (1920 / (og.TILE * og.k(1.0))))
 
 # ---------- 3. 各档的窗口 = 老公式（像素大小没变，只是换了尺子） ----------
-OLD = {"芝麻": 0.26, "袖珍": 0.42, "迷你": 0.56, "小": 0.72, "中": 1.0, "大": 1.32}
+OLD = {"小": 0.26, "中": 1.0, "大": 1.32}
 for name, old in OLD.items():
     zoom = pet_a.SIZES[name] * UI
     new_w = int(pet_a.PET_BASE * og.k(zoom))
     old_w = int(240 * old * UI)
-    # 芝麻从 0.975 校正到 1.0，允许 +3% 的差；其余档必须一模一样
-    tol = 3 if name == "芝麻" else 1
-    check_true("%s 档和老版本的窗口宽一致" % name, abs(new_w - old_w) <= tol,
+    # 小=原最小档（从 0.975 校正到 1.0，允许 +3% 的差）；中/大必须一模一样
+    tol = 3 if name == "小" else 1
+    check_true("%s 档和老对应档的窗口宽一致" % name, abs(new_w - old_w) <= tol,
                "新 %d / 旧 %d" % (new_w, old_w))
 
 info("密度", "1 格 = 16 游戏像素 = 16 x %.2f 桌面像素 @1.0 档（DPI %.2f）"

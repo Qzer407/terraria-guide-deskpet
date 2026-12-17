@@ -46,6 +46,7 @@ CASES = [
     ("角色外观面板", "test_character_creator.py"),
     ("逐帧像素比对", "test_pixel_align.py"),
     ("全局缩放接口", "test_scale_global.py"),
+    ("大小三档与自定义", "test_scale_options.py"),
 ]
 
 

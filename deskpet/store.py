@@ -30,6 +30,8 @@ def save(pet):
     data = {
         "x": int(pet.x), "y": int(pet.y),
         "scale_name": pet.scale_name,
+        "scale_custom": round(float(getattr(pet, "scale_custom", 1.0)), 2),
+        "scale_version": 2,
         "form": pet.form,
         "character": (pet.character.to_dict()
                       if getattr(pet, "character", None) is not None else None),

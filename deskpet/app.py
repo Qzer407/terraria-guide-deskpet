@@ -4,7 +4,7 @@
 功能：
   · 无边框、透明、置顶、可拖拽的窗口，桌面上只有角色本身
   · 自主散步、转身、缩成一团、打滚、跳跃、睡觉
-  · 三套配色、六档大小、跟随鼠标、开机自启
+  · 三套配色、三档大小 + 自定义系数、跟随鼠标、开机自启
   · 接管操控：A/D 移动 · 空格跳 · 左键朝鼠标射箭
   · 随机事件：蓝史莱姆上门，向导射箭还击
   · 饱食度 / 心情 / 亲密度随时间变化，自动存档
@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import ctypes
+import math
 import os
 import random
 import sys
@@ -65,9 +66,56 @@ CHOP_PAD_TOP = 10
 
 # 档位 = **世界缩放**：1.0 就是原版 100%（1 游戏像素 = 1 桌面像素，
 # 1920 宽的屏正好放 120 格，角色 56 桌面像素高）。
-# 以前的数值是「画布 240 基准」的缩放，乘 3.75 换成世界缩放，像素大小不变；
-# 芝麻从 0.975 校正到 1.0 = 原版密度。
-SIZES = {"芝麻": 1.0, "袖珍": 1.575, "迷你": 2.1, "小": 2.7, "中": 3.75, "大": 4.95}
+# 菜单只保留「小 / 中 / 大」三档：小=原最小(1.0)、中=原中等(3.75)、大=原大(4.95)；
+# 其余大小由「自定义」面板用同一套世界系数连续调整。
+SIZES = {"小": 1.0, "中": 3.75, "大": 4.95}
+CUSTOM_SCALE = "自定义"
+CUSTOM_SCALE_MIN = 0.5
+CUSTOM_SCALE_MAX = 8.0
+CUSTOM_SCALE_STEP = 0.1
+_LEGACY_NAMED_SIZES = {"芝麻": 1.0, "袖珍": 1.575, "迷你": 2.1,
+                       "小": 2.7, "中": 3.75, "大": 4.95}
+
+
+def clamp_custom_scale(value) -> float:
+    """自定义系数夹在可渲染范围内，并保留两位小数。"""
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        v = SIZES["小"]
+    if not math.isfinite(v):
+        v = SIZES["小"]
+    return round(max(CUSTOM_SCALE_MIN, min(CUSTOM_SCALE_MAX, v)), 2)
+
+
+def normalize_scale_state(state: dict):
+    """把老存档的档位名迁到「小 / 中 / 大 / 自定义」，返回 (name, custom)。"""
+    try:
+        version = int(state.get("scale_version", 1))
+    except (TypeError, ValueError):
+        version = 1
+    raw_name = state.get("scale_name")
+    custom_raw = state.get("scale_custom")
+    if raw_name is None:
+        name = "小"
+    elif version < 2:
+        name = raw_name
+        if name == "芝麻":
+            name = "小"
+        elif name in _LEGACY_NAMED_SIZES and name not in ("中", "大"):
+            custom_raw = _LEGACY_NAMED_SIZES[name]
+            name = CUSTOM_SCALE
+        elif name not in SIZES and name != CUSTOM_SCALE:
+            name = "小"
+    else:
+        name = raw_name
+    if name not in SIZES and name != CUSTOM_SCALE:
+        name = "小"
+    if custom_raw is None:
+        base = SIZES["小"] if name == CUSTOM_SCALE else SIZES.get(name, SIZES["小"])
+    else:
+        base = custom_raw
+    return name, clamp_custom_scale(base)
 
 # 随机场景的间隔不在这里了：看 `deskpet/scenes/__init__.py` 的 RULES
 # （每场戏带自己的 first / gap，加场景只改那张表）
@@ -171,8 +219,11 @@ class DeskPet:
         except Exception:
             pass
 
-        self.scale_name = state.get("scale_name", "芝麻")
-        self.zoom = SIZES.get(self.scale_name, 1.0) * self.ui
+        self.scale_name, self.scale_custom = normalize_scale_state(state)
+        state["scale_name"] = self.scale_name
+        state["scale_custom"] = self.scale_custom
+        state["scale_version"] = 2
+        self.zoom = self.scale_factor * self.ui
         # 全局缩放接口：所有可视化/面板统一从这里取 k、px、font，换档时 notify()
         self.scale_api = scaling.GlobalScale(self)
         # 睡姿 / Zzz 位置固定用代码默认值，不再提供现场微调入口
@@ -513,6 +564,7 @@ class DeskPet:
         # 「跳上窗口」才有目标可站
         self.perch_sys.fg_before_menu = foreground_window()
         self._close_spawn_panel()      # 右键重新开菜单时，旧的勾选面板先收掉
+        self._close_scale_panel()
         # 菜单往下、往右挪一点，张开时光标不会正好压在第一个菜单项上，
         # 免得“点一下想关掉菜单”反而选中了「配色」「大小」。
         try:
@@ -1045,6 +1097,7 @@ class DeskPet:
         外观照着菜单做（浅灰底、左对齐、紧凑行高）。
         """
         self._close_spawn_panel()
+        self._close_scale_panel()
         sc = self.scale_api
         off = sc.px(14)
         if x is None or y is None:
@@ -1179,11 +1232,136 @@ class DeskPet:
             except Exception:
                 pass
 
+    # ---------------- 自定义大小面板 ---------------- #
+    def open_scale_panel(self, x=None, y=None):
+        """大小 → 自定义：仿照随机生成面板的小面板，+/− 连续调系数且不关闭。"""
+        self._close_scale_panel()
+        self._close_spawn_panel()
+        self._close_hotkey_panel()
+        if self.scale_name != CUSTOM_SCALE:
+            actions.set_scale(self, CUSTOM_SCALE)
+        sc = self.scale_api
+        px = sc.px
+        if x is None or y is None:
+            cx, cy = win32.cursor_pos()
+            off = px(14)
+            x, y = cx + off, cy + off
+        x, y = int(x), int(y)
+
+        win = tk.Toplevel(self.root)
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.configure(bg=MENU_BG, bd=px(1), relief="solid")
+
+        tk.Label(win, text="自定义大小", bg=MENU_BG, anchor="w",
+                 font=sc.font(10)).pack(fill="x", padx=px(10),
+                                            pady=(px(8), px(2)))
+        row = tk.Frame(win, bg=MENU_BG)
+        row.pack(fill="x", padx=px(8), pady=px(2))
+        value_var = tk.StringVar(master=win, value="系数 %.2f" % self.scale_custom)
+        value_lab = tk.Label(row, textvariable=value_var, bg=MENU_BG,
+                             anchor="center", font=sc.font(12, "bold"),
+                             width=10)
+        value_lab.pack(side="left", fill="x", expand=True, padx=px(4))
+
+        def adjust(delta):
+            actions.step_custom_scale(self, delta)
+            value_var.set("系数 %.2f" % self.scale_custom)
+
+        minus = tk.Button(row, text="－", relief="flat", bd=0, bg=MENU_BG,
+                          activebackground=MENU_HOVER, font=sc.font(12, "bold"),
+                          padx=px(10), command=lambda: adjust(-CUSTOM_SCALE_STEP))
+        minus.pack(side="left")
+        plus = tk.Button(row, text="＋", relief="flat", bd=0, bg=MENU_BG,
+                         activebackground=MENU_HOVER, font=sc.font(12, "bold"),
+                         padx=px(10), command=lambda: adjust(CUSTOM_SCALE_STEP))
+        plus.pack(side="right")
+
+        tk.Frame(win, height=px(1), bg="#d6d6d6").pack(
+            fill="x", padx=px(6), pady=(px(4), px(2)))
+        bar = tk.Frame(win, bg=MENU_BG)
+        bar.pack(fill="x", padx=px(6), pady=(0, px(5)))
+        tk.Label(bar, text="每步 %.2f · %.1f–%.1f" % (
+            CUSTOM_SCALE_STEP, CUSTOM_SCALE_MIN, CUSTOM_SCALE_MAX),
+            bg=MENU_BG, fg="#666", font=sc.font(8)).pack(side="left", padx=px(2))
+        tk.Button(bar, text="关闭", relief="flat", bd=0, bg=MENU_BG,
+                  activebackground=MENU_HOVER, font=sc.font(9),
+                  padx=px(6), command=self._close_scale_panel).pack(side="right")
+        win.bind("<Escape>", lambda _e: self._close_scale_panel())
+
+        win.update_idletasks()
+        w, h = win.winfo_reqwidth(), win.winfo_reqheight()
+        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        gap, flip = px(6), px(12)
+        if x + w + gap > sw:
+            x = max(0, x - w - flip)
+        if y + h + gap > sh:
+            y = max(0, sh - h - gap)
+        win.geometry("+%d+%d" % (x, y))
+        win.update_idletasks()
+        self.scale_panel = win
+        # 刻意不注册 scale_api 换档通知：调 +/− 本身就会 notify，
+        # 注册了会导致点一下就关面板；点面板外面才收。
+        self._scale_panel_t0 = time.time()
+        self._scale_panel_job = self.root.after(80, self._watch_scale_panel)
+        return win
+
+    def popup_scale_panel(self):
+        """菜单里点「自定义」走这里：等菜单 unpost 后再开，避免 grab 里重入。"""
+        try:
+            x, y = win32.cursor_pos()
+        except Exception:
+            x = y = None
+        self.root.after(60, lambda: self.open_scale_panel(x, y))
+
+    def _watch_scale_panel(self):
+        win = getattr(self, "scale_panel", None)
+        if win is None:
+            return
+        try:
+            if not win.winfo_exists():
+                self.scale_panel = None
+                return
+        except Exception:
+            self.scale_panel = None
+            return
+        if time.time() - getattr(self, "_scale_panel_t0", 0.0) > 0.3:
+            state = ctypes.windll.user32.GetAsyncKeyState(0x01)
+            try:
+                x, y = win.winfo_rootx(), win.winfo_rooty()
+                rect = (x - 2, y - 2, x + win.winfo_width() + 2,
+                        y + win.winfo_height() + 2)
+            except Exception:
+                rect = None
+            if rect and (state & 0x8000 or state & 0x0001):
+                cx, cy = win32.cursor_pos()
+                if not (rect[0] <= cx <= rect[2] and rect[1] <= cy <= rect[3]):
+                    self._close_scale_panel()
+                    return
+        self._scale_panel_job = self.root.after(50, self._watch_scale_panel)
+
+    def _close_scale_panel(self):
+        win = getattr(self, "scale_panel", None)
+        self.scale_panel = None
+        job = getattr(self, "_scale_panel_job", None)
+        self._scale_panel_job = None
+        if job is not None:
+            try:
+                self.root.after_cancel(job)
+            except Exception:
+                pass
+        if win is not None:
+            try:
+                win.destroy()
+            except Exception:
+                pass
+
     # ---------------- 老板键面板 ---------------- #
     def popup_hotkey_panel(self):
         """设置 → 老板键：看当前快捷键，点「修改」按一组新组合，保存落存档。"""
         self._close_hotkey_panel()
         self._close_spawn_panel()
+        self._close_scale_panel()
         sc = self.scale_api
         px = sc.px
         cx, cy = cursor_pos()
@@ -1598,8 +1776,21 @@ class DeskPet:
             pass
         # 贴图在 _tick 末尾统一重画（这里不重复 draw，免得一帧烘两遍）
 
+    @property
+    def scale_factor(self) -> float:
+        """当前档位倍率（不含 DPI）：三档取 SIZES，自定义取 scale_custom。"""
+        if self.scale_name == CUSTOM_SCALE:
+            return float(self.scale_custom)
+        return float(SIZES.get(self.scale_name, SIZES["小"]))
+
     def set_scale(self, name):
         actions.set_scale(self, name)
+
+    def set_custom_scale(self, value):
+        return actions.set_custom_scale(self, value)
+
+    def step_custom_scale(self, delta):
+        return actions.step_custom_scale(self, delta)
 
     def _toggle_follow(self):
         actions.toggle_follow(self)
@@ -1622,6 +1813,10 @@ class DeskPet:
     PET_BASE = PET_BASE
     HEADROOM = HEADROOM
     SIZES = SIZES
+    CUSTOM_SCALE = CUSTOM_SCALE
+    CUSTOM_SCALE_MIN = CUSTOM_SCALE_MIN
+    CUSTOM_SCALE_MAX = CUSTOM_SCALE_MAX
+    CUSTOM_SCALE_STEP = CUSTOM_SCALE_STEP
     # 「事件 → 随机生成」的清单也挂一份：菜单模块只拿到 pet，不 import 本模块
     SPAWN_KINDS = SPAWN_KINDS
     SPAWN_LABELS = SPAWN_LABELS

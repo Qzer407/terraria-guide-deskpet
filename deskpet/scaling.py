@@ -6,7 +6,7 @@
 
     sc = pet.scale_api           # 或 scaling.of(pet)
     sc.k                         # 世界系数 = 档位倍率 × 系统 DPI（1 游戏像素 -> 桌面像素）
-    sc.factor                    # 仅档位倍率（芝麻 1.0 … 大 4.95）
+    sc.factor                    # 仅档位倍率（小 1.0 / 中 3.75 / 大 4.95 或自定义系数）
     sc.px(14)                    # 14 基准像素 -> 按 k 换算后的整数桌面像素
     sc.pxf(14.0)                 # 同上，返回 float（坐标偏移用）
     sc.font(9, "bold")           # Tk 字体（正磅值已随系统 DPI，只乘档位倍率）
@@ -44,7 +44,15 @@ class GlobalScale:
 
     @property
     def factor(self) -> float:
-        """用户档位倍率（不含 DPI）：芝麻 1.0 … 大 4.95。"""
+        """用户档位倍率（不含 DPI）：小 1.0 / 中 3.75 / 大 4.95 或自定义系数。"""
+        getter = getattr(self.pet, "scale_factor", None)
+        if getter is not None:
+            try:
+                return float(getter() if callable(getter) else getter)
+            except Exception:
+                pass
+        if getattr(self.pet, "scale_name", "") == "自定义":
+            return float(getattr(self.pet, "scale_custom", 1.0))
         return float(self.pet.SIZES.get(self.pet.scale_name, 1.0))
 
     @property

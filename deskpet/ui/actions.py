@@ -216,10 +216,21 @@ def switch_form(pet, key: str, announce: bool = True):
 # --------------------------------------------------------------------------- #
 # 窗口与设置
 # --------------------------------------------------------------------------- #
-def set_scale(pet, name):
+def _normalize_scale_name(pet, name):
+    custom = getattr(pet, "CUSTOM_SCALE", "自定义")
+    if name == custom:
+        return custom
+    if name == "芝麻":          # 老名字兼容：原最小档就是现在的「小」
+        return "小"
+    if name in pet.SIZES:
+        return name
+    return "小"
+
+
+def _apply_scale(pet, name):
     old_w, old_h = pet._win_size()
     pet.scale_name = name
-    pet.zoom = pet.SIZES.get(name, 1.0) * pet.ui
+    pet.zoom = pet.scale_factor * pet.ui
     pet.clips.clear()
     pet.battle.stop()
     # 换档广播：打开中的面板等已登记对象通过全局缩放接口收到通知并重建/收起
@@ -235,7 +246,46 @@ def set_scale(pet, name):
     pet.y = min(pet.y, pet.ground - h)
     pet._place()
     pet.state["scale_name"] = name
+    pet.state["scale_custom"] = round(float(getattr(pet, "scale_custom", 1.0)), 2)
+    pet.state["scale_version"] = 2
+    var = getattr(pet, "size_var", None)
+    if var is not None:
+        try:
+            var.set(name)
+        except Exception:
+            pass
     pet._prebake()
+    try:
+        store.save(pet)
+    except Exception:
+        pass
+
+
+def set_scale(pet, name):
+    _apply_scale(pet, _normalize_scale_name(pet, name))
+
+
+def set_custom_scale(pet, value):
+    """自定义系数：夹到可渲染范围，实时按世界系数缩放并保存。"""
+    lo = float(getattr(pet, "CUSTOM_SCALE_MIN", 0.5))
+    hi = float(getattr(pet, "CUSTOM_SCALE_MAX", 8.0))
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        v = float(getattr(pet, "scale_custom", 1.0))
+    if v != v:
+        v = 1.0
+    v = round(max(lo, min(hi, v)), 2)
+    pet.scale_custom = v
+    _apply_scale(pet, getattr(pet, "CUSTOM_SCALE", "自定义"))
+    return v
+
+
+def step_custom_scale(pet, delta):
+    custom = getattr(pet, "CUSTOM_SCALE", "自定义")
+    base = (pet.scale_custom if getattr(pet, "scale_name", "") == custom
+            else pet.scale_factor)
+    return set_custom_scale(pet, base + float(delta))
 
 
 def toggle_follow(pet):
@@ -315,7 +365,7 @@ def about(pet):
         "玩家是默认皮肤，另有霜色 / 赤岩和 assets/skins 自定义皮肤。\n"
         "右键点它有菜单；左键单击招手，按住可以把它拎起来，松手会往下掉。\n"
         "菜单里勾「接管」后：A/D 左右跑、空格跳、左键朝鼠标射箭。\n"
-        "大小有 6 档：芝麻 / 袖珍 / 迷你 / 小 / 中 / 大。\n"
+        "大小有 小 / 中 / 大 三档，另有自定义系数面板。\n"
         "偶尔会有史莱姆从屏幕边上跳过来找它打架，它会抬手射箭还击；\n"
         "打赢了掉铜币，它会自己走过去捡。\n"
         "偶尔还会遇到一个哭哭啼啼的迷失女孩，一靠近就变形成宁芙扑上来，\n"

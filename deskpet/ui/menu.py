@@ -102,11 +102,16 @@ def build_menu(pet):
     sky.add_command(label="雨天", command=lambda: pet.rain_now(50.0))
 
     # ---------- 大小 ----------
+    # 只保留 小 / 中 / 大 三档；自定义走小面板 +/− 连续调整（点按钮不关面板）
     size = _sub(pet, "大小")
     pet.size_var = tk.StringVar(value=pet.scale_name)
     for name in pet.SIZES:
         size.add_radiobutton(label=name, value=name, variable=pet.size_var,
                              command=lambda n=name: pet.set_scale(n))
+    size.add_separator()
+    size.add_radiobutton(label="自定义", value="自定义",
+                         variable=pet.size_var,
+                         command=pet.popup_scale_panel)
 
     # ---------- 设置 ----------
     cfg = _sub(pet, "设置")

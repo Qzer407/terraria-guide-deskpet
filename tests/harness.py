@@ -36,7 +36,7 @@ main.enable_dpi_awareness()
 
 # 测试用的一份干净存档：位置摆在屏幕中间偏左，免得贴边被夹
 FAKE_STATE = {
-    "x": 600, "y": 600, "scale_name": "芝麻", "form": "ash",
+    "x": 600, "y": 600, "scale_name": "小", "scale_version": 2, "form": "ash",
     "follow": False, "topmost": False,
     "hunger": 80.0, "mood": 82.0, "intimacy": 0.0,
     "battle_on": False, "event_on": False, "coins": 0,

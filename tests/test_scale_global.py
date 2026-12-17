@@ -127,7 +127,7 @@ def main():
     check_true("桌宠挂载全局缩放接口",
                isinstance(api, scaling.GlobalScale) and scaling.of(p) is api)
     check_true("接口 k 与旧 pet.k 同源", abs(api.k - p.k) < 1e-9)
-    check_true("芝麻档基准 px/font",
+    check_true("小档基准 px/font",
                api.px(14) == 14 and api.font(9) == ("Microsoft YaHei UI", 9))
 
     # 换档监听接口：登记 / 广播 / 注销
@@ -150,14 +150,14 @@ def main():
     hk_small = _hotkey_metrics(p)
     p._close_hotkey_panel()
     spawn_small = _spawn_metrics(p)
-    check_true("芝麻档气泡缩放=1.0",
+    check_true("小档气泡缩放=1.0",
                abs(tip_small_scale - 1.0) < 1e-6,
                "scale=%.3f" % tip_small_scale)
 
     # ---- 换到「大」档 ----
     actions.set_scale(p, "大")
     big_k = p.k
-    info("缩放", "芝麻 k=%.2f → 大 k=%.2f" % (small_k, big_k))
+    info("缩放", "小 k=%.2f → 大 k=%.2f" % (small_k, big_k))
     check_true("换档后接口 k 乘以档位倍率",
                abs(big_k / small_k - p.SIZES["大"]) < 1e-6,
                "k=%.3f" % big_k)
@@ -214,15 +214,15 @@ def main():
     p.popup_hotkey_panel()
     win = p.hotkey_panel
     check_true("老板键面板已打开", p.hotkey_panel is win)
-    actions.set_scale(p, "迷你")
+    actions.set_scale(p, "中")
     check_true("换档通知会收起旧缩放面板", p.hotkey_panel is None)
     p.popup_hotkey_panel()
-    mini_w = p.hotkey_panel.winfo_reqwidth()
+    mid_w = p.hotkey_panel.winfo_reqwidth()
     p._close_hotkey_panel()
     check_true("重新打开按新档位排版",
-               hk_small[0] < mini_w < hk_big[0],
-               "芝麻 %d / 迷你 %d / 大 %d" % (
-                   hk_small[0], mini_w, hk_big[0]))
+               hk_small[0] < mid_w < hk_big[0],
+               "小 %d / 中 %d / 大 %d" % (
+                   hk_small[0], mid_w, hk_big[0]))
 
     close(p)
     return finish()
