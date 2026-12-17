@@ -69,8 +69,10 @@ class TerrariaMenu:
         self._open_menus: list[TerrariaMenu] = []
         self._poll_job = None
         self._opened_at = 0.0
-        self._ind_col = 0
-        self._arrow_col = 0
+        self._toggle_w = 0
+        self._arrow_w = 0
+        self._right_col = 0
+        self._row_x = 0
         self._pad_x = 0
 
     # ---------------- tk.Menu 兼容 API ---------------- #
@@ -166,9 +168,15 @@ class TerrariaMenu:
         has_ind = any(e["type"] in ("checkbutton", "radiobutton")
                       for e in self.entries)
         has_cascade = any(e["type"] == "cascade" for e in self.entries)
-        ind_col = sc(24) if has_ind else 0
-        arrow_col = sc(22) if has_cascade else 0
-        pad_x = sc(12)
+        toggle_w = sc(14) if has_ind else 0
+        arrow = (theme.scaled_texture("icon_next.png", ui)
+                 if has_cascade else None)
+        arrow_w = arrow.width if arrow is not None else 0
+        # 原版 UIKeybindingToggleListItem：行底条从 X 铺满整行；文字 X+8；
+        # 开关贴图 X = 行右 - 14 - 10（最右侧），完全不是现在的左侧图标列。
+        row_x = sc(4)
+        right_col = sc(10) + max(toggle_w, arrow_w)
+        pad_x = sc(12)  # row_x + 8
         row_h = sc(30)
         sep_h = sc(9)
         top_pad = sc(6)
@@ -179,8 +187,7 @@ class TerrariaMenu:
             if e["type"] == "separator":
                 continue
             max_label = max(max_label, int(lab_font.measure(e.get("label", ""))))
-        content_w = (pad_x + ind_col + max_label + sc(12)
-                     + arrow_col + pad_x)
+        content_w = pad_x + max_label + sc(6) + right_col + row_x
         W = max(min_w, content_w)
         layout, by_idx = [], {}
         y = top_pad
@@ -200,8 +207,10 @@ class TerrariaMenu:
         self._layout_by_idx = by_idx
         self._width = W
         self._height = H
-        self._ind_col = ind_col
-        self._arrow_col = arrow_col
+        self._toggle_w = toggle_w
+        self._arrow_w = arrow_w
+        self._right_col = right_col
+        self._row_x = row_x
         self._pad_x = pad_x
         return W, H
 
@@ -241,28 +250,20 @@ class TerrariaMenu:
                 continue
             entry = row["entry"]
             hovered = row["idx"] == hover_idx
-            if hovered:
-                hov = theme.make_panel(
-                    row_w, max(sc(8), rh - sc(2)),
-                    bg_rgb=theme.BTN_HOVER_RGB, bg_alpha=theme.BTN_HOVER_ALPHA,
-                    border=True, border_rgb=theme.GOLD_RGB, s=ui)
-                _paste(out, hov, row_x, top + sc(1))
+            # 原版设置行底条：常态 _color*180/255，悬停 _color 完整亮度
+            strip = theme.settings_row(row_w, rh, hovered, s=ui)
+            _paste(out, strip, row_x, top)
             cy = top + rh // 2
-            if entry["type"] == "checkbutton":
-                on = self._entry_on(entry)
+            right_edge = W - row_x - sc(10)
+            if entry["type"] in ("checkbutton", "radiobutton"):
+                on = (self._entry_on(entry) if entry["type"] == "checkbutton"
+                      else self._selected(entry))
                 img = theme.toggle_image(on, ui, hover=hovered)
-                ix = sc(10) + max(0, (self._ind_col - img.width) // 2)
-                _paste(out, img, ix, cy - img.height // 2)
-            elif entry["type"] == "radiobutton":
-                on = self._selected(entry)
-                img = theme.radio_image(on, ui, hover=hovered)
-                ix = sc(10) + max(0, (self._ind_col - img.width) // 2)
-                _paste(out, img, ix, cy - img.height // 2)
+                _paste(out, img, right_edge - img.width, cy - img.height // 2)
             elif entry["type"] == "cascade":
                 arrow = theme.scaled_texture("icon_next.png", ui)
-                ax = W - sc(10) - self._arrow_col + max(
-                    0, (self._arrow_col - arrow.width) // 2)
-                _paste(out, arrow, ax, cy - arrow.height // 2)
+                _paste(out, arrow, right_edge - arrow.width,
+                       cy - arrow.height // 2)
         return out
 
     def _redraw(self):
@@ -280,15 +281,16 @@ class TerrariaMenu:
         ui = self.ui
         sc = lambda v: theme.sc(ui, v)
         lab_font = self._font(14)
-        tx = sc(10) + (self._ind_col if self._ind_col else sc(2))
+        tx = sc(12)  # 原版：row.X + 8（row.X 距菜单左缘 4）
         for row in self._layout:
             if row["type"] == "separator":
                 continue
             entry = row["entry"]
             cy = row["top"] + row["h"] // 2
-            # 原版 UIToggleLabel：文字颜色只跟悬停走（悬停金黄、常态白），
-            # 选中态只由 Settings_Toggle 实心/空心帧表示。
-            fill = "#ffe745" if row["idx"] == self._hover else "#f4f4f4"
+            # 原版 UIKeybindingToggleListItem：常态 Color.Silver，悬停 Color.White；
+            # 选中态只由右侧 Settings_Toggle 实心/空心帧表示，不再用金黄文字。
+            fill = (theme.WHITE_HEX if row["idx"] == self._hover
+                    else theme.SILVER_HEX)
             theme.canvas_text(canvas, tx, cy, entry.get("label", ""),
                               lab_font, fill=fill, anchor="w",
                               thickness=max(1, sc(1)))

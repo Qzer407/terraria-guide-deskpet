@@ -206,19 +206,19 @@ class SpawnPanel(_TerrariaPanel):
         sep = theme.make_separator(W - sc(20), s=ui)
         _paste(bg, sep, sc(10), sc(38) - sep.height // 2)
 
+        row_x = sc(4)
+        row_w = W - 2 * row_x
+        right_edge = W - row_x - sc(10)
         for i, (kind, label) in enumerate(self.pet.SPAWN_KINDS):
             y = sc(44) + i * sc(30)
             var = self._vars.get(kind)
             on = bool(var.get()) if var is not None else False
             hovered = self._hover == ("row", kind)
-            if hovered:
-                hov = theme.make_panel(
-                    W - 2 * sc(5), sc(28), bg_rgb=theme.BTN_HOVER_RGB,
-                    bg_alpha=theme.BTN_HOVER_ALPHA, border=True,
-                    border_rgb=theme.GOLD_RGB, s=ui)
-                _paste(bg, hov, sc(5), y + sc(1))
+            # 原版 UIKeybindingToggleListItem：文字在左 X+8，开关在最右
+            strip = theme.settings_row(row_w, sc(30), hovered, s=ui)
+            _paste(bg, strip, row_x, y)
             icon = theme.toggle_image(on, ui, hover=hovered)
-            _paste(bg, icon, sc(14) + max(0, (sc(24) - icon.width) // 2),
+            _paste(bg, icon, right_edge - icon.width,
                    y + (sc(30) - icon.height) // 2)
 
         _paste(bg, sep, sc(10), sc(168) - sep.height // 2)
@@ -239,10 +239,11 @@ class SpawnPanel(_TerrariaPanel):
                           fill="#f4f4f4", anchor="w", thickness=max(1, sc(1)))
         for i, (kind, label) in enumerate(self.pet.SPAWN_KINDS):
             y = sc(44) + i * sc(30) + sc(15)
-            # 原版 UIToggleLabel：悬停文字金黄，选中态只由开关图标表示
-            fill = ("#ffe745" if self._hover == ("row", kind)
-                    else "#f4f4f4")
-            theme.canvas_text(canvas, sc(42), y, label, row_font,
+            # 原版 UIKeybindingToggleListItem：常态 Silver，悬停 White；
+            # 选中态只由右侧开关图标实心/空心表示。
+            fill = (theme.WHITE_HEX if self._hover == ("row", kind)
+                    else theme.SILVER_HEX)
+            theme.canvas_text(canvas, sc(12), y, label, row_font,
                               fill=fill, anchor="w",
                               thickness=max(1, sc(1)))
         for text, x, w in (("全选", 12, 62), ("全不选", 80, 74),

@@ -26,6 +26,7 @@ def main():
         "inner_panel_background.png": (24, 27),
         "settings_inputs_border.png": (66, 32),
         "settings_toggle.png": (30, 14),
+        "settings_panel.png": (8, 30),
     }
     ok_files, ok_size = True, True
     for name, size in expected.items():
@@ -58,6 +59,12 @@ def main():
                == theme.toggle_image(True, 1.0, hover=True).tobytes()
                and t1.getpixel((7, 7))[0] >= 240)
     check_true("没有全局 PhotoImage 列表", not hasattr(theme, "_PHOTO_REFS"))
+    row_n = theme.settings_row(120, 30, False, s=1.0)
+    row_h = theme.settings_row(120, 30, True, s=1.0)
+    check_true("设置行底条 8x30→目标尺寸，悬停比常态亮",
+               row_n.size == (120, 30) and row_h.size == (120, 30)
+               and sum(row_h.getpixel((60, 15))[:3])
+               > sum(row_n.getpixel((60, 15))[:3]))
 
     from tkinter import font as tkfont
     root = None
@@ -104,9 +111,9 @@ def main():
             for i in p.menu._canvas.find_all()
             if p.menu._canvas.type(i) == "text"
             and p.menu._canvas.itemcget(i, "fill") != "#000000"}
-        check_true("菜单文字颜色跟悬停走（悬停金黄/其余白色）",
-                   menu_fills.get("状态") == "#ffe745"
-                   and menu_fills.get("皮肤") == "#f4f4f4",
+        check_true("菜单文字颜色跟原版设置行（悬停 White / 其余 Silver）",
+                   menu_fills.get("状态") == "#ffffff"
+                   and menu_fills.get("皮肤") == "#c0c0c0",
                    str(menu_fills))
         _old_cursor = win32.cursor_pos
         try:
@@ -118,6 +125,21 @@ def main():
         check_true("悬停不污染菜单底图缓存",
                    theme.make_panel(p.menu._width,
                                     p.menu._height).tobytes() == menu_base)
+        # 原版 UIKeybindingToggleListItem 布局：文字在左、开关贴图在最右侧
+        from tkinter import BooleanVar as _BV
+        v_side = _BV(master=root, value=True)
+        m_side = TerrariaMenu(root, owner=p)
+        m_side.add_checkbutton(label="测试开关", variable=v_side)
+        m_side._compute_layout()
+        bg_side = m_side._render_background(None)
+        cy_side = m_side._layout[0]["top"] + m_side._layout[0]["h"] // 2
+        cx_right = m_side._width - m_side._row_x - 10 - 7
+        px_right = bg_side.getpixel((cx_right, cy_side))
+        px_left = bg_side.getpixel((17, cy_side))
+        check_true("勾选图标在行最右侧（选中实心白），左侧不再是图标列",
+                   px_right[3] > 200 and sum(px_right[:3]) > 650
+                   and sum(px_left[:3]) < 300,
+                   "right=%s left=%s" % (px_right, px_left))
         # 勾选 / 命令调度：独立菜单，不碰桌宠状态
         from tkinter import BooleanVar
         v = BooleanVar(master=root, value=False)
@@ -145,8 +167,8 @@ def main():
                      for i in sp._canvas.find_all()
                      if sp._canvas.type(i) == "text"
                      and sp._canvas.itemcget(i, "fill") != "#000000"}
-        check_true("随机生成：选中项未悬停时文字保持白色",
-                   all(v == "#f4f4f4" for k, v in sp_fills0.items()
+        check_true("随机生成：常态文字为原版 Silver",
+                   all(v == "#c0c0c0" for k, v in sp_fills0.items()
                        if k in ("史莱姆", "僵尸", "迷失女孩", "兔子")),
                    str(sp_fills0))
         r0 = sp._rects[0]
@@ -160,9 +182,9 @@ def main():
                      for i in sp._canvas.find_all()
                      if sp._canvas.type(i) == "text"
                      and sp._canvas.itemcget(i, "fill") != "#000000"}
-        check_true("随机生成：悬停项文字变金黄、选中项仍白色",
-                   sp_fills1.get("史莱姆") == "#ffe745"
-                   and sp_fills1.get("兔子") == "#f4f4f4",
+        check_true("随机生成：悬停项文字 White、其余 Silver",
+                   sp_fills1.get("史莱姆") == "#ffffff"
+                   and sp_fills1.get("兔子") == "#c0c0c0",
                    str(sp_fills1))
         sp._on_leave(None)
         pump(p, 0.06)

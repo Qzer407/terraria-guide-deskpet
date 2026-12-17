@@ -29,6 +29,10 @@ BTN_HOVER_ALPHA = 255
 GOLD_RGB = (255, 231, 69)
 TEXT_RGB = (244, 244, 244)
 MUTED_RGB = (184, 192, 214)
+# 原版 UIKeybindingToggleListItem / UIToggleImage 文字色：常态 Silver，悬停 White
+SILVER_RGB = (192, 192, 192)
+SILVER_HEX = "#c0c0c0"
+WHITE_HEX = "#ffffff"
 BORDER_RGB = (0, 0, 0)
 SEPARATOR_RGB = (81, 83, 149)
 SEPARATOR_ALPHA = 229
@@ -42,6 +46,7 @@ _SPLICED_CACHE: dict = {}
 _TINT_CACHE: dict = {}
 _SEPARATOR_CACHE: dict = {}
 _TOGGLE_CACHE: dict = {}
+_SETTINGS_ROW_CACHE: dict = {}
 
 
 def sc(ui, v: float) -> int:
@@ -279,6 +284,32 @@ def toggle_image(on: bool, ui, hover: bool = True) -> Image.Image:
 def radio_image(on: bool, ui, hover: bool = True) -> Image.Image:
     """单选同样用原版 Settings_Toggle 两帧：未选空心、已选实心。"""
     return toggle_image(on, ui, hover=hover)
+
+
+def settings_row(w: int, h: int, hover: bool = False, s: float = 1.0) -> Image.Image:
+    """原版设置行底条 Utils.DrawSettingsPanel + Settings_Panel.png。
+
+    UIKeybindingToggleListItem.DrawSelf：
+      _color = 面板底色 (33,43,79)*0.8f = (26,34,63,204)；
+      未悬停再 MultiplyRGBA(180,180,180)（RGB 与 A 都 *180/255）；
+      悬停用完整 _color。
+    Settings_Panel.png 8×30，九宫格 2px 边框、中间水平拉伸。
+    """
+    key = (int(w), int(h), bool(hover), round(float(s or 1.0), 4))
+    got = _SETTINGS_ROW_CACHE.get(key)
+    if got is not None:
+        return got
+    if hover:
+        rgb = PANEL_BG_RGB
+        alpha = 204
+    else:
+        rgb = tuple(int(c * 180 / 255) for c in PANEL_BG_RGB)
+        alpha = int(204 * 180 / 255)
+    out = make_spliced("settings_panel.png", w, h, 2, rgb, alpha, s=s)
+    if len(_SETTINGS_ROW_CACHE) > 400:
+        _SETTINGS_ROW_CACHE.clear()
+    _SETTINGS_ROW_CACHE[key] = out
+    return out
 
 
 def button_bg(w: int, h: int, hover: bool = False, s: float = 1.0) -> Image.Image:
