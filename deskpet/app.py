@@ -20,7 +20,6 @@ import random
 import sys
 import time
 import tkinter as tk
-from tkinter import messagebox
 
 from PIL import ImageFont
 
@@ -43,7 +42,9 @@ from deskpet.scenes import fishing as fishing_scene
 from deskpet.scenes import grave as grave_scene
 from deskpet.scenes import mining as mining_scene
 from deskpet.scenes import nymph, slime as battle, tree as chop_scene
-from deskpet.ui import actions, menu
+from deskpet.ui import actions, menu, terraria_widgets
+from deskpet.ui import terraria_theme as ui_theme
+from deskpet.ui.terraria_dialogs import show_dialog
 from deskpet.win32 import (KEY, cursor_pos, enable_dpi_awareness,
                            foreground_window, make_noactivate, single_instance,
                            virtual_screen, window_rect, work_area)
@@ -127,9 +128,6 @@ def normalize_scale_state(state: dict):
 SPAWN_KINDS = (("slime", "史莱姆"), ("zombie", "僵尸"),
                ("lost_girl", "迷失女孩"), ("bunny", "兔子"))
 SPAWN_LABELS = dict(SPAWN_KINDS)
-# 「随机生成」勾选面板的配色：照 Windows 菜单的浅灰底 + 悬停蓝
-MENU_BG = "#f2f2f2"
-MENU_HOVER = "#e5f1fb"
 
 # 跟随鼠标时的步态门限（屏幕像素）：太远就跑，够近了走回去，中间留迟滞
 FOLLOW_RUN_GAP = 300.0
@@ -1023,10 +1021,10 @@ class DeskPet:
         """菜单入口：站不上去要说清原因，不然看着就是「没反应」。"""
         self.wake("动作")        # 动作排在睡觉前面：睡着点「上窗」也先起来
         if self.event.active:
-            messagebox.showinfo("上窗", "先把眼前这位处理完再说。")
+            show_dialog(self, "上窗", "先把眼前这位处理完再说。")
             return
         if not self.perch_sys.perch_on_window():
-            messagebox.showinfo("上窗", self.perch_sys.reason or "没找到能站的窗口。")
+            show_dialog(self, "上窗", self.perch_sys.reason or "没找到能站的窗口。")
 
     # ---------------- 天气 ---------------- #
     def rain_now(self, seconds=50.0):
@@ -1148,6 +1146,12 @@ class DeskPet:
                 var.set(kind in self.spawn_pool)
             except Exception:
                 pass
+        panel = getattr(self, "spawn_panel", None)
+        if panel is not None and hasattr(panel, "redraw"):
+            try:
+                panel.redraw()
+            except Exception:
+                pass
 
     def _ensure_pool_vars(self):
         self.pool_vars = getattr(self, "pool_vars", {})
@@ -1190,45 +1194,12 @@ class DeskPet:
             cx, cy = win32.cursor_pos()
             x, y = cx + off, cy + off
         x, y = int(x), int(y)
-
-        win = tk.Toplevel(self.root)
-        win.overrideredirect(True)
-        win.attributes("-topmost", True)
-        win.configure(bg=MENU_BG, bd=px(1), relief="solid")
-
-        vars_map = self._ensure_pool_vars()
-        for i, (kind, label) in enumerate(self.SPAWN_KINDS):
-            var = vars_map[kind]
-            tk.Checkbutton(win, text=label, variable=var, anchor="w", bg=MENU_BG,
-                           activebackground=MENU_HOVER, selectcolor="#ffffff",
-                           relief="flat", bd=0, highlightthickness=0,
-                           font=self._panel_font(10), padx=px(8),
-                           command=lambda k=kind: self.toggle_spawn(k)).pack(
-                fill="x", padx=px(2), pady=(px(6), 0) if i == 0 else 0)
-
-        tk.Frame(win, height=px(1), bg="#d6d6d6").pack(
-            fill="x", padx=px(6), pady=(px(4), px(2)))
-        bar = tk.Frame(win, bg=MENU_BG)
-        bar.pack(fill="x", padx=px(6), pady=(0, px(5)))
-        for text, on in (("全选", True), ("全不选", False)):
-            tk.Button(bar, text=text, relief="flat", bd=0, bg=MENU_BG,
-                      activebackground=MENU_HOVER, font=self._panel_font(9),
-                      padx=px(6), command=lambda v=on: self._all_spawn(v)).pack(side="left")
-        # 点面板外面会自动收（见 _watch_spawn_panel），这里再给一个明确的关闭方式
-        tk.Button(bar, text="关闭", relief="flat", bd=0, bg=MENU_BG,
-                  activebackground=MENU_HOVER, font=self._panel_font(9),
-                  padx=px(6), command=self._close_spawn_panel).pack(side="right")
-        win.bind("<Escape>", lambda _e: self._close_spawn_panel())
-
-        win.update_idletasks()
-        # 贴着菜单右侧开；在光标所在显示器工作区内夹取/翻边
-        w, h = win.winfo_reqwidth(), win.winfo_reqheight()
-        gap, flip = px(6), px(12)
-        x, y = self._place_popup(x, y, w, h, gap, flip)
-        win.geometry("+%d+%d" % (x, y))
-        win.update_idletasks()    # 别用 update()：菜单还挂着 grab，泵消息会重入
+        # 原版素材小面板：先按固定逻辑尺寸（只乘系统 DPI）算好落点，再建窗口
+        w = ui_theme.sc(self.ui, terraria_widgets.SpawnPanel.LOGICAL_W)
+        h = ui_theme.sc(self.ui, terraria_widgets.SpawnPanel.LOGICAL_H)
+        x, y = self._place_popup(x, y, w, h, px(6), px(12))
+        win = terraria_widgets.SpawnPanel(self, x, y)
         self.spawn_panel = win
-        self.boss_api.register_window(win)
         # 面板尺寸固定（只跟系统 DPI），换档不需要重建/收起面板
         self._panel_t0 = timebase.now()
         self._panel_job = self.root.after(80, self._watch_spawn_panel)
@@ -1334,58 +1305,12 @@ class DeskPet:
             off = px(14)
             x, y = cx + off, cy + off
         x, y = int(x), int(y)
-
-        win = tk.Toplevel(self.root)
-        win.overrideredirect(True)
-        win.attributes("-topmost", True)
-        win.configure(bg=MENU_BG, bd=px(1), relief="solid")
-
-        tk.Label(win, text="自定义大小", bg=MENU_BG, anchor="w",
-                 font=self._panel_font(10)).pack(fill="x", padx=px(10),
-                                                  pady=(px(8), px(2)))
-        row = tk.Frame(win, bg=MENU_BG)
-        row.pack(fill="x", padx=px(8), pady=px(2))
-        value_var = tk.StringVar(master=win, value="系数 %.2f" % self.scale_custom)
-        value_lab = tk.Label(row, textvariable=value_var, bg=MENU_BG,
-                             anchor="center", font=self._panel_font(12, "bold"),
-                             width=10)
-        value_lab.pack(side="left", fill="x", expand=True, padx=px(4))
-
-        def adjust(delta):
-            actions.step_custom_scale(self, delta)
-            value_var.set("系数 %.2f" % self.scale_custom)
-
-        minus = tk.Button(row, text="－", relief="flat", bd=0, bg=MENU_BG,
-                          activebackground=MENU_HOVER,
-                          font=self._panel_font(12, "bold"),
-                          padx=px(10), command=lambda: adjust(-CUSTOM_SCALE_STEP))
-        minus.pack(side="left")
-        plus = tk.Button(row, text="＋", relief="flat", bd=0, bg=MENU_BG,
-                         activebackground=MENU_HOVER,
-                         font=self._panel_font(12, "bold"),
-                         padx=px(10), command=lambda: adjust(CUSTOM_SCALE_STEP))
-        plus.pack(side="right")
-
-        tk.Frame(win, height=px(1), bg="#d6d6d6").pack(
-            fill="x", padx=px(6), pady=(px(4), px(2)))
-        bar = tk.Frame(win, bg=MENU_BG)
-        bar.pack(fill="x", padx=px(6), pady=(0, px(5)))
-        tk.Label(bar, text="每步 %.2f · %.1f–%.1f" % (
-            CUSTOM_SCALE_STEP, CUSTOM_SCALE_MIN, CUSTOM_SCALE_MAX),
-            bg=MENU_BG, fg="#666", font=self._panel_font(8)).pack(
-                side="left", padx=px(2))
-        tk.Button(bar, text="关闭", relief="flat", bd=0, bg=MENU_BG,
-                  activebackground=MENU_HOVER, font=self._panel_font(9),
-                  padx=px(6), command=self._close_scale_panel).pack(side="right")
-        win.bind("<Escape>", lambda _e: self._close_scale_panel())
-
-        win.update_idletasks()
-        w, h = win.winfo_reqwidth(), win.winfo_reqheight()
+        w = ui_theme.sc(self.ui, terraria_widgets.ScalePanel.LOGICAL_W)
+        h = ui_theme.sc(self.ui, terraria_widgets.ScalePanel.LOGICAL_H)
         x, y = self._place_popup(x, y, w, h, px(6), px(12))
-        win.geometry("+%d+%d" % (x, y))
-        win.update_idletasks()
+        win = terraria_widgets.ScalePanel(
+            self, x, y, CUSTOM_SCALE_STEP, CUSTOM_SCALE_MIN, CUSTOM_SCALE_MAX)
         self.scale_panel = win
-        self.boss_api.register_window(win)
         # 面板尺寸/字体固定（只跟系统 DPI），调整系数时只更新读数；点面板外面才收。
         self._scale_panel_t0 = timebase.now()
         self._scale_panel_job = self.root.after(80, self._watch_scale_panel)
@@ -1452,75 +1377,13 @@ class DeskPet:
         cx, cy = cursor_pos()
         off = px(14)
         x, y = int(cx + off), int(cy + off)
-
-        win = tk.Toplevel(self.root)
-        win.overrideredirect(True)
-        win.attributes("-topmost", True)
-        win.configure(bg=MENU_BG, bd=px(1), relief="solid")
-
-        self._hk_tmp = dict(self.hotkey)
-        self._hk_recording = False
-
-        tk.Label(win, text="老板键（一键隐藏 / 显示）", bg=MENU_BG, anchor="w",
-                 font=self._panel_font(9)).pack(fill="x", padx=px(10),
-                                                 pady=(px(8), px(2)))
-        key_lab = tk.Label(win, text=hotkey.pretty(self.hotkey), bg=MENU_BG,
-                           anchor="center", font=self._panel_font(12, "bold"),
-                           width=16)
-        key_lab.pack(fill="x", padx=px(10), pady=px(2))
-        hint = tk.Label(win, text="", bg=MENU_BG, anchor="center",
-                        font=self._panel_font(8), fg="#666")
-        hint.pack(fill="x", padx=px(10))
-
-        def start_record():
-            self._hk_recording = True
-            self._hk_tmp = dict(hotkey.DEFAULT_HOTKEY)
-            key_lab.config(text="…")
-            hint.config(text="请按下新的组合键…")
-            win.focus_set()
-
-        def on_key(e):
-            if not self._hk_recording:
-                return
-            vk = int(e.keycode)
-            if vk == hotkey.VK_ESCAPE:
-                return  # Esc 用来关面板，不当热键主键
-            mods = hotkey.mods_pressed()
-            if hotkey.is_modifier(vk):
-                # 只按到修饰键：先记下修饰，等主键
-                self._hk_tmp.update(mods)
-                key_lab.config(text=hotkey.pretty(self._hk_tmp) + " + ?")
-                return
-            self._hk_tmp = {"vk": vk, **mods}
-            self._hk_recording = False
-            key_lab.config(text=hotkey.pretty(self._hk_tmp))
-            hint.config(text="再点「保存」生效")
-
-        win.bind("<Key>", on_key)
-
-        bar = tk.Frame(win, bg=MENU_BG)
-        bar.pack(fill="x", padx=px(6), pady=px(6))
-        tk.Button(bar, text="修改", relief="flat", bd=0, bg=MENU_BG,
-                  activebackground=MENU_HOVER, font=self._panel_font(9),
-                  padx=px(4), command=start_record).pack(side="left")
-
-        tk.Button(bar, text="保存", relief="flat", bd=0, bg=MENU_BG,
-                  activebackground=MENU_HOVER, font=self._panel_font(9),
-                  padx=px(4), command=self._save_hotkey_from_panel).pack(side="right")
-        tk.Button(bar, text="取消", relief="flat", bd=0, bg=MENU_BG,
-                  activebackground=MENU_HOVER, font=self._panel_font(9),
-                  padx=px(4), command=self._close_hotkey_panel).pack(
-            side="right", padx=px(4))
-        win.bind("<Escape>", lambda _e: self._close_hotkey_panel())
-
-        win.update_idletasks()
-        w, h = win.winfo_reqwidth(), win.winfo_reqheight()
+        w = ui_theme.sc(self.ui, terraria_widgets.HotkeyPanel.LOGICAL_W)
+        h = ui_theme.sc(self.ui, terraria_widgets.HotkeyPanel.LOGICAL_H)
         x, y = self._place_popup(x, y, w, h, px(6), px(12))
-        win.geometry("+%d+%d" % (x, y))
-        win.update_idletasks()
+        win = terraria_widgets.HotkeyPanel(self, x, y)
         self.hotkey_panel = win
-        self.boss_api.register_window(win)
         # 面板尺寸固定（只跟系统 DPI），换档不重建/不强制关闭
+        return win
 
     def _save_hotkey_from_panel(self):
         old = self.hotkey
@@ -1531,7 +1394,8 @@ class DeskPet:
             self.hotkey = old
             if not getattr(self, "_no_global_hotkey", False):
                 self.boss_listener.update(old)
-            messagebox.showwarning("老板键", "这个快捷键组合可能已被其他程序占用，请换一组再试。")
+            show_dialog(self, "老板键", "这个快捷键组合可能已被其他程序占用，请换一组再试。",
+                        warn=True)
             return
         store.save(self)
         self._close_hotkey_panel()
@@ -2375,10 +2239,11 @@ def main():
         crash.log_error("启动", exc)
         # 启动失败不能静默消失：向用户显示一次错误对话框（windowed 打包没有控制台）
         try:
-            import tkinter.messagebox as _mb
             root = tk.Tk()
             root.withdraw()
-            _mb.showerror("DeskPet 启动失败", "启动时出错，详情见 crash.log：\n%s" % exc)
+            show_dialog(None, "DeskPet 启动失败",
+                        "启动时出错，详情见 crash.log：\n%s" % exc,
+                        warn=True, modal=True, root=root)
             root.destroy()
         except Exception:
             pass

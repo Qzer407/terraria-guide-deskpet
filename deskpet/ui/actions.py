@@ -15,12 +15,12 @@ import random
 import time
 
 from PIL import ImageTk
-from tkinter import messagebox
 
 import deskpet.art as pet_art
 import deskpet.world as world
 from deskpet import scaling, store
 from deskpet.paths import APP_NAME, AUTOSTART_VBS, CONFIG_PATH
+from deskpet.ui.terraria_dialogs import show_dialog
 from deskpet.win32 import virtual_screen
 
 # 睡觉的时长窗（秒）：自然醒。菜单点的和随机犯困的都用这一个
@@ -389,7 +389,7 @@ def toggle_autostart(pet):
                 os.remove(AUTOSTART_VBS)
     except Exception as exc:
         pet.autostart_var.set(os.path.exists(AUTOSTART_VBS))
-        messagebox.showwarning("设置失败", f"无法修改开机自启：{exc}")
+        show_dialog(pet, "设置失败", f"无法修改开机自启：{exc}", warn=True)
 
 
 # --------------------------------------------------------------------------- #
@@ -401,8 +401,8 @@ def show_status(pet):
         sky = "下雨（手动，还剩 %d 秒）" % int(round(left))
     else:
         sky = world.weather()
-    messagebox.showinfo(
-        "状态",
+    return show_dialog(
+        pet, "状态",
         f"饱食 {int(pet.hunger)} · 心情 {int(pet.mood)} · 亲密 {pet.intimacy}\n"
         f"金币 {pet.coins} 枚 · 苹果 {pet.apples} 个 · 鱼 {pet.fish} 条\n"
         f"石块 {pet.stones} 块 · 铜矿 {pet.ores} 块 · 墓碑 {int(getattr(pet, 'tombstones', 0))} 块 · 木匣 {pet.crates} 个\n"
@@ -410,8 +410,8 @@ def show_status(pet):
 
 
 def about(pet):
-    messagebox.showinfo(
-        f"关于{APP_NAME}",
+    return show_dialog(
+        pet, f"关于{APP_NAME}",
         f"{APP_NAME} v1.2\n\n"
         "《泰拉瑞亚》玩家像素桌宠：底层按原版玩家逻辑行动（100 血、木套装、无饰品），\n"
         "玩家是默认皮肤，另有霜色 / 赤岩和 assets/skins 自定义皮肤。\n"

@@ -49,6 +49,8 @@ PLAYER_DIR = os.path.join(CHARACTERS, "player")
 PLAYER_HAIR_DIR = os.path.join(PLAYER_DIR, "hair")
 PLAYER_VARIANT_DIR = os.path.join(PLAYER_DIR, "variants")
 PLAYER_UI_DIR = os.path.join(PLAYER_DIR, "creation_ui")
+# 原版通用 UI 贴图（Images/UI、Inventory_Back、Settings_Toggle 等，逐文件取自原版）
+UI_DIR = os.path.join(ASSETS, "ui", "terraria")
 # 兔子：30x28 一帧、横排 7 帧（原版 Bunny 的跑跳循环，从 wiki 的动画图切出来）
 BUNNY_SHEET = os.path.join(CHARACTERS, "bunny", "bunny_sheet.png")
 GUIDE_SVG = os.path.join(CHARACTERS, "guide", "guide.svg")

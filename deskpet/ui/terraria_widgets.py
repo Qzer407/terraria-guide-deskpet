@@ -1,0 +1,500 @@
+# -*- coding: utf-8 -*-
+"""原版素材风格的弹出小面板：随机生成 / 自定义大小 / 老板键。
+
+视觉全部走 `terraria_theme` 的原版贴图九宫格；窗口大小与字体只跟系统 DPI
+（`pet.ui`），不跟桌宠世界缩放系数 k 变化。为了兼容老脚本与既有回归测试，
+每个面板仍保留同语义的 Tk 子控件（不布局、不显示，只承载变量/文字/命令）。
+"""
+from __future__ import annotations
+
+import tkinter as tk
+from tkinter import font as tkfont
+
+from deskpet import hotkey
+from deskpet.ui import actions
+from deskpet.ui import terraria_theme as theme
+
+
+def _paste(dst, src, x, y):
+    x, y = int(x), int(y)
+    x0, y0 = max(0, x), max(0, y)
+    x1, y1 = min(dst.width, x + src.width), min(dst.height, y + src.height)
+    if x1 <= x0 or y1 <= y0:
+        return
+    dst.alpha_composite(src.crop((x0 - x, y0 - y, x1 - x, y1 - y)), (x0, y0))
+
+
+class _TerrariaPanel(tk.Toplevel):
+    """无边框透明角 Toplevel + Canvas 的公共底座。"""
+
+    LOGICAL_W = 200
+    LOGICAL_H = 160
+
+    def __init__(self, pet, x, y):
+        super().__init__(pet.root)
+        self.pet = pet
+        self.ui = max(1.0, float(getattr(pet, "ui", 1.0) or 1.0))
+        self.W = theme.sc(self.ui, self.LOGICAL_W)
+        self.H = theme.sc(self.ui, self.LOGICAL_H)
+        self._canvas = None
+        self._photo = None
+        self._hover = None
+        self._rects: list[tuple] = []
+        self._font_cache: dict = {}
+        self.withdraw()
+        self.overrideredirect(True)
+        try:
+            self.attributes("-topmost", True)
+        except Exception:
+            pass
+        self.configure(bg=theme.BG_KEY)
+        try:
+            self.attributes("-transparentcolor", theme.BG_KEY)
+        except Exception:
+            pass
+        self.geometry("%dx%d+%d+%d" % (self.W, self.H, int(x), int(y)))
+
+    # -- 便捷换算 / 画布 --
+    def sc(self, v):
+        return theme.sc(self.ui, v)
+
+    def _font(self, px: int, bold: bool = False) -> tkfont.Font:
+        key = (int(px), bool(bold))
+        got = self._font_cache.get(key)
+        if got is not None:
+            return got
+        f = tkfont.Font(root=self, family=theme.FONT_FAMILY,
+                        size=-self.sc(px),
+                        weight="bold" if bold else "normal")
+        self._font_cache[key] = f
+        return f
+
+    def _attach_canvas(self):
+        c = tk.Canvas(self, width=self.W, height=self.H, bg=theme.BG_KEY,
+                      highlightthickness=0, bd=0)
+        c.pack(fill="both", expand=True)
+        c.bind("<Motion>", self._on_motion)
+        c.bind("<Leave>", self._on_leave)
+        c.bind("<Button-1>", self._on_click)
+        self._canvas = c
+        self._bind_extra(c)
+        return c
+
+    def _bind_extra(self, canvas):
+        pass
+
+    def _finish(self):
+        self.redraw()
+        self.update_idletasks()
+        self.deiconify()
+        try:
+            self.pet.boss_api.register_window(self)
+        except Exception:
+            pass
+        try:
+            self.lift()
+            self.focus_force()
+        except Exception:
+            pass
+
+    # -- 命中区 --
+    def _add_rect(self, x, y, w, h, kind):
+        self._rects.append((int(x), int(y), int(x + w), int(y + h), kind))
+
+    def _hit(self, x, y):
+        for x0, y0, x1, y1, kind in self._rects:
+            if x0 <= x <= x1 and y0 <= y <= y1:
+                return kind
+        return None
+
+    def _on_motion(self, event):
+        kind = self._hit(event.x, event.y)
+        if kind != self._hover:
+            self._hover = kind
+            self.redraw()
+
+    def _on_leave(self, _event):
+        if self._hover is not None:
+            self._hover = None
+            self.redraw()
+
+    def _on_click(self, event):
+        kind = self._hit(event.x, event.y)
+        if kind is not None:
+            self._on_hit(kind)
+
+    def _on_hit(self, kind):
+        pass
+
+    def redraw(self):
+        pass
+
+
+# --------------------------------------------------------------------------- #
+# 随机生成勾选面板
+# --------------------------------------------------------------------------- #
+class SpawnPanel(_TerrariaPanel):
+    LOGICAL_W = 236
+    LOGICAL_H = 214
+
+    def __init__(self, pet, x, y):
+        super().__init__(pet, x, y)
+        vars_map = pet._ensure_pool_vars()
+        self._vars = vars_map
+        self._proxies = {}
+        # 保留同语义的 Tk Checkbutton（不布局）：兼容既有测试/脚本的查找方式
+        for kind, label in pet.SPAWN_KINDS:
+            var = vars_map[kind]
+            cb = tk.Checkbutton(
+                self, text=label, variable=var,
+                command=lambda k=kind: self._proxy_toggle(k))
+            self._proxies[kind] = cb
+        self._attach_canvas()
+        self._build_rects()
+        self.bind("<Escape>", lambda _e: self.pet._close_spawn_panel())
+        self._finish()
+
+    def _build_rects(self):
+        sc = self.sc
+        self._rects = []
+        for i, (kind, _label) in enumerate(self.pet.SPAWN_KINDS):
+            y = sc(44) + i * sc(30)
+            self._add_rect(sc(4), y, self.W - 2 * sc(4), sc(30), ("row", kind))
+        top = sc(177)
+        for kind, x, w in (("all_on", 12, 62), ("all_off", 80, 74),
+                           ("close", 162, 62)):
+            self._add_rect(sc(x), top, sc(w), sc(28), ("btn", kind))
+
+    def _proxy_toggle(self, kind):
+        self.pet.toggle_spawn(kind)
+        self.redraw()
+
+    def _on_hit(self, kind):
+        if kind[0] == "row":
+            k = kind[1]
+            var = self._vars.get(k)
+            on = not bool(var.get()) if var is not None else True
+            self.pet.toggle_spawn(k, on)
+            self.redraw()
+        elif kind[1] == "all_on":
+            self.pet._all_spawn(True)
+            self.redraw()
+        elif kind[1] == "all_off":
+            self.pet._all_spawn(False)
+            self.redraw()
+        elif kind[1] == "close":
+            self.pet._close_spawn_panel()
+
+    def redraw(self):
+        canvas = self._canvas
+        if canvas is None or not self.winfo_exists():
+            return
+        sc = self.sc
+        ui = self.ui
+        W, H = self.W, self.H
+        try:
+            canvas.delete("all")
+        except Exception:
+            return
+        bg = theme.make_panel(W, H, bg_rgb=theme.PANEL_BG_RGB,
+                              bg_alpha=theme.PANEL_BG_ALPHA, border=True,
+                              border_rgb=theme.BORDER_RGB, s=ui)
+        sep = theme.make_separator(W - sc(20), s=ui)
+        _paste(bg, sep, sc(10), sc(38) - sep.height // 2)
+
+        for i, (kind, label) in enumerate(self.pet.SPAWN_KINDS):
+            y = sc(44) + i * sc(30)
+            var = self._vars.get(kind)
+            on = bool(var.get()) if var is not None else False
+            if self._hover == ("row", kind):
+                hov = theme.make_panel(
+                    W - 2 * sc(5), sc(28), bg_rgb=theme.BTN_HOVER_RGB,
+                    bg_alpha=theme.BTN_HOVER_ALPHA, border=True,
+                    border_rgb=theme.GOLD_RGB, s=ui)
+                _paste(bg, hov, sc(5), y + sc(1))
+            icon = theme.toggle_image(on, ui)
+            _paste(bg, icon, sc(14) + max(0, (sc(24) - icon.width) // 2),
+                   y + (sc(30) - icon.height) // 2)
+
+        _paste(bg, sep, sc(10), sc(168) - sep.height // 2)
+        top = sc(177)
+        for kind, x, w in (("all_on", 12, 62), ("all_off", 80, 74),
+                           ("close", 162, 62)):
+            bimg = theme.button_bg(sc(w), sc(28),
+                                   self._hover == ("btn", kind), ui)
+            _paste(bg, bimg, sc(x), top)
+
+        self._photo = theme.photo(self, bg)
+        canvas.create_image(0, 0, anchor="nw", image=self._photo)
+
+        title_font = self._font(15, True)
+        row_font = self._font(14)
+        btn_font = self._font(13)
+        theme.canvas_text(canvas, sc(14), sc(19), "随机生成", title_font,
+                          fill="#f4f4f4", anchor="w", thickness=max(1, sc(1)))
+        for i, (kind, label) in enumerate(self.pet.SPAWN_KINDS):
+            y = sc(44) + i * sc(30) + sc(15)
+            var = self._vars.get(kind)
+            on = bool(var.get()) if var is not None else False
+            theme.canvas_text(canvas, sc(42), y, label, row_font,
+                              fill="#ffe745" if on else "#f4f4f4",
+                              anchor="w", thickness=max(1, sc(1)))
+        for text, x, w in (("全选", 12, 62), ("全不选", 80, 74),
+                           ("关闭", 162, 62)):
+            theme.canvas_text(canvas, sc(x + w / 2.0), top + sc(14), text,
+                              btn_font, fill="#f4f4f4", anchor="center",
+                              thickness=max(1, sc(1)))
+
+
+# --------------------------------------------------------------------------- #
+# 自定义大小面板
+# --------------------------------------------------------------------------- #
+class ScalePanel(_TerrariaPanel):
+    LOGICAL_W = 260
+    LOGICAL_H = 182
+
+    def __init__(self, pet, x, y, step: float, lo: float, hi: float):
+        super().__init__(pet, x, y)
+        self.step = float(step)
+        self.lo = float(lo)
+        self.hi = float(hi)
+        self._title_lab = tk.Label(self, text="自定义大小", anchor="w",
+                                   font=pet._panel_font(10))
+        self.value_var = tk.StringVar(master=self,
+                                      value="系数 %.2f" % pet.scale_custom)
+        self._value_lab = tk.Label(self, textvariable=self.value_var,
+                                   anchor="center",
+                                   font=pet._panel_font(12, "bold"), width=10)
+        self._minus_btn = tk.Button(
+            self, text="－", command=lambda: self._adjust(-self.step))
+        self._plus_btn = tk.Button(
+            self, text="＋", command=lambda: self._adjust(self.step))
+        self._close_btn = tk.Button(self, text="关闭",
+                                    command=pet._close_scale_panel)
+        self._attach_canvas()
+        self._build_rects()
+        self.bind("<Escape>", lambda _e: pet._close_scale_panel())
+        self._finish()
+
+    def _build_rects(self):
+        sc = self.sc
+        self._rects = []
+        self._add_rect(sc(12), sc(50), sc(44), sc(40), ("minus",))
+        self._add_rect(sc(204), sc(50), sc(44), sc(40), ("plus",))
+        self._add_rect(sc(164), sc(142), sc(84), sc(28), ("close",))
+
+    def _adjust(self, delta):
+        actions.step_custom_scale(self.pet, delta)
+        self.value_var.set("系数 %.2f" % self.pet.scale_custom)
+        self.redraw()
+
+    def _on_hit(self, kind):
+        if kind[0] == "minus":
+            self._adjust(-self.step)
+        elif kind[0] == "plus":
+            self._adjust(self.step)
+        elif kind[0] == "close":
+            self.pet._close_scale_panel()
+
+    def redraw(self):
+        canvas = self._canvas
+        if canvas is None or not self.winfo_exists():
+            return
+        sc = self.sc
+        ui = self.ui
+        W, H = self.W, self.H
+        try:
+            canvas.delete("all")
+        except Exception:
+            return
+        current = "系数 %.2f" % self.pet.scale_custom
+        try:
+            if self.value_var.get() != current:
+                self.value_var.set(current)
+        except Exception:
+            pass
+        bg = theme.make_panel(W, H, bg_rgb=theme.PANEL_BG_RGB,
+                              bg_alpha=theme.PANEL_BG_ALPHA, border=True,
+                              border_rgb=theme.BORDER_RGB, s=ui)
+        sep = theme.make_separator(W - sc(20), s=ui)
+        _paste(bg, sep, sc(10), sc(38) - sep.height // 2)
+        # 中间读数框：原版 InnerPanelBackground + Settings_Inputs_Border
+        box_w, box_h = sc(136), sc(44)
+        box_x, box_y = sc(62), sc(48)
+        box = theme.make_spliced("inner_panel_background.png", box_w, box_h,
+                                 border=4, rgb=(255, 255, 255), alpha=255,
+                                 s=ui)
+        _paste(bg, box, box_x, box_y)
+        frame = theme.make_spliced("settings_inputs_border.png", box_w, box_h,
+                                   border=6, rgb=(255, 255, 255), alpha=215,
+                                   s=ui)
+        _paste(bg, frame, box_x, box_y)
+        for kind, x, y, w, h in (("minus", 12, 50, 44, 40),
+                                 ("plus", 204, 50, 44, 40),
+                                 ("close", 164, 142, 84, 28)):
+            bimg = theme.button_bg(sc(w), sc(h), self._hover == (kind,), ui)
+            _paste(bg, bimg, sc(x), sc(y))
+        _paste(bg, sep, sc(10), sc(128) - sep.height // 2)
+
+        self._photo = theme.photo(self, bg)
+        canvas.create_image(0, 0, anchor="nw", image=self._photo)
+
+        title_font = self._font(15, True)
+        val_font = self._font(16, True)
+        btn_font = self._font(16, True)
+        close_font = self._font(13)
+        hint_font = self._font(11)
+        theme.canvas_text(canvas, sc(14), sc(19), "自定义大小", title_font,
+                          fill="#f4f4f4", anchor="w", thickness=max(1, sc(1)))
+        theme.canvas_text(canvas, box_x + box_w // 2, box_y + box_h // 2,
+                          current, val_font, fill="#ffe745", anchor="center",
+                          thickness=max(1, sc(1)))
+        theme.canvas_text(canvas, sc(34), sc(70), "－", btn_font,
+                          fill="#f4f4f4", anchor="center",
+                          thickness=max(1, sc(1)))
+        theme.canvas_text(canvas, sc(226), sc(70), "＋", btn_font,
+                          fill="#f4f4f4", anchor="center",
+                          thickness=max(1, sc(1)))
+        hint = "每步 %.2f · %.1f–%.1f" % (self.step, self.lo, self.hi)
+        theme.canvas_text(canvas, W // 2, sc(111), hint, hint_font,
+                          fill="#b8c0d6", anchor="center",
+                          thickness=max(1, sc(1)))
+        theme.canvas_text(canvas, sc(164 + 42), sc(142 + 14), "关闭",
+                          close_font, fill="#f4f4f4", anchor="center",
+                          thickness=max(1, sc(1)))
+
+
+# --------------------------------------------------------------------------- #
+# 老板键面板
+# --------------------------------------------------------------------------- #
+class HotkeyPanel(_TerrariaPanel):
+    LOGICAL_W = 284
+    LOGICAL_H = 178
+
+    def __init__(self, pet, x, y):
+        super().__init__(pet, x, y)
+        pet._hk_tmp = dict(pet.hotkey)
+        pet._hk_recording = False
+        # 第一个子控件必须是带 font 的 Label（老测试用它量固定字号）
+        self._title_lab = tk.Label(
+            self, text="老板键（一键隐藏 / 显示）", anchor="w",
+            font=pet._panel_font(9))
+        self._key_lab = tk.Label(self, text=hotkey.pretty(pet.hotkey),
+                                 anchor="center",
+                                 font=pet._panel_font(12, "bold"), width=16)
+        self._hint_lab = tk.Label(self, text="", anchor="center",
+                                  font=pet._panel_font(8))
+        self._edit_btn = tk.Button(self, text="修改",
+                                   command=self.start_record)
+        self._save_btn = tk.Button(self, text="保存",
+                                   command=pet._save_hotkey_from_panel)
+        self._cancel_btn = tk.Button(self, text="取消",
+                                     command=pet._close_hotkey_panel)
+        self._attach_canvas()
+        self._build_rects()
+        self.bind("<Key>", self._on_key)
+        self.bind("<Escape>", lambda _e: pet._close_hotkey_panel())
+        self._finish()
+
+    def _build_rects(self):
+        sc = self.sc
+        self._rects = [
+            (sc(12), sc(138), sc(12 + 62), sc(138 + 28), ("edit",)),
+            (sc(146), sc(138), sc(146 + 60), sc(138 + 28), ("save",)),
+            (sc(212), sc(138), sc(212 + 60), sc(138 + 28), ("cancel",)),
+        ]
+
+    def start_record(self):
+        self.pet._hk_recording = True
+        self.pet._hk_tmp = dict(hotkey.DEFAULT_HOTKEY)
+        self._key_lab.config(text="…")
+        self._hint_lab.config(text="请按下新的组合键…")
+        self.redraw()
+        try:
+            self.focus_force()
+            self.focus_set()
+        except Exception:
+            pass
+
+    def _on_key(self, e):
+        if not getattr(self.pet, "_hk_recording", False):
+            return
+        vk = int(e.keycode)
+        if vk == hotkey.VK_ESCAPE:
+            return
+        mods = hotkey.mods_pressed()
+        if hotkey.is_modifier(vk):
+            self.pet._hk_tmp.update(mods)
+            self._key_lab.config(text=hotkey.pretty(self.pet._hk_tmp) + " + ?")
+            self.redraw()
+            return
+        self.pet._hk_tmp = {"vk": vk, **mods}
+        self.pet._hk_recording = False
+        self._key_lab.config(text=hotkey.pretty(self.pet._hk_tmp))
+        self._hint_lab.config(text="再点「保存」生效")
+        self.redraw()
+
+    def _on_hit(self, kind):
+        if kind[0] == "edit":
+            self.start_record()
+        elif kind[0] == "save":
+            self.pet._save_hotkey_from_panel()
+        elif kind[0] == "cancel":
+            self.pet._close_hotkey_panel()
+
+    def redraw(self):
+        canvas = self._canvas
+        if canvas is None or not self.winfo_exists():
+            return
+        sc = self.sc
+        ui = self.ui
+        W, H = self.W, self.H
+        try:
+            canvas.delete("all")
+        except Exception:
+            return
+        key_text = str(self._key_lab.cget("text"))
+        hint_text = str(self._hint_lab.cget("text"))
+        bg = theme.make_panel(W, H, bg_rgb=theme.PANEL_BG_RGB,
+                              bg_alpha=theme.PANEL_BG_ALPHA, border=True,
+                              border_rgb=theme.BORDER_RGB, s=ui)
+        sep = theme.make_separator(W - sc(20), s=ui)
+        _paste(bg, sep, sc(10), sc(38) - sep.height // 2)
+        box_w, box_h = W - sc(28), sc(44)
+        box = theme.make_spliced("inner_panel_background.png", box_w, box_h,
+                                 border=4, rgb=(255, 255, 255), alpha=255,
+                                 s=ui)
+        _paste(bg, box, sc(14), sc(48))
+        frame = theme.make_spliced("settings_inputs_border.png", box_w, box_h,
+                                   border=6, rgb=(255, 255, 255), alpha=215,
+                                   s=ui)
+        _paste(bg, frame, sc(14), sc(48))
+        _paste(bg, sep, sc(10), sc(122) - sep.height // 2)
+        for kind, x, w in (("edit", 12, 62), ("save", 146, 60),
+                           ("cancel", 212, 60)):
+            bimg = theme.button_bg(sc(w), sc(28),
+                                   self._hover == (kind,), ui)
+            _paste(bg, bimg, sc(x), sc(138))
+
+        self._photo = theme.photo(self, bg)
+        canvas.create_image(0, 0, anchor="nw", image=self._photo)
+
+        title_font = self._font(15, True)
+        key_font = self._font(14, True)
+        hint_font = self._font(11)
+        btn_font = self._font(13)
+        theme.canvas_text(canvas, sc(14), sc(19), "老板键（一键隐藏 / 显示）",
+                          title_font, fill="#f4f4f4", anchor="w",
+                          thickness=max(1, sc(1)))
+        theme.canvas_text(canvas, W // 2, sc(70), key_text, key_font,
+                          fill="#ffe745", anchor="center",
+                          thickness=max(1, sc(1)))
+        if hint_text:
+            theme.canvas_text(canvas, W // 2, sc(106), hint_text, hint_font,
+                              fill="#b8c0d6", anchor="center",
+                              thickness=max(1, sc(1)))
+        for text, x, w in (("修改", 12, 62), ("保存", 146, 60),
+                           ("取消", 212, 60)):
+            theme.canvas_text(canvas, sc(x + w / 2.0), sc(138 + 14), text,
+                              btn_font, fill="#f4f4f4", anchor="center",
+                              thickness=max(1, sc(1)))

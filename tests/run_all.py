@@ -50,6 +50,7 @@ CASES = [
     ("换档场景实体跟随", "test_scale_entities.py"),
     ("老板键显隐接口", "test_boss_key.py"),
     ("复活点与出生下落", "test_respawn.py"),
+    ("原版风格菜单与弹窗", "test_terraria_ui.py"),
     ("审计修复回归", "test_audit_fixes.py"),
 ]
 

@@ -14,20 +14,21 @@ import tkinter as tk
 
 import deskpet.art as pet_art
 from deskpet.paths import AUTOSTART_VBS
+from deskpet.ui.terraria_menu import TerrariaMenu
 
 MENU_FONT = ("Microsoft YaHei UI", 10)
 
 
 def _sub(pet, label, parent=None):
     """建一个二级菜单并挂到 `parent` 上（默认是主菜单）。"""
-    sub = tk.Menu(parent or pet.menu, tearoff=0, font=MENU_FONT)
+    sub = TerrariaMenu(parent or pet.menu, owner=pet)
     (parent or pet.menu).add_cascade(label=label, menu=sub)
     return sub
 
 
 def build_menu(pet):
     """建好 `pet.menu`（右键弹出用），顺手把各个 BooleanVar 挂到 `pet` 上。"""
-    pet.menu = tk.Menu(pet.root, tearoff=0, font=MENU_FONT)
+    pet.menu = TerrariaMenu(pet.root, owner=pet)
 
     # ---------- 皮肤 ----------
     form_menu = _sub(pet, "皮肤")
