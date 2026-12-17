@@ -75,7 +75,7 @@ class Stage:
                 win.wm_attributes("-transparentcolor", KEY)
             except Exception:
                 pass
-            win.attributes("-topmost", True)
+            win.attributes("-topmost", visibility.of(self.pet).topmost)
             win.geometry(f"{self.vw}x{self.vh}+{self.vl}+{self.vt}")
             canvas = tk.Canvas(win, width=self.vw, height=self.vh,
                                bg=KEY, highlightthickness=0, bd=0)
@@ -103,7 +103,7 @@ class Stage:
         try:
             if self.win.state() == "withdrawn":
                 self.win.deiconify()
-            self.win.attributes("-topmost", True)
+            self.win.attributes("-topmost", visibility.of(self.pet).topmost)
         except tk.TclError:
             return False
         return True

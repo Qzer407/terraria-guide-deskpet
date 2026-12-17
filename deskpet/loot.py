@@ -102,7 +102,9 @@ class LootDot:
         self._vis = visibility_api
         self.win = tk.Toplevel(root)
         self.win.overrideredirect(True)
-        self.win.attributes("-topmost", True)
+        self.win.attributes(
+            "-topmost",
+            bool(self._vis.topmost) if self._vis is not None else True)
         self.win.config(bg=KEY)
         try:
             self.win.wm_attributes("-transparentcolor", KEY)

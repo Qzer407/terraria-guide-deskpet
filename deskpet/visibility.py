@@ -37,6 +37,43 @@ class BossVisibility:
     def hidden(self) -> bool:
         return self._hidden
 
+    @staticmethod
+    def _win_topmost(win) -> bool:
+        try:
+            return bool(int(win.attributes("-topmost") or 0))
+        except Exception:
+            return False
+
+    @staticmethod
+    def _apply_topmost(win, flag: bool) -> None:
+        flag = bool(flag)
+        try:
+            if BossVisibility._win_topmost(win) != flag:
+                win.attributes("-topmost", flag)
+        except Exception:
+            pass
+
+    @property
+    def topmost(self) -> bool:
+        """当前「总在最前」状态；以主窗口为准，所有可视窗口都跟随它。"""
+        root = self._root()
+        if root is not None:
+            try:
+                return bool(int(root.attributes("-topmost") or 0))
+            except Exception:
+                pass
+        return True
+
+    def set_topmost(self, flag) -> bool:
+        """统一切换总在最前：主窗口（玩家）以及怪物/掉落物/墓碑等所有已登记窗口。"""
+        flag = bool(flag)
+        root = self._root()
+        if root is not None:
+            self._apply_topmost(root, flag)
+        for win in self._all_windows():
+            self._apply_topmost(win, flag)
+        return flag
+
     def set_hidden(self, flag) -> bool:
         """设置显隐；返回设置后的状态。幂等，重复调用不触发监听。"""
         flag = bool(flag)
@@ -111,6 +148,9 @@ class BossVisibility:
         self._prune()
         if not any(w is win for w in self._windows):
             self._windows.append(win)
+        # 新窗口（怪物舞台 / 掉落物 / 墓碑 / 菜单面板等）一律跟随主窗口的
+        # 「总在最前」设置，禁止各模块自己硬编码 topmost=True 把玩家甩在后面。
+        self._apply_topmost(win, self.topmost)
         if self._hidden:
             state = self._state(win)
             if state is not None:
@@ -161,6 +201,7 @@ class BossVisibility:
     def _show(self) -> None:
         self._hidden = False
         root = self._root()
+        topmost = self.topmost
         saved, self._saved = self._saved, {}
         for win, state in saved.items():
             if state == "withdrawn" or not self._alive(win):
@@ -169,6 +210,7 @@ class BossVisibility:
                 win.deiconify()
             except Exception:
                 pass
+            self._apply_topmost(win, topmost)
         # 主窗口最后恢复：此前先 deiconify 舞台/其它顶层，最后再亮主窗口，
         # 保证反复切换后玩家窗口不会被自己恢复的透明舞台压在下面或丢 Z 序。
         if root is not None:
@@ -176,6 +218,7 @@ class BossVisibility:
                 root.deiconify()
             except Exception:
                 pass
+            self._apply_topmost(root, topmost)
         # 隐藏期间新登记、但快照后立刻被关闭的窗口：清掉即可
         self._prune()
         if root is not None:
@@ -185,7 +228,6 @@ class BossVisibility:
                 pass
             try:
                 from deskpet import win32
-                topmost = bool(int(root.attributes("-topmost") or 0))
                 if topmost:
                     # 重新声明置顶把主窗口抬回 topmost 带最上层（高于场景舞台）
                     root.attributes("-topmost", True)

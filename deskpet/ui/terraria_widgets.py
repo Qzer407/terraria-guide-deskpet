@@ -10,7 +10,7 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import font as tkfont
 
-from deskpet import hotkey
+from deskpet import hotkey, visibility
 from deskpet.ui import actions
 from deskpet.ui import terraria_theme as theme
 
@@ -44,7 +44,7 @@ class _TerrariaPanel(tk.Toplevel):
         self.withdraw()
         self.overrideredirect(True)
         try:
-            self.attributes("-topmost", True)
+            self.attributes("-topmost", visibility.of(pet).topmost)
         except Exception:
             pass
         self.configure(bg=theme.BG_KEY)

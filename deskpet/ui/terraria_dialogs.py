@@ -13,7 +13,7 @@ from tkinter import font as tkfont
 
 from PIL import Image
 
-from deskpet import win32
+from deskpet import visibility, win32
 from deskpet.ui import terraria_theme as theme
 
 
@@ -186,7 +186,7 @@ def show_dialog(pet=None, title: str = "", text: str = "", *,
     win.withdraw()
     win.overrideredirect(True)
     try:
-        win.attributes("-topmost", True)
+        win.attributes("-topmost", visibility.of(pet).topmost)
     except Exception:
         pass
     win.configure(bg=theme.BG_KEY)

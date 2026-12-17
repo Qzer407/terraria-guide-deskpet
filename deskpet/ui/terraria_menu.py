@@ -17,7 +17,7 @@ import time
 import tkinter as tk
 from tkinter import font as tkfont
 
-from deskpet import win32
+from deskpet import visibility, win32
 from deskpet.ui import terraria_theme as theme
 
 _MENU_SEQ = itertools.count(1)
@@ -341,7 +341,7 @@ class TerrariaMenu:
         win.withdraw()
         win.overrideredirect(True)
         try:
-            win.attributes("-topmost", True)
+            win.attributes("-topmost", visibility.of(self.owner).topmost)
         except Exception:
             pass
         win.configure(bg=theme.BG_KEY)

@@ -491,7 +491,7 @@ class CharacterCreatorPanel:
         self.win.withdraw()
         self.win.overrideredirect(True)
         try:
-            self.win.attributes("-topmost", True)
+            self.win.attributes("-topmost", visibility.of(self.pet).topmost)
         except Exception:
             pass
         self.bg_key = "#010203"

@@ -638,7 +638,9 @@ class Tombstone:
             except Exception:
                 pass
             try:
-                tip.attributes("-topmost", True)
+                tip.attributes(
+                    "-topmost",
+                    bool(int(self.pet.root.attributes("-topmost") or 0)))
             except Exception:
                 pass
             label = tk.Label(tip, bg=KEY, bd=0, highlightthickness=0)
@@ -713,7 +715,9 @@ class Tombstone:
                 self._tip.geometry("%dx%d+%d+%d" % (tw, th, x, y))
                 self._tip.deiconify()
                 try:
-                    self._tip.attributes("-topmost", True)
+                    self._tip.attributes(
+                        "-topmost",
+                        bool(int(self.pet.root.attributes("-topmost") or 0)))
                 except Exception:
                     pass
                 self._tip.lift()

@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import pet, pump, check_true, finish, info, close  # noqa: E402
 
 from deskpet import visibility  # noqa: E402
+from deskpet.ui import actions  # noqa: E402
 
 
 def main() -> int:
@@ -200,6 +201,44 @@ def main() -> int:
     check_true("反复老板键切换后玩家窗口仍可见",
                p.root.state() == "normal"
                and bool(ctypes.windll.user32.IsWindowVisible(parent)))
+    p.root.withdraw()
+
+    # 总在最前：怪物舞台 / 掉落物 / 菜单等所有登记窗口必须跟随玩家主窗口
+    def _tm(win):
+        return bool(int(win.attributes("-topmost") or 0))
+
+    p.topmost_var.set(False)
+    actions.toggle_topmost(p)
+    p.root.update_idletasks()
+    ok = stage.ensure()
+    stage.show()
+    p.loot_sys.next_at = time.time() + 1e9
+    dot2 = p.loot_sys.drop(int(p.x + 30), int(p.ground - 10), "coin")
+    p.root.update_idletasks()
+    check_true("主窗口关闭置顶", _tm(p.root) is False
+               and p.state.get("topmost") is False)
+    check_true("怪物舞台跟随关闭置顶", ok and _tm(stage.win) is False)
+    check_true("掉落物跟随关闭置顶", dot2 is not None and _tm(dot2.win) is False)
+    api.set_hidden(True)
+    api.set_hidden(False)
+    check_true("老板键恢复后舞台仍不置顶", _tm(stage.win) is False)
+    p.topmost_var.set(True)
+    actions.toggle_topmost(p)
+    p.root.update_idletasks()
+    check_true("主窗口打开置顶", _tm(p.root) is True
+               and p.state.get("topmost") is True)
+    check_true("怪物舞台 / 掉落物跟随打开置顶",
+               _tm(stage.win) is True and _tm(dot2.win) is True)
+    p.topmost_var.set(False)
+    actions.toggle_topmost(p)
+    p.root.update_idletasks()
+    check_true("再次关闭置顶后全部窗口一起取消置顶",
+               _tm(p.root) is False and _tm(stage.win) is False
+               and _tm(dot2.win) is False)
+    dot2.destroy()
+    p.loot_sys.dots.clear()
+    stage.hide()
+    stage.destroy()
     p.root.withdraw()
 
     # 菜单打开老板键配置面板 / 录制期间，不能同时触发老板键显隐

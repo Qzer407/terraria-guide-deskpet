@@ -350,7 +350,11 @@ def toggle_follow(pet):
 
 def toggle_topmost(pet):
     val = bool(pet.topmost_var.get())
-    pet.root.attributes("-topmost", val)
+    api = getattr(pet, "boss_api", None)
+    if api is not None:
+        api.set_topmost(val)
+    else:
+        pet.root.attributes("-topmost", val)
     pet.state["topmost"] = val
 
 
