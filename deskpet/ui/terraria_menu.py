@@ -230,7 +230,7 @@ class TerrariaMenu:
         sc = lambda v: theme.sc(ui, v)
         out = theme.make_panel(W, H, bg_rgb=theme.PANEL_BG_RGB,
                                bg_alpha=theme.PANEL_BG_ALPHA, border=True,
-                               border_rgb=theme.BORDER_RGB, s=ui)
+                               border_rgb=theme.BORDER_RGB, s=ui).copy()
         row_x = sc(4)
         row_w = W - 2 * row_x
         for row in self._layout:
@@ -355,17 +355,23 @@ class TerrariaMenu:
                            highlightthickness=0, bd=0)
         canvas.pack(fill="both", expand=True)
         canvas.bind("<Motion>", self._on_motion)
+        canvas.bind("<Leave>", self._on_leave)
         canvas.bind("<Button-1>", self._on_click)
         win.bind("<Escape>", lambda _e: self._root_menu._close_all())
         self._win = win
         self._canvas = canvas
         self._geom = (int(x), int(y), int(W), int(H))
         self._register(win)
-        win.deiconify()
-        try:
-            win.lift()
-        except Exception:
-            pass
+        if not self._boss_hidden():
+            win.deiconify()
+            try:
+                win.lift()
+            except Exception:
+                pass
+
+    def _boss_hidden(self) -> bool:
+        api = getattr(self.owner, "boss_api", None)
+        return bool(getattr(api, "hidden", False))
 
     def _open_root_at(self, x, y):
         self._compute_layout()
@@ -375,10 +381,11 @@ class TerrariaMenu:
         self._redraw()
         self._opened_at = time.monotonic()
         self._open_menus = [self]
-        try:
-            self._win.focus_force()
-        except Exception:
-            pass
+        if not self._boss_hidden():
+            try:
+                self._win.focus_force()
+            except Exception:
+                pass
         self._schedule_poll()
 
     def _open_as_sub(self, parent: "TerrariaMenu", row_top: int):
@@ -510,6 +517,41 @@ class TerrariaMenu:
             m._destroy_window()
 
     # ---------------- 鼠标事件 ---------------- #
+    def _on_leave(self, _event):
+        win = self._win
+        if win is None:
+            return
+        try:
+            win.after(25, self._check_leave)
+        except Exception:
+            pass
+
+    def _check_leave(self):
+        win = self._win
+        if win is None:
+            return
+        try:
+            if not win.winfo_exists():
+                return
+        except Exception:
+            return
+        try:
+            cx, cy = win32.cursor_pos()
+        except Exception:
+            return
+        if self._contains(cx, cy):
+            return
+        # 光标进了自己的子菜单：父菜单的级联项保持高亮（原生菜单行为）
+        for m in list(self._root_menu._open_menus):
+            cur = m
+            while cur is not None and cur is not self:
+                cur = cur._parent_menu
+            if cur is self and m is not self and m._contains(cx, cy):
+                return
+        if self._hover is not None:
+            self._hover = None
+            self._redraw()
+
     def _on_motion(self, event):
         idx = self._row_at(event.y)
         if idx == self._hover:

@@ -17,7 +17,7 @@ from deskpet import action_priority as ap  # noqa: E402
 
 
 def main():
-    p = pet(hidden=False)
+    p = pet()
     g = p.gate
     p.x = 600.0
     pump(p, 0.3)

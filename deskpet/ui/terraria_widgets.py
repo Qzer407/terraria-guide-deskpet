@@ -86,11 +86,15 @@ class _TerrariaPanel(tk.Toplevel):
     def _finish(self):
         self.redraw()
         self.update_idletasks()
-        self.deiconify()
+        api = getattr(self.pet, "boss_api", None)
         try:
-            self.pet.boss_api.register_window(self)
+            if api is not None:
+                api.register_window(self)
         except Exception:
             pass
+        if getattr(api, "hidden", False):
+            return
+        self.deiconify()
         try:
             self.lift()
             self.focus_force()
@@ -198,7 +202,7 @@ class SpawnPanel(_TerrariaPanel):
             return
         bg = theme.make_panel(W, H, bg_rgb=theme.PANEL_BG_RGB,
                               bg_alpha=theme.PANEL_BG_ALPHA, border=True,
-                              border_rgb=theme.BORDER_RGB, s=ui)
+                              border_rgb=theme.BORDER_RGB, s=ui).copy()
         sep = theme.make_separator(W - sc(20), s=ui)
         _paste(bg, sep, sc(10), sc(38) - sep.height // 2)
 
@@ -258,6 +262,9 @@ class ScalePanel(_TerrariaPanel):
         self.step = float(step)
         self.lo = float(lo)
         self.hi = float(hi)
+        self._editing = False
+        self._edit_buf = ""
+        self._edit_replace = False
         self._title_lab = tk.Label(self, text="自定义大小", anchor="w",
                                    font=pet._panel_font(10))
         self.value_var = tk.StringVar(master=self,
@@ -273,26 +280,108 @@ class ScalePanel(_TerrariaPanel):
                                     command=pet._close_scale_panel)
         self._attach_canvas()
         self._build_rects()
-        self.bind("<Escape>", lambda _e: pet._close_scale_panel())
+        self.bind("<Key>", self._on_key)
         self._finish()
 
     def _build_rects(self):
         sc = self.sc
         self._rects = []
-        self._add_rect(sc(12), sc(50), sc(44), sc(40), ("minus",))
-        self._add_rect(sc(204), sc(50), sc(44), sc(40), ("plus",))
-        self._add_rect(sc(164), sc(142), sc(84), sc(28), ("close",))
+        self._add_rect(sc(10), sc(56), sc(46), sc(50), ("minus",))
+        self._add_rect(sc(204), sc(56), sc(46), sc(50), ("plus",))
+        self._add_rect(sc(62), sc(56), sc(136), sc(50), ("value",))
+        self._add_rect(sc(164), sc(140), sc(84), sc(28), ("close",))
+
+    def _sync_value(self):
+        current = "系数 %.2f" % self.pet.scale_custom
+        try:
+            if self.value_var.get() != current:
+                self.value_var.set(current)
+        except Exception:
+            pass
+        return current
 
     def _adjust(self, delta):
+        self._editing = False
+        self._edit_replace = False
         actions.step_custom_scale(self.pet, delta)
-        self.value_var.set("系数 %.2f" % self.pet.scale_custom)
+        self._sync_value()
         self.redraw()
 
+    def _begin_edit(self):
+        self._editing = True
+        self._edit_buf = "%.2f" % self.pet.scale_custom
+        self._edit_replace = True
+        self.redraw()
+        try:
+            self.focus_force()
+            self.focus_set()
+        except Exception:
+            pass
+
+    def _cancel_edit(self):
+        self._editing = False
+        self._edit_replace = False
+        self.redraw()
+
+    def _commit_edit(self):
+        buf = self._edit_buf.strip()
+        self._editing = False
+        self._edit_replace = False
+        if buf:
+            try:
+                val = float(buf)
+            except ValueError:
+                val = None
+            if val is not None and val == val:
+                actions.set_custom_scale(self.pet, val)
+        self._sync_value()
+        self.redraw()
+
+    def _on_key(self, e):
+        ks = e.keysym
+        if ks in ("Return", "KP_Enter"):
+            if self._editing:
+                self._commit_edit()
+                return "break"
+            return
+        if ks == "Escape":
+            if self._editing:
+                self._cancel_edit()
+            else:
+                self.pet._close_scale_panel()
+            return "break"
+        if not self._editing:
+            return
+        if ks == "BackSpace":
+            if self._edit_replace:
+                self._edit_buf = ""
+                self._edit_replace = False
+            else:
+                self._edit_buf = self._edit_buf[:-1]
+            self.redraw()
+            return "break"
+        ch = e.char
+        if ks.startswith("KP_") and len(ks) == 4:
+            ch = ks[3:]
+        if len(ch) == 1 and ch in "0123456789.":
+            if self._edit_replace:
+                self._edit_buf = ""
+                self._edit_replace = False
+            if len(self._edit_buf) < 6:
+                self._edit_buf += ch
+            self.redraw()
+            return "break"
+
     def _on_hit(self, kind):
+        if self._editing and kind[0] != "value":
+            self._editing = False
+            self._edit_replace = False
         if kind[0] == "minus":
             self._adjust(-self.step)
         elif kind[0] == "plus":
             self._adjust(self.step)
+        elif kind[0] == "value":
+            self._begin_edit()
         elif kind[0] == "close":
             self.pet._close_scale_panel()
 
@@ -307,31 +396,27 @@ class ScalePanel(_TerrariaPanel):
             canvas.delete("all")
         except Exception:
             return
-        current = "系数 %.2f" % self.pet.scale_custom
-        try:
-            if self.value_var.get() != current:
-                self.value_var.set(current)
-        except Exception:
-            pass
+        self._sync_value()
         bg = theme.make_panel(W, H, bg_rgb=theme.PANEL_BG_RGB,
                               bg_alpha=theme.PANEL_BG_ALPHA, border=True,
-                              border_rgb=theme.BORDER_RGB, s=ui)
+                              border_rgb=theme.BORDER_RGB, s=ui).copy()
         sep = theme.make_separator(W - sc(20), s=ui)
         _paste(bg, sep, sc(10), sc(38) - sep.height // 2)
-        # 中间读数框：原版 InnerPanelBackground + Settings_Inputs_Border
-        box_w, box_h = sc(136), sc(44)
-        box_x, box_y = sc(62), sc(48)
+        # 中间系数框：原版 InnerPanelBackground + Settings_Inputs_Border
+        box_x, box_y, box_w, box_h = sc(62), sc(56), sc(136), sc(50)
         box = theme.make_spliced("inner_panel_background.png", box_w, box_h,
                                  border=4, rgb=(255, 255, 255), alpha=255,
                                  s=ui)
         _paste(bg, box, box_x, box_y)
-        frame = theme.make_spliced("settings_inputs_border.png", box_w, box_h,
-                                   border=6, rgb=(255, 255, 255), alpha=215,
-                                   s=ui)
+        active = self._editing or self._hover == ("value",)
+        frame = theme.make_spliced(
+            "settings_inputs_border.png", box_w, box_h, border=6,
+            rgb=theme.GOLD_RGB if active else (255, 255, 255),
+            alpha=255 if self._editing else 215, s=ui)
         _paste(bg, frame, box_x, box_y)
-        for kind, x, y, w, h in (("minus", 12, 50, 44, 40),
-                                 ("plus", 204, 50, 44, 40),
-                                 ("close", 164, 142, 84, 28)):
+        for kind, x, y, w, h in (("minus", 10, 56, 46, 50),
+                                 ("plus", 204, 56, 46, 50),
+                                 ("close", 164, 140, 84, 28)):
             bimg = theme.button_bg(sc(w), sc(h), self._hover == (kind,), ui)
             _paste(bg, bimg, sc(x), sc(y))
         _paste(bg, sep, sc(10), sc(128) - sep.height // 2)
@@ -340,26 +425,30 @@ class ScalePanel(_TerrariaPanel):
         canvas.create_image(0, 0, anchor="nw", image=self._photo)
 
         title_font = self._font(15, True)
-        val_font = self._font(16, True)
-        btn_font = self._font(16, True)
+        small_font = self._font(10)
+        val_font = self._font(18, True)
+        btn_font = self._font(18, True)
         close_font = self._font(13)
-        hint_font = self._font(11)
         theme.canvas_text(canvas, sc(14), sc(19), "自定义大小", title_font,
                           fill="#f4f4f4", anchor="w", thickness=max(1, sc(1)))
-        theme.canvas_text(canvas, box_x + box_w // 2, box_y + box_h // 2,
-                          current, val_font, fill="#ffe745", anchor="center",
+        sub = "回车确认 · Esc 取消" if self._editing else "系数"
+        theme.canvas_text(canvas, box_x + box_w // 2, box_y + sc(15),
+                          sub, small_font, fill="#b8c0d6", anchor="center",
                           thickness=max(1, sc(1)))
-        theme.canvas_text(canvas, sc(34), sc(70), "－", btn_font,
+        if self._editing:
+            shown = (self._edit_buf or "") + "│"
+        else:
+            shown = "%.2f" % float(self.pet.scale_custom)
+        theme.canvas_text(canvas, box_x + box_w // 2, box_y + sc(35),
+                          shown, val_font, fill="#ffe745", anchor="center",
+                          thickness=max(1, sc(1)))
+        theme.canvas_text(canvas, sc(33), sc(81), "－", btn_font,
                           fill="#f4f4f4", anchor="center",
                           thickness=max(1, sc(1)))
-        theme.canvas_text(canvas, sc(226), sc(70), "＋", btn_font,
+        theme.canvas_text(canvas, sc(227), sc(81), "＋", btn_font,
                           fill="#f4f4f4", anchor="center",
                           thickness=max(1, sc(1)))
-        hint = "每步 %.2f · %.1f–%.1f" % (self.step, self.lo, self.hi)
-        theme.canvas_text(canvas, W // 2, sc(111), hint, hint_font,
-                          fill="#b8c0d6", anchor="center",
-                          thickness=max(1, sc(1)))
-        theme.canvas_text(canvas, sc(164 + 42), sc(142 + 14), "关闭",
+        theme.canvas_text(canvas, sc(164 + 42), sc(140 + 14), "关闭",
                           close_font, fill="#f4f4f4", anchor="center",
                           thickness=max(1, sc(1)))
 
@@ -369,7 +458,7 @@ class ScalePanel(_TerrariaPanel):
 # --------------------------------------------------------------------------- #
 class HotkeyPanel(_TerrariaPanel):
     LOGICAL_W = 284
-    LOGICAL_H = 178
+    LOGICAL_H = 152
 
     def __init__(self, pet, x, y):
         super().__init__(pet, x, y)
@@ -399,9 +488,9 @@ class HotkeyPanel(_TerrariaPanel):
     def _build_rects(self):
         sc = self.sc
         self._rects = [
-            (sc(12), sc(138), sc(12 + 62), sc(138 + 28), ("edit",)),
-            (sc(146), sc(138), sc(146 + 60), sc(138 + 28), ("save",)),
-            (sc(212), sc(138), sc(212 + 60), sc(138 + 28), ("cancel",)),
+            (sc(12), sc(112), sc(12 + 62), sc(112 + 28), ("edit",)),
+            (sc(146), sc(112), sc(146 + 60), sc(112 + 28), ("save",)),
+            (sc(212), sc(112), sc(212 + 60), sc(112 + 28), ("cancel",)),
         ]
 
     def start_record(self):
@@ -457,44 +546,44 @@ class HotkeyPanel(_TerrariaPanel):
         hint_text = str(self._hint_lab.cget("text"))
         bg = theme.make_panel(W, H, bg_rgb=theme.PANEL_BG_RGB,
                               bg_alpha=theme.PANEL_BG_ALPHA, border=True,
-                              border_rgb=theme.BORDER_RGB, s=ui)
+                              border_rgb=theme.BORDER_RGB, s=ui).copy()
         sep = theme.make_separator(W - sc(20), s=ui)
-        _paste(bg, sep, sc(10), sc(38) - sep.height // 2)
-        box_w, box_h = W - sc(28), sc(44)
+        _paste(bg, sep, sc(10), sc(34) - sep.height // 2)
+        box_w, box_h = W - sc(28), sc(40)
         box = theme.make_spliced("inner_panel_background.png", box_w, box_h,
                                  border=4, rgb=(255, 255, 255), alpha=255,
                                  s=ui)
-        _paste(bg, box, sc(14), sc(48))
+        _paste(bg, box, sc(14), sc(42))
         frame = theme.make_spliced("settings_inputs_border.png", box_w, box_h,
                                    border=6, rgb=(255, 255, 255), alpha=215,
                                    s=ui)
-        _paste(bg, frame, sc(14), sc(48))
-        _paste(bg, sep, sc(10), sc(122) - sep.height // 2)
+        _paste(bg, frame, sc(14), sc(42))
+        _paste(bg, sep, sc(10), sc(104) - sep.height // 2)
         for kind, x, w in (("edit", 12, 62), ("save", 146, 60),
                            ("cancel", 212, 60)):
             bimg = theme.button_bg(sc(w), sc(28),
                                    self._hover == (kind,), ui)
-            _paste(bg, bimg, sc(x), sc(138))
+            _paste(bg, bimg, sc(x), sc(112))
 
         self._photo = theme.photo(self, bg)
         canvas.create_image(0, 0, anchor="nw", image=self._photo)
 
         title_font = self._font(15, True)
         key_font = self._font(14, True)
-        hint_font = self._font(11)
+        hint_font = self._font(10)
         btn_font = self._font(13)
-        theme.canvas_text(canvas, sc(14), sc(19), "老板键（一键隐藏 / 显示）",
+        theme.canvas_text(canvas, sc(14), sc(17), "老板键（一键隐藏 / 显示）",
                           title_font, fill="#f4f4f4", anchor="w",
                           thickness=max(1, sc(1)))
-        theme.canvas_text(canvas, W // 2, sc(70), key_text, key_font,
+        theme.canvas_text(canvas, W // 2, sc(62), key_text, key_font,
                           fill="#ffe745", anchor="center",
                           thickness=max(1, sc(1)))
         if hint_text:
-            theme.canvas_text(canvas, W // 2, sc(106), hint_text, hint_font,
+            theme.canvas_text(canvas, W // 2, sc(92), hint_text, hint_font,
                               fill="#b8c0d6", anchor="center",
                               thickness=max(1, sc(1)))
         for text, x, w in (("修改", 12, 62), ("保存", 146, 60),
                            ("取消", 212, 60)):
-            theme.canvas_text(canvas, sc(x + w / 2.0), sc(138 + 14), text,
+            theme.canvas_text(canvas, sc(x + w / 2.0), sc(112 + 14), text,
                               btn_font, fill="#f4f4f4", anchor="center",
                               thickness=max(1, sc(1)))

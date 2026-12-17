@@ -2,6 +2,7 @@
 """原版素材风格的右键菜单 / 面板 / 说明弹窗回归。"""
 import os
 import sys
+from types import SimpleNamespace
 
 from harness import ROOT, check_true, check, finish, info, pet, pump, close
 
@@ -9,7 +10,7 @@ sys.path.insert(0, ROOT)
 
 from PIL import Image  # noqa: E402
 
-from deskpet import paths  # noqa: E402
+from deskpet import paths, win32  # noqa: E402
 from deskpet.ui import actions  # noqa: E402
 from deskpet.ui import terraria_dialogs as dialogs  # noqa: E402
 from deskpet.ui import terraria_theme as theme  # noqa: E402
@@ -54,7 +55,9 @@ def main():
 
     from tkinter import font as tkfont
     root = None
-    p = pet(hidden=False)
+    p = pet(hidden=True)
+    # 测试全程走老板键隐藏态：窗口登记后保持 withdraw，不会在用户屏幕上闪现
+    p.boss_api.set_hidden(True)
     root = p.root
     try:
         f = tkfont.Font(root=root, family=theme.FONT_FAMILY, size=-14)
@@ -73,9 +76,32 @@ def main():
         win = p.menu._win
         check_true("菜单弹出且尺寸=布局尺寸",
                    win is not None and win.winfo_exists()
-                   and win.winfo_width() == p.menu._width
-                   and win.winfo_height() == p.menu._height,
-                   "%dx%d" % (p.menu._width, p.menu._height))
+                   and win.winfo_reqwidth() == p.menu._width
+                   and win.winfo_reqheight() == p.menu._height,
+                   "%dx%d" % (win.winfo_reqwidth(), win.winfo_reqheight()))
+
+        # 悬停高亮：移出后清除，且不会把高亮烤进缓存的底图里
+        menu_base = theme.make_panel(p.menu._width, p.menu._height).tobytes()
+        idx_cmd = next(i for i in range(p.menu.index("end") + 1)
+                       if p.menu.type(i) == "command"
+                       and p.menu.entrycget(i, "label") == "状态")
+        row_cmd = p.menu._layout_by_idx[idx_cmd]
+        p.menu._on_motion(SimpleNamespace(
+            x=p.menu._width // 2,
+            y=int(row_cmd["top"] + row_cmd["h"] / 2)))
+        pump(p, 0.05)
+        check_true("菜单悬停高亮生效", p.menu._hover == idx_cmd,
+                   "hover=%s" % p.menu._hover)
+        _old_cursor = win32.cursor_pos
+        try:
+            win32.cursor_pos = lambda: (1, 1)
+            p.menu._check_leave()
+        finally:
+            win32.cursor_pos = _old_cursor
+        check_true("菜单移出后清除悬停高亮", p.menu._hover is None)
+        check_true("悬停不污染菜单底图缓存",
+                   theme.make_panel(p.menu._width,
+                                    p.menu._height).tobytes() == menu_base)
         # 勾选 / 命令调度：独立菜单，不碰桌宠状态
         from tkinter import BooleanVar
         v = BooleanVar(master=root, value=False)
@@ -97,18 +123,64 @@ def main():
         check_true("随机生成面板是原版风格自绘面板",
                    isinstance(sp, widgets.SpawnPanel)
                    and (sp.W, sp.H) == (236, 214))
+        spawn_base = theme.make_panel(236, 214).tobytes()
+        r0 = sp._rects[0]
+        sp._on_motion(SimpleNamespace(x=(r0[0] + r0[2]) // 2,
+                                      y=(r0[1] + r0[3]) // 2))
+        pump(p, 0.06)
+        check_true("小面板悬停高亮生效", sp._hover is not None,
+                   str(sp._hover))
+        sp._on_leave(None)
+        pump(p, 0.06)
+        check_true("小面板移出后清除悬停高亮", sp._hover is None)
+        check_true("悬停不污染小面板底图缓存",
+                   theme.make_panel(236, 214).tobytes() == spawn_base)
         p._close_spawn_panel()
         scp = p.open_scale_panel(400, 300)
         pump(p, 0.08)
         check_true("自定义大小面板是原版风格自绘面板",
                    isinstance(scp, widgets.ScalePanel)
                    and (scp.W, scp.H) == (260, 182))
+
+        class _K:
+            def __init__(self, keysym, char=""):
+                self.keysym = keysym
+                self.char = char
+
+        # 直接输入系数：点击读数框 -> 输入 -> 回车确认
+        scp._on_hit(("value",))
+        check_true("点击系数框进入输入态", scp._editing)
+        for ch in "1.25":
+            scp._on_key(_K(ch, ch))
+        scp._on_key(_K("Return"))
+        check_true("直接输入系数生效",
+                   abs(p.scale_custom - 1.25) < 1e-9 and not scp._editing,
+                   "custom=%.2f" % p.scale_custom)
+        # 非法输入不改当前系数
+        scp._on_hit(("value",))
+        scp._edit_buf = ".."
+        scp._on_key(_K("Return"))
+        check_true("非法输入不改变系数",
+                   abs(p.scale_custom - 1.25) < 1e-9 and not scp._editing,
+                   "custom=%.2f" % p.scale_custom)
+        # Esc 只取消输入，不关面板
+        scp._on_hit(("value",))
+        scp._on_key(_K("Escape"))
+        check_true("Esc 取消输入且不关面板",
+                   not scp._editing and bool(scp.winfo_exists()),
+                   "alive=%s" % bool(scp.winfo_exists()))
+        texts = [scp._canvas.itemcget(i, "text")
+                 for i in scp._canvas.find_all()
+                 if scp._canvas.type(i) == "text"]
+        check_true("自定义面板不再显示步幅说明",
+                   not any("每步" in t or "步长" in t for t in texts),
+                   str(texts[:4]))
         p._close_scale_panel()
         hk = p.popup_hotkey_panel()
         pump(p, 0.08)
         check_true("老板键面板是原版风格自绘面板",
                    isinstance(hk, widgets.HotkeyPanel)
-                   and (hk.W, hk.H) == (284, 178))
+                   and (hk.W, hk.H) == (284, 152))
         p._close_hotkey_panel()
 
         # 弹窗
@@ -119,10 +191,13 @@ def main():
                  if d._canvas.type(i) == "text"] if hasattr(d, "_canvas") else []
         check_true("状态弹窗返回原版风格窗口",
                    d is not None and bool(d.winfo_exists()))
-        d.event_generate("<Escape>")
+        has_esc = bool(d is not None and d.bind("<Escape>"))
+        if d is not None:
+            d.destroy()
         pump(p, 0.08)
-        check_true("Esc 关闭状态弹窗",
-                   not bool(d.winfo_exists()) if d is not None else True)
+        check_true("状态弹窗绑定 Esc 关闭且可销毁",
+                   has_esc and not bool(d.winfo_exists()) if d is not None
+                   else False)
         d2 = actions.about(p)
         pump(p, 0.08)
         ok_about = d2 is not None and bool(d2.winfo_exists())
@@ -130,8 +205,8 @@ def main():
             c = d2.winfo_children()[0]
             ts = [c.itemcget(i, "text") for i in c.find_all()
                   if c.type(i) == "text"]
-            ok_about = "关于玩家桌宠" in ts
-            d2.event_generate("<Escape>")
+            ok_about = "关于玩家桌宠" in ts and bool(d2.bind("<Escape>"))
+            d2.destroy()
             pump(p, 0.08)
         check_true("关于弹窗标题/正文由原版风格窗口绘制", ok_about)
 

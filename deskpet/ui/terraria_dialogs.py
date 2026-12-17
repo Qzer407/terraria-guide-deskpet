@@ -134,7 +134,7 @@ def show_dialog(pet=None, title: str = "", text: str = "", *,
             return
         bg = theme.make_panel(W, H, bg_rgb=theme.PANEL_BG_RGB,
                               bg_alpha=242, border=True,
-                              border_rgb=theme.BORDER_RGB, s=ui)
+                              border_rgb=theme.BORDER_RGB, s=ui).copy()
         icon = theme.scaled_texture("chat.png", ui)
         ix, iy = pad, (header_h - icon.height) // 2
         _paste(bg, icon, ix, iy)
@@ -202,18 +202,21 @@ def show_dialog(pet=None, title: str = "", text: str = "", *,
 
     redraw()
     win.update_idletasks()
-    win.deiconify()
+    hidden = bool(getattr(api, "hidden", False))
+    if not hidden:
+        win.deiconify()
     if api is not None:
         try:
             api.register_window(win)
             state["registered"] = True
         except Exception:
             pass
-    try:
-        win.lift()
-        win.focus_force()
-    except Exception:
-        pass
+    if not hidden:
+        try:
+            win.lift()
+            win.focus_force()
+        except Exception:
+            pass
     if modal:
         try:
             win.grab_set()
