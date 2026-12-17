@@ -98,6 +98,16 @@ def main():
     long_names = [n for n in labels if len(n) > 2]
     check_true("动作菜单名不超过两个字", bool(labels) and not long_names,
                "共 %d 项，超标：%s" % (len(labels), long_names or "无"))
+    check_true("动作菜单里是「招手」不是「摸头」",
+               "招手" in labels and "摸头" not in labels,
+               "动作菜单：%s" % "、".join(labels))
+    top_labels = [p.menu.entrycget(i, "label")
+                  for i in range(p.menu.index("end") + 1)
+                  if p.menu.type(i) != "separator"]
+    check_true("主菜单是「状态」「跟随」而非长名称",
+               "状态" in top_labels and "跟随" in top_labels
+               and "看看状态" not in top_labels and "跟随鼠标" not in top_labels,
+               "主菜单：%s" % "、".join(l for l in top_labels if l))
 
     # 设置里不再挂「动作」微调子菜单：睡姿 / Zzz 固定默认值，不提供现场调整入口
     cfg_sub = None

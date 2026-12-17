@@ -2,7 +2,7 @@
 """右键菜单：一级只留常用项，设置类收进二级菜单。
 
 排菜单的规矩（改之前先看一眼）：
-    · 一级菜单：皮肤 / 动作 / 事件 / 接管 / 跟随鼠标 / 大小 / 设置 / 状态 / 关于 / 退出
+    · 一级菜单：皮肤 / 动作 / 事件 / 接管 / 跟随 / 大小 / 设置 / 状态 / 关于 / 退出
     · 勾选项（接管、跟随、随机刷新、总在最前、开机自启）用 BooleanVar，
       勾完立刻把值写回 `pet` —— 别让菜单变量和实例状态各存一份
     · 每项都指向 `pet` 上的门面方法，菜单不自己实现动作
@@ -45,7 +45,7 @@ def build_menu(pet):
     # ---------- 动作 ----------
     # 名字一律两个字：菜单窄，长了容易顶到屏幕边上，扫一眼也快
     act = _sub(pet, "动作")
-    act.add_command(label="摸头", command=pet.pet_head)
+    act.add_command(label="招手", command=pet.pet_head)
     act.add_command(label="投喂", command=pet.feed)
     act.add_separator()
     act.add_command(label="砍树", command=pet.chop_tree)
@@ -93,7 +93,7 @@ def build_menu(pet):
 
     pet.menu.add_separator()
     pet.follow_var = tk.BooleanVar(value=pet.follow)
-    pet.menu.add_checkbutton(label="跟随鼠标", variable=pet.follow_var,
+    pet.menu.add_checkbutton(label="跟随", variable=pet.follow_var,
                              command=pet._toggle_follow)
 
     # ---------- 天气 ----------
@@ -122,7 +122,7 @@ def build_menu(pet):
     cfg.add_command(label="老板键", command=pet.popup_hotkey_panel)
 
     pet.menu.add_separator()
-    pet.menu.add_command(label="看看状态", command=pet.show_status)
+    pet.menu.add_command(label="状态", command=pet.show_status)
     pet.menu.add_command(label="关于", command=pet.about)
     pet.menu.add_command(label="退出", command=pet.quit)
     return pet.menu
