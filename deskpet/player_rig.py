@@ -165,13 +165,23 @@ def _strip_t(n: int, row: int, rgb: tuple, variant: int = 0) -> Image.Image:
 # --------------------------------------------------------------------------- #
 # 发型
 # --------------------------------------------------------------------------- #
-@lru_cache(maxsize=512)
-def _hair_frame(style: int, row: int) -> Image.Image | None:
-    """Player_Hair_N.png 是竖排 14 帧（40x784），行号 0..13 = 步行行号 - 6。"""
+@lru_cache(maxsize=1024)
+def _hair_frame(style: int, row: int, alt: bool = False) -> Image.Image | None:
+    """Player_Hair_N.png 是竖排 14 帧（40x784），行号 0..13 = 步行行号 - 6。
+
+    alt=True 时优先读 Player_HairAlt_N.png（原版 hatHair 头饰发型）；
+    缺文件回退普通 Player_Hair_N。
+    """
     if style <= 0 or style > character.MAX_HAIR:
         return None
-    p = os.path.join(paths.PLAYER_HAIR_DIR, "player_hair_%d.png" % int(style))
-    if not os.path.isfile(p):
+    candidates = []
+    if alt:
+        candidates.append(os.path.join(
+            paths.PLAYER_HAIR_ALT_DIR, "player_hair_alt_%d.png" % int(style)))
+    candidates.append(os.path.join(
+        paths.PLAYER_HAIR_DIR, "player_hair_%d.png" % int(style)))
+    p = next((x for x in candidates if os.path.isfile(x)), None)
+    if p is None:
         return None
     try:
         im = Image.open(p).convert("RGBA")
@@ -179,7 +189,7 @@ def _hair_frame(style: int, row: int) -> Image.Image | None:
         return None
     row = max(0, min(13, int(row)))
     y = row * FH
-    got = im.crop((0, y, FW, y + FH))
+    got = im.crop((0, y, FW, min(im.height, y + FH)))
     if got.width != FW or got.height != FH:
         fixed = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
         fixed.alpha_composite(got, (0, 0))
@@ -204,8 +214,9 @@ def back_hair_draw(style: int) -> bool:
     return flag
 
 
-def _hair_tinted(style: int, row: int, color: tuple, front: bool) -> tuple[Image.Image, tuple[int, int]] | None:
-    frame = _hair_frame(style, row)
+def _hair_tinted(style: int, row: int, color: tuple, front: bool,
+                 alt: bool = False) -> tuple[Image.Image, tuple[int, int]] | None:
+    frame = _hair_frame(style, row, bool(alt))
     if frame is None:
         return None
     if back_hair_draw(style):
@@ -221,6 +232,82 @@ def _hair_tinted(style: int, row: int, color: tuple, front: bool) -> tuple[Image
     elif style == 164:
         dx = -2
     return _tint(got, color), (dx, dy)
+
+
+# --------------------------------------------------------------------------- #
+# 原版护甲贴图（角色创建「类型」页的套装预览）
+# --------------------------------------------------------------------------- #
+# 原版 Player.GetHairSettings（1.4.5.8）：
+#   头 12（泳装墨镜）= fullHair：正常 Player_Hair + 墨镜压在头发上；
+#   头 15/190/289（礼帽/头纱/神圣头冠）= hatHair：Player_HairAlt 在前、头饰压在头发上；
+#   头 3（银盔）两个列表都不在：不画头发，只画头盔。
+ARMOR_FULL_HAIR_HEADS = frozenset((12,))
+ARMOR_HAT_HAIR_HEADS = frozenset((15, 190, 289))
+# PlayerDrawSet.missingHand：身体贴图不含手臂的套装（正装女礼服/男泳裤），
+# 原版在盔甲之后仍画皮肤手臂 + 手（layer 7/5 与 7/9）。
+ARMOR_MISSING_HAND_BODIES = frozenset((191, 199))
+_ARMOR_CACHE: dict[tuple[str, int], Image.Image | None] = {}
+
+
+def _armor_image(kind: str, idx: int) -> Image.Image | None:
+    """读取原版护甲贴图：kind = head(竖排 20 帧) / body(9x4 合成图集) / legs(竖排 20 帧)。"""
+    idx = int(idx)
+    if idx <= 0:
+        return None
+    key = (kind, idx)
+    if key in _ARMOR_CACHE:
+        return _ARMOR_CACHE[key]
+    fname = {"head": "head/armor_head_%d.png",
+             "body": "body/armor_body_%d.png",
+             "legs": "legs/armor_legs_%d.png"}.get(kind)
+    im = None
+    if fname:
+        p = os.path.join(paths.PLAYER_ARMOR_DIR, fname % idx)
+        if os.path.isfile(p):
+            try:
+                im = Image.open(p).convert("RGBA")
+            except Exception:
+                im = None
+    _ARMOR_CACHE[key] = im
+    return im
+
+
+def _armor_strip(kind: str, idx: int, row: int) -> Image.Image | None:
+    """头/腿护甲竖排贴图取一帧（40x56，越界补透明；原版头部会裁掉底部 4px）。"""
+    im = _armor_image(kind, idx)
+    if im is None:
+        return None
+    row = max(0, min(19, int(row)))
+    y = row * FH
+    got = im.crop((0, y, min(FW, im.width), min(im.height, y + FH)))
+    if got.width != FW or got.height != FH:
+        fixed = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
+        fixed.alpha_composite(got, (0, 0))
+        got = fixed
+    if kind == "head":
+        # DrawPlayer_21_Head: bodyFrame5.Height -= 4
+        clipped = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
+        clipped.alpha_composite(got.crop((0, 0, FW, FH - 4)), (0, 0))
+        return clipped
+    return got
+
+
+def _armor_cell(idx: int, col: int, row: int) -> Image.Image | None:
+    """躯干合成图集 Armor_Body_N（9列x4行，每格 40x56）取一格。"""
+    im = _armor_image("body", idx)
+    if im is None:
+        return None
+    col = max(0, int(col))
+    row = max(0, int(row))
+    x0, y0 = col * FW, row * FH
+    if x0 >= im.width or y0 >= im.height:
+        return None
+    got = im.crop((x0, y0, min(im.width, x0 + FW), min(im.height, y0 + FH)))
+    if got.width != FW or got.height != FH:
+        fixed = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
+        fixed.alpha_composite(got, (0, 0))
+        got = fixed
+    return got
 
 
 # --------------------------------------------------------------------------- #
@@ -246,7 +333,7 @@ def _put_shift(dst: Image.Image, src: Image.Image, dy: int = 0):
     dst.alpha_composite(piece, (0, y0))
 
 
-@lru_cache(maxsize=256)
+@lru_cache(maxsize=512)
 def _compose_custom_impl(hair: int, variant: int, male: bool,
                          hair_color: tuple, eye_color: tuple, skin_color: tuple,
                          shirt_color: tuple, under_color: tuple,
@@ -254,13 +341,23 @@ def _compose_custom_impl(hair: int, variant: int, male: bool,
                          body_row: int, leg_row: int, hair_row: int,
                          front_col: int, front_row: int,
                          back_col: int, back_row: int,
-                         torso_col: int, torso_row: int, eye_frame: int = 0):
+                         torso_col: int, torso_row: int, eye_frame: int = 0,
+                         armor_head: int = 0, armor_body: int = 0,
+                         armor_legs: int = 0):
     back = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
-    # 1. 后发垫底
-    bh = _hair_tinted(hair, hair_row, hair_color, front=False)
-    if bh is not None:
-        im, off = bh
-        back.alpha_composite(im, off)
+    ah, ab, al = int(armor_head), int(armor_body), int(armor_legs)
+    # 原版 Player.GetHairSettings：按头盔类型决定头发怎么画
+    armor_hat_hair = ah in ARMOR_HAT_HAIR_HEADS       # Player_HairAlt
+    armor_full_hair = ah in ARMOR_FULL_HAIR_HEADS     # 正常头发 + 墨镜
+    armor_hides_hair = bool(ah) and not (armor_hat_hair or armor_full_hair)  # 银盔：不画发
+    use_alt_hair = armor_hat_hair
+    # 1. 后发垫底（DrawPlayer_01_BackHair）
+    if not armor_hides_hair:
+        bh = _hair_tinted(hair, hair_row, hair_color, front=False,
+                          alt=use_alt_hair)
+        if bh is not None:
+            im, off = bh
+            back.alpha_composite(im, off)
 
     female = not male
     dy = -2 if int(body_row) in HEADGEAR_BODY_DY else 0
@@ -268,25 +365,50 @@ def _compose_custom_impl(hair: int, variant: int, male: bool,
     base_torso_row = int(torso_row) - fem_dy
     sh_col, sh_row = 0, base_torso_row + 1 + fem_dy
     bsh_col, bsh_row = 1, base_torso_row + 1 + fem_dy
+    missing_hand = bool(ab) and ab in ARMOR_MISSING_HAND_BODIES
 
-    # 2. 躯干皮肤 3（DrawPlayer_12_Skin_Composite，随头部摆动上移）
+    # 2. 躯干皮肤 3（DrawPlayer_12_Skin_Composite，随头部摆动上移；护甲下仍画）
     _put_shift(back, _cell_t(3, torso_col, torso_row, skin_color, variant), dy)
-    # 3. 腿：皮肤 10 → 裤子 11 → 鞋 12（用 legFrame 行，不随头部摆动）
+    # 3. 腿：皮肤 10 始终垫底；DrawPlayer_13_Leggings 有护甲腿只画 ArmorLeg，
+    #    否则再画裤子 11 → 鞋 12
     back.alpha_composite(_strip_t(10, leg_row, skin_color, variant))
-    back.alpha_composite(_strip_t(11, leg_row, pants_color, variant))
-    back.alpha_composite(_strip_t(12, leg_row, shoes_color, variant))
-    # 4. 后臂：皮肤 7 → 手 5 → 内衬袖 8 → 上衣袖 13（DrawPlayer_12_SkinComposite_BackArmShirt）
-    for n, rgb in ((7, skin_color), (5, skin_color),
-                   (8, under_color), (13, shirt_color)):
-        _put_shift(back, _cell_t(n, back_col, back_row, rgb, variant), dy)
+    if al > 0:
+        leg_a = _armor_strip("legs", al, leg_row)
+        if leg_a is not None:
+            back.alpha_composite(leg_a)
+    else:
+        back.alpha_composite(_strip_t(11, leg_row, pants_color, variant))
+        back.alpha_composite(_strip_t(12, leg_row, shoes_color, variant))
+    # 4. 后臂（DrawPlayer_12_SkinComposite_BackArmShirt）：
+    #    有身体护甲时先垫皮肤 7/5（原版 missingArm 分支），不再画内衬袖 8 / 上衣袖 13，
+    #    再按合成图集在背肩格/后臂格画护甲（DrawCompositeArmorPiece）
+    if ab > 0:
+        for n, rgb in ((7, skin_color), (5, skin_color)):
+            _put_shift(back, _cell_t(n, back_col, back_row, rgb, variant), dy)
+        bsh = _armor_cell(ab, bsh_col, bsh_row)
+        if bsh is not None:
+            _put_shift(back, bsh, dy)
+        barm = _armor_cell(ab, back_col, back_row)
+        if barm is not None:
+            _put_shift(back, barm, dy)
+    else:
+        for n, rgb in ((7, skin_color), (5, skin_color),
+                       (8, under_color), (13, shirt_color)):
+            _put_shift(back, _cell_t(n, back_col, back_row, rgb, variant), dy)
     # 5. 长外套下摆 14：仅 skinVariant 3/8/7，legFrame 行、上衣色（DrawPlayer_15_SkinLongCoat）
     if int(variant) in (3, 7, 8):
         back.alpha_composite(_strip_t(14, leg_row, shirt_color, variant))
-    # 6. 躯干复合（DrawPlayer_17_TorsoComposite）：背肩 4/6 → 躯干 4/6
-    for n, rgb in ((4, under_color), (6, shirt_color)):
-        _put_shift(back, _cell_t(n, bsh_col, bsh_row, rgb, variant), dy)
-    for n, rgb in ((4, under_color), (6, shirt_color)):
-        _put_shift(back, _cell_t(n, torso_col, torso_row, rgb, variant), dy)
+    # 6. 躯干复合（DrawPlayer_17_TorsoComposite）：有护甲只画护甲躯干格，
+    #    无护甲才画背肩 4/6 → 躯干 4/6
+    if ab > 0:
+        torso_a = _armor_cell(ab, torso_col, torso_row)
+        if torso_a is not None:
+            _put_shift(back, torso_a, dy)
+    else:
+        for n, rgb in ((4, under_color), (6, shirt_color)):
+            _put_shift(back, _cell_t(n, bsh_col, bsh_row, rgb, variant), dy)
+        for n, rgb in ((4, under_color), (6, shirt_color)):
+            _put_shift(back, _cell_t(n, torso_col, torso_row, rgb, variant), dy)
     # 7. 头：皮肤 0 → 眼白 1（原版 Color.White）→ 瞳孔 2
     back.alpha_composite(_strip_t(0, body_row, skin_color, variant))
     back.alpha_composite(_strip_t(1, body_row, (255, 255, 255), variant))
@@ -298,22 +420,42 @@ def _compose_custom_impl(hair: int, variant: int, male: bool,
         if lid is not None:
             lid = lid.crop((0, int(eye_frame) * FH, FW, (int(eye_frame) + 1) * FH))
             _put_shift(back, _tint(lid, skin_color), dy)
-    # 8. 前发（长后发只画顶部 26px，其余已在体后）
-    fh = _hair_tinted(hair, hair_row, hair_color, front=True)
-    if fh is not None:
-        im, off = fh
-        back.alpha_composite(im, off)
+    # 8. 前发（长后发只画顶部 26px，其余已在体后）；hatHair 用 PlayerHairAlt
+    if not armor_hides_hair:
+        fh = _hair_tinted(hair, hair_row, hair_color, front=True,
+                          alt=use_alt_hair)
+        if fh is not None:
+            im, off = fh
+            back.alpha_composite(im, off)
+    # 8.1 头盔/头饰压在头发上方（DrawPlayer_21_Head 标准分支 4460/4542）
+    if ah > 0:
+        head_a = _armor_strip("head", ah, body_row)
+        if head_a is not None:
+            back.alpha_composite(head_a)
 
     # 9. 前肩 + 前臂单独一层（DrawPlayer_28_ArmOverItemComposite；工具夹在身体和前臂间）
     arm = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
-    # compShoulderOverFrontArm=true（步行 6..19 帧）：先前肩 7/8/13/6
-    for n, rgb in ((7, skin_color), (8, under_color),
-                   (13, shirt_color), (6, shirt_color)):
-        _put_shift(arm, _cell_t(n, sh_col, sh_row, rgb, variant), dy)
-    # 再前臂 7 → 8 → 13 → 6（正常无缺手时不画 9）
-    for n, rgb in ((7, skin_color), (8, under_color),
-                   (13, shirt_color), (6, shirt_color)):
-        _put_shift(arm, _cell_t(n, front_col, front_row, rgb, variant), dy)
+    if ab > 0:
+        # 原版 row0/6..19：compShoulderOverFrontArm=true →
+        # 皮肤前臂 7 →（missingHand 手 9）→ 前臂护甲 → 前肩护甲
+        _put_shift(arm, _cell_t(7, front_col, front_row, skin_color, variant), dy)
+        if missing_hand:
+            _put_shift(arm, _cell_t(9, front_col, front_row, skin_color, variant), dy)
+        farm = _armor_cell(ab, front_col, front_row)
+        if farm is not None:
+            _put_shift(arm, farm, dy)
+        fsh = _armor_cell(ab, sh_col, sh_row)
+        if fsh is not None:
+            _put_shift(arm, fsh, dy)
+    else:
+        # compShoulderOverFrontArm=true（步行 6..19 帧）：先前肩 7/8/13/6
+        for n, rgb in ((7, skin_color), (8, under_color),
+                       (13, shirt_color), (6, shirt_color)):
+            _put_shift(arm, _cell_t(n, sh_col, sh_row, rgb, variant), dy)
+        # 再前臂 7 → 8 → 13 → 6（正常无缺手时不画 9）
+        for n, rgb in ((7, skin_color), (8, under_color),
+                       (13, shirt_color), (6, shirt_color)):
+            _put_shift(arm, _cell_t(n, front_col, front_row, rgb, variant), dy)
     return back, arm
 
 
@@ -322,8 +464,11 @@ def compose_custom_layers(appearance, body_row: int = 6, leg_row: int | None = N
                           front_col: int | None = None, front_row: int = 0,
                           back_col: int | None = None, back_row: int | None = None,
                           torso_cell: tuple[int, int] | None = None,
-                          eye_frame: int = 0):
-    """按 Character 合成任意一帧，返回 (身体+头+前发, 前臂) 两层 40x56。"""
+                          eye_frame: int = 0, armor=None):
+    """按 Character 合成任意一帧，返回 (身体+头+前发, 前臂) 两层 40x56。
+
+    armor=(head, body, legs) 为原版护甲/头饰槽位号（0 表示空），仅角色创建预览传。
+    """
     if appearance is None:
         appearance = character.current()
     if not custom_available():
@@ -352,6 +497,7 @@ def compose_custom_layers(appearance, body_row: int = 6, leg_row: int | None = N
     if not male:
         torso_row = min(3, torso_row + 2)
     c = ap.colors
+    ah, ab, al = (0, 0, 0) if armor is None else tuple(int(x) for x in armor)
     return _compose_custom_impl(
         int(ap.hair), variant, bool(male),
         tuple(c["hair_color"]), tuple(c["eye_color"]), tuple(c["skin_color"]),
@@ -359,7 +505,8 @@ def compose_custom_layers(appearance, body_row: int = 6, leg_row: int | None = N
         tuple(c["pants_color"]), tuple(c["shoe_color"]),
         int(body_row), int(leg_row), int(hair_row),
         int(front_col), int(front_row), int(back_col), int(back_row),
-        int(torso_col), int(torso_row), int(eye_frame))
+        int(torso_col), int(torso_row), int(eye_frame),
+        int(ah), int(ab), int(al))
 
 
 def compose_custom_frame(appearance, body_row: int = 6, leg_row: int | None = None,
@@ -367,10 +514,10 @@ def compose_custom_frame(appearance, body_row: int = 6, leg_row: int | None = No
                          front_col: int | None = None, front_row: int = 0,
                          back_col: int | None = None, back_row: int | None = None,
                          torso_cell: tuple[int, int] | None = None,
-                         eye_frame: int = 0) -> Image.Image | None:
+                         eye_frame: int = 0, armor=None) -> Image.Image | None:
     got = compose_custom_layers(appearance, body_row, leg_row, hair_row,
                                 front_col, front_row, back_col, back_row, torso_cell,
-                                eye_frame)
+                                eye_frame, armor)
     if got is None:
         return None
     back, arm = got
@@ -412,9 +559,9 @@ def character_frame(appearance, frame_index: int, eye_frame: int = 0) -> Image.I
                                 eye_frame=eye_frame)
 
 
-def preview_row(appearance, row: int) -> Image.Image | None:
+def preview_row(appearance, row: int, armor=None) -> Image.Image | None:
     """角色创建预览：原版 UICharacter 按 6..19 行逐帧走（行-6 = 发型帧）。"""
-    return compose_custom_frame(appearance, body_row=int(row))
+    return compose_custom_frame(appearance, body_row=int(row), armor=armor)
 
 
 # --------------------------------------------------------------------------- #

@@ -488,3 +488,88 @@ def ensure_shown(hwnd: int, topmost: bool = True) -> bool:
     except Exception:
         pass
     return changed
+# --------------------------------------------------------------------------- #
+# 剪贴板（Win32，带重试）：原版角色创建模板 / HEX 复制粘贴
+# --------------------------------------------------------------------------- #
+_CF_UNICODETEXT = 13
+_GMEM_MOVEABLE = 0x0002
+
+_u32.OpenClipboard.argtypes = [wintypes.HWND]
+_u32.OpenClipboard.restype = wintypes.BOOL
+_u32.CloseClipboard.argtypes = []
+_u32.CloseClipboard.restype = wintypes.BOOL
+_u32.EmptyClipboard.argtypes = []
+_u32.EmptyClipboard.restype = wintypes.BOOL
+_u32.IsClipboardFormatAvailable.argtypes = [wintypes.UINT]
+_u32.IsClipboardFormatAvailable.restype = wintypes.BOOL
+_u32.GetClipboardData.argtypes = [wintypes.UINT]
+_u32.GetClipboardData.restype = ctypes.c_void_p
+_u32.SetClipboardData.argtypes = [wintypes.UINT, ctypes.c_void_p]
+_u32.SetClipboardData.restype = ctypes.c_void_p
+_k32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+_k32.GlobalAlloc.restype = ctypes.c_void_p
+_k32.GlobalLock.argtypes = [ctypes.c_void_p]
+_k32.GlobalLock.restype = ctypes.c_void_p
+_k32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+_k32.GlobalUnlock.restype = wintypes.BOOL
+_k32.GlobalFree.argtypes = [ctypes.c_void_p]
+_k32.GlobalFree.restype = ctypes.c_void_p
+
+
+def clipboard_get_text(retries: int = 12, delay: float = 0.015):
+    """读 CF_UNICODETEXT；成功返回 str（剪贴板为空返回 ""），拿不到剪贴板返回 None。
+
+    剪贴板是全局独占资源，其它程序（输入法/剪贴板管理器/终端）短暂占有时
+    Tk 的 clipboard_get 会直接抛 TclError；这里按 Win32 方式重试。
+    """
+    import time
+    for i in range(max(1, int(retries))):
+        if _u32.OpenClipboard(None):
+            try:
+                if not _u32.IsClipboardFormatAvailable(_CF_UNICODETEXT):
+                    return ""
+                handle = _u32.GetClipboardData(_CF_UNICODETEXT)
+                if not handle:
+                    return ""
+                ptr = _k32.GlobalLock(handle)
+                if not ptr:
+                    return ""
+                try:
+                    return ctypes.wstring_at(ptr) or ""
+                finally:
+                    _k32.GlobalUnlock(handle)
+            finally:
+                _u32.CloseClipboard()
+        if i + 1 < retries:
+            time.sleep(delay)
+    return None
+
+
+def clipboard_set_text(text: str, retries: int = 12, delay: float = 0.015) -> bool:
+    """写 CF_UNICODETEXT（系统接管内存副本）；剪贴板被占用时重试。"""
+    import time
+    data = (str(text) + "\0").encode("utf-16-le")
+    for i in range(max(1, int(retries))):
+        if _u32.OpenClipboard(None):
+            try:
+                _u32.EmptyClipboard()
+                handle = _k32.GlobalAlloc(_GMEM_MOVEABLE, len(data))
+                if not handle:
+                    return False
+                ptr = _k32.GlobalLock(handle)
+                if not ptr:
+                    _k32.GlobalFree(handle)
+                    return False
+                try:
+                    ctypes.memmove(ptr, data, len(data))
+                finally:
+                    _k32.GlobalUnlock(handle)
+                if not _u32.SetClipboardData(_CF_UNICODETEXT, handle):
+                    _k32.GlobalFree(handle)
+                    return False
+                return True
+            finally:
+                _u32.CloseClipboard()
+        if i + 1 < retries:
+            time.sleep(delay)
+    return False

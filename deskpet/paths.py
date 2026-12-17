@@ -47,6 +47,10 @@ GUIDE_SHEET = os.path.join(CHARACTERS, "guide", "guide_sheet.png")
 PLAYER_DIR = os.path.join(CHARACTERS, "player")
 # 原版发型遮罩（Player_Hair_1..227.png）、衣服体型变体（Player_n_l.png）、创建角色 UI 贴图
 PLAYER_HAIR_DIR = os.path.join(PLAYER_DIR, "hair")
+# 原版 Player_HairAlt_N.png（帽檐下/头饰下的替代发型，GetHairSettings 的 hatHair 用）
+PLAYER_HAIR_ALT_DIR = os.path.join(PLAYER_DIR, "hair_alt")
+# 原版护甲贴图（Armor_Head_N / Armor/Armor_N / Armor_Legs_N），角色创建套装预览用
+PLAYER_ARMOR_DIR = os.path.join(PLAYER_DIR, "armor")
 PLAYER_VARIANT_DIR = os.path.join(PLAYER_DIR, "variants")
 PLAYER_UI_DIR = os.path.join(PLAYER_DIR, "creation_ui")
 # 原版通用 UI 贴图（Images/UI、Inventory_Back、Settings_Toggle 等，逐文件取自原版）

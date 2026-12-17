@@ -635,6 +635,111 @@ def main():
         tox2, toy2 = panel._tooltip_xy(cc.TOOLTIPS[("cat", 9)])
         check("底部 tooltip Y 钳到窗口高-30",
               toy2 == cc.LOGICAL_H - 30, str((tox2, toy2)))
+        # ---------------- 类型页：护甲套装预览（原版 UpdatePreviewItems） ----------------
+        st_draft = panel.draft.copy()
+        st_state = (panel.hair_chosen, panel.voice_variant, panel.pitch_pos,
+                    panel.armor_preview, panel.voice_play_count)
+        check("原版护甲预览槽位映射（男/女，无/银/神圣/正装/泳装）",
+              cc.armor_preview_slots(0, True) == (0, 0, 0) and
+              cc.armor_preview_slots(0, False) == (0, 0, 0) and
+              cc.armor_preview_slots(1, True) == (3, 3, 3) and
+              cc.armor_preview_slots(1, False) == (3, 3, 3) and
+              cc.armor_preview_slots(2, True) == (289, 24, 23) and
+              cc.armor_preview_slots(2, False) == (289, 24, 23) and
+              cc.armor_preview_slots(3, True) == (15, 10, 10) and
+              cc.armor_preview_slots(3, False) == (190, 191, 0) and
+              cc.armor_preview_slots(4, True) == (12, 199, 245) and
+              cc.armor_preview_slots(4, False) == (12, 255, 243) and
+              cc.armor_preview_slots(99, True) == (0, 0, 0))
+        armor_heads = (3, 12, 15, 190, 289)
+        armor_bodies = (3, 10, 24, 191, 199, 255)
+        armor_legs = (3, 10, 23, 243, 245)
+        check("原版护甲贴图齐全（头/身/腿）",
+              all(rig._armor_image("head", n) is not None for n in armor_heads) and
+              all(rig._armor_image("body", n) is not None for n in armor_bodies) and
+              all(rig._armor_image("legs", n) is not None for n in armor_legs))
+        check("原版 PlayerHairAlt 头饰发型与普通发型不同",
+              rig._hair_frame(1, 0, True) is not None and
+              rig._hair_frame(1, 0, False) is not None and
+              rig._hair_frame(1, 0, True).tobytes() !=
+              rig._hair_frame(1, 0, False).tobytes())
+        # 选男体型 0，记录无甲预览
+        mx, my, mw, mh = panel.cloth_rect(0)
+        click(panel, mx + mw / 2, my + mh / 2)
+        panel.armor_preview = 0
+        base_key = panel._preview_key()
+        base_img = panel._preview_image()
+        base_cloth = panel._cloth_preview(0, 0)
+        ax, ay, aw, ah = panel.cloth_armor_rect(1)
+        click(panel, ax + aw / 2, ay + ah / 2)
+        check("点击银甲预览：主预览与缓存 key 套用护甲", panel.armor_preview == 1 and
+              panel._preview_key() != base_key and
+              panel._preview_image().tobytes() != base_img.tobytes(),
+              str((panel.armor_preview, panel._preview_key())))
+        check("护甲预览同步渲染到体型缩略图",
+              panel._cloth_preview(0, 0).tobytes() != base_cloth.tobytes())
+        # 切到正装：男礼帽/西装；女头纱/礼服（腿甲 0）
+        ax3, ay3, aw3, ah3 = panel.cloth_armor_rect(3)
+        click(panel, ax3 + aw3 / 2, ay3 + ah3 / 2)
+        check("正装预览：男 15/10/10", panel.armor_preview == 3 and
+              cc.armor_preview_slots(3, True) == (15, 10, 10))
+        fx, fy, fw, fh = panel.cloth_rect(5)  # 右侧女体型
+        click(panel, fx + fw / 2, fy + fh / 2)
+        check("护甲预览中点体型按原版先只卸甲不换体型",
+              panel.armor_preview == 0 and
+              ch.is_male_variant(panel.draft.skin_variant))
+        click(panel, fx + fw / 2, fy + fh / 2)
+        ax3, ay3, aw3, ah3 = panel.cloth_armor_rect(3)
+        click(panel, ax3 + aw3 / 2, ay3 + ah3 / 2)
+        check("切换女体型后正装预览使用女版护甲",
+              not ch.is_male_variant(panel.draft.skin_variant) and
+              panel._preview_key()[-1] == (190, 191, 0),
+              str((panel.draft.skin_variant, panel._preview_key())))
+        ax4, ay4, aw4, ah4 = panel.cloth_armor_rect(4)
+        click(panel, ax4 + aw4 / 2, ay4 + ah4 / 2)
+        check("泳装女预览 12/255/243",
+              panel.armor_preview == 4 and
+              panel._preview_key()[-1] == (12, 255, 243) and
+              panel._preview_image() is not None)
+        # 点"无甲"回到无护甲预览
+        nx2, ny2, nw2, nh2 = panel.cloth_armor_rect(0)
+        click(panel, nx2 + nw2 / 2, ny2 + nh2 / 2)
+        panel.armor_preview = 0
+        check("点击无甲清空护甲预览", panel.armor_preview == 0 and
+              panel._preview_key()[-1] == (0, 0, 0))
+        # ---------------- 类型页：模板复制/粘贴（剪贴板 + 点击路径） ----------------
+        tpl_click = ('{"version":1,"hairStyle":%d,"clothingStyle":5,'
+                     '"voiceStyle":3,"voicePitch":0.5,"hairColor":"#123456",'
+                     '"eyeColor":"#223344","skinColor":"#334455",'
+                     '"shirtColor":"#445566","underShirtColor":"#556677",'
+                     '"pantsColor":"#667788","shoeColor":"#778899"}'
+                     % panel.hair_styles[0])
+        panel.armor_preview = 2  # 原版粘贴末尾 Click_CharClothStyle(null,null) 会卸甲
+        check("模板文本写入剪贴板后可读回", panel._clipboard_set(tpl_click) and
+              panel._clipboard_get() == tpl_click,
+              repr(panel._clipboard_get()[:60]))
+        vpc_before = panel.voice_play_count
+        px3, py3, pw3, ph3 = panel.cloth_template_rect(1)  # paste
+        click(panel, px3 + pw3 / 2, py3 + ph3 / 2)
+        check("点击模板粘贴按钮生效（应用模板+卸甲+试听）",
+              panel.draft.hair == panel.hair_styles[0] and
+              panel.draft.skin_variant == 5 and panel.voice_variant == 3 and
+              panel.pitch_pos == 0.75 and
+              panel.draft.colors["hair_color"] == (0x12, 0x34, 0x56) and
+              panel.draft.colors["shoe_color"] == (0x77, 0x88, 0x99) and
+              panel.armor_preview == 0 and
+              panel.voice_play_count == vpc_before + 1,
+              str((panel.draft.hair, panel.draft.skin_variant, panel.voice_variant,
+                   panel.pitch_pos, panel.draft.colors["hair_color"],
+                   panel.armor_preview, panel.voice_play_count)))
+        cx3, cy3, cw3, ch3 = panel.cloth_template_rect(0)  # copy
+        click(panel, cx3 + cw3 / 2, cy3 + ch3 / 2)
+        check("点击模板复制按钮把当前模板写入剪贴板",
+              panel._clipboard_get() == panel._player_template())
+        panel.draft = st_draft
+        (panel.hair_chosen, panel.voice_variant, panel.pitch_pos,
+         panel.armor_preview, panel.voice_play_count) = st_state
+        panel.redraw()
         panel.hover = None
         # 保存：空名字点「创建」先进入命名键盘（allowEmpty=false）
         x, y, w, h = panel.bottom_rect(1)

@@ -26,9 +26,10 @@
       239/237）、3 个模板按钮（Copy/Paste/Randomize）、语音切换/播放/音调
       滑块（TexturePackButtons 帧 + Voice 图标）、UIHorizontalSeparator；
       这些元素全部按 1.4.5.8 源码坐标与贴图绘制，并提供原版中文悬停提示。
-    * 已知剩余差异：文字仍用系统 Tk 字体（未取得原版中文 DynamicSpriteFont），
-      但字号/描边按 MouseText(16) / DeathText*0.7(28) 近似；套装预览点击只
-      记录选中状态，未叠加盔甲图层（缺少原版盔甲贴图组）。
+    * 套装预览：按原版 UpdatePreviewItems / PlayerDrawLayers 合成 ArmorHead /
+      ArmorBodyComposite / ArmorLeg 与 Player_HairAlt，主预览与体型缩略图同步
+      套用；文字仍用系统 Tk 字体（未取得原版中文 DynamicSpriteFont），字号/
+      描边按 MouseText(16) / DeathText*0.7(28) 近似。
 颜色/头发/体型数据在 deskpet.character；角色分层合成在 deskpet.player_rig。
 """
 from __future__ import annotations
@@ -143,6 +144,31 @@ ARMOR_ICON_SPECS = (
     ("item_239.png", False, 0.75),
     ("item_237.png", False, 1.0),
 )
+
+# 原版 UICharacterCreation 的护甲预览分配（索引与 ARMOR_ICON_SPECS 从左到右一致）：
+# 0 无甲；1 银甲 item 91/82/78；2 神圣 item 5660/551/552；
+# 3 正装 male 239/240/241、female 3478/3479/0；
+# 4 泳装 male 237/3785/5649、female 237/5646/5647（Accessory1Item=208 原版
+#   UpdatePreviewItems 未搬运，不参与预览）。
+# 每项为 (男 (head, body, legs), 女 (head, body, legs)) 的头/身/腿护甲槽位号。
+ARMOR_PREVIEW_SETS = (
+    ((0, 0, 0), (0, 0, 0)),
+    ((3, 3, 3), (3, 3, 3)),
+    ((289, 24, 23), (289, 24, 23)),
+    ((15, 10, 10), (190, 191, 0)),
+    ((12, 199, 245), (12, 255, 243)),
+)
+
+
+def armor_preview_slots(index: int, male: bool):
+    """按原版 UpdatePreviewItems 取当前性别对应的 (head, body, legs)。"""
+    try:
+        idx = int(index)
+    except Exception:
+        idx = 0
+    if idx < 0 or idx >= len(ARMOR_PREVIEW_SETS):
+        idx = 0
+    return ARMOR_PREVIEW_SETS[idx][0 if male else 1]
 SEPARATOR_RGB = (81, 83, 149)
 SEPARATOR_ALPHA = 229
 # 原版 _defaultHairstylesForClothStyle：未点过发型前，各体型使用默认发型
@@ -821,6 +847,38 @@ class CharacterCreatorPanel:
             tx = float(LOGICAL_W - 460)
         return (tx, ty)
 
+    def _clipboard_get(self) -> str:
+        """读剪贴板文本：优先 Win32（带重试），失败回退 Tk；全失败返回空串。"""
+        try:
+            txt = win32.clipboard_get_text()
+            if txt is not None:
+                return txt
+        except Exception:
+            pass
+        try:
+            return self.win.clipboard_get()
+        except Exception:
+            return ""
+
+    def _clipboard_set(self, text: str) -> bool:
+        """写剪贴板文本：优先 Win32（系统接管内存），失败回退 Tk。"""
+        try:
+            if win32.clipboard_set_text(text):
+                return True
+        except Exception:
+            pass
+        try:
+            self.win.clipboard_clear()
+            self.win.clipboard_append(text)
+            self.win.update_idletasks()
+            return True
+        except Exception:
+            return False
+
+    def _armor_slots(self, variant: int):
+        male = character.is_male_variant(int(variant))
+        return armor_preview_slots(getattr(self, "armor_preview", 0), male)
+
     def _player_template(self) -> str:
         """GetPlayerTemplateValues：version=1 的 JSON 模板（颜色带 #）。"""
         ap = self.draft
@@ -890,6 +948,9 @@ class CharacterCreatorPanel:
                         ap.colors[ck] = rgb
         except Exception:
             return False
+        # 原版 Click_PastePlayerTemplate 末尾调用 Click_CharClothStyle(null, null)：
+        # 盔甲预览中会先 EquipArmorNone；这里同样卸掉套装预览。
+        self.armor_preview = 0
         self._update_selected_gender()
         if self.page in COLOR_CAT_KEY:
             rgb = tuple(ap.colors.get(COLOR_CAT_KEY[self.page], (255, 255, 255)))
@@ -1117,10 +1178,7 @@ class CharacterCreatorPanel:
             self.redraw()
             return
         if (getattr(event, "state", 0) & 0x4) and ks.lower() == "v":
-            try:
-                txt = self.win.clipboard_get()
-            except Exception:
-                txt = ""
+            txt = self._clipboard_get()
             txt = "".join(c for c in str(txt) if c.isprintable())
             self.name_text = (self.name_text + txt)[:20]
             self._name_tick = 0
@@ -1232,16 +1290,9 @@ class CharacterCreatorPanel:
             self.redraw()
         elif kind == "small":
             if val == "copy":
-                try:
-                    self.win.clipboard_clear()
-                    self.win.clipboard_append(self._hex_text())
-                except Exception:
-                    pass
+                self._clipboard_set(self._hex_text())
             elif val == "paste":
-                try:
-                    txt = self.win.clipboard_get()
-                except Exception:
-                    txt = ""
+                txt = self._clipboard_get()
                 rgb = parse_hex_original(txt)
                 if rgb is not None:
                     self.hsl = list(character.rgb_to_scaled_hsl(rgb))
@@ -1254,16 +1305,9 @@ class CharacterCreatorPanel:
             self.redraw()
         elif kind == "template":
             if val == "copy":
-                try:
-                    self.win.clipboard_clear()
-                    self.win.clipboard_append(self._player_template())
-                except Exception:
-                    pass
+                self._clipboard_set(self._player_template())
             elif val == "paste":
-                try:
-                    txt = self.win.clipboard_get()
-                except Exception:
-                    txt = ""
+                txt = self._clipboard_get()
                 if self._paste_player_template(txt):
                     self.redraw()
             elif val == "random":
@@ -1375,8 +1419,10 @@ class CharacterCreatorPanel:
         self._schedule_anim()
 
     def _preview_image(self):
-        # 原版 UICharacter 预览：UICharacter 按 6..19 循环行走帧，scale=1.5
-        frame = player_rig.preview_row(self.draft, self.anim_row)
+        # 原版 UICharacter 预览：UICharacter 按 6..19 循环行走帧，scale=1.5；
+        # PreparePreview_Main 每次绘制前 UpdatePreviewItems 把当前性别护甲套上
+        armor = self._armor_slots(self.draft.skin_variant)
+        frame = player_rig.preview_row(self.draft, self.anim_row, armor=armor)
         if frame is None:
             return None
         w = int(round(FW * PREVIEW_SCALE))
@@ -1386,7 +1432,8 @@ class CharacterCreatorPanel:
     def _preview_key(self):
         ap = self.draft
         return ("preview", self.anim_row, ap.hair, ap.skin_variant,
-                tuple(ap.colors[k] for k in character.COLOR_KEYS))
+                tuple(ap.colors[k] for k in character.COLOR_KEYS),
+                self._armor_slots(ap.skin_variant))
 
     def _update_preview(self):
         if self._closed or not hasattr(self, "_preview_item"):
@@ -1648,7 +1695,9 @@ class CharacterCreatorPanel:
         ch.male = character.is_male_variant(int(variant))
         ch.hair = self._cloth_effective_hair(variant)
         ch.custom = True
-        fr = player_rig.compose_custom_frame(ch, body_row=body_row)
+        # PreparePreview_ClothStyle 同样先 UpdatePreviewItems：缩略图也套当前护甲
+        armor = armor_preview_slots(getattr(self, "armor_preview", 0), bool(ch.male))
+        fr = player_rig.compose_custom_frame(ch, body_row=body_row, armor=armor)
         # PreparePreview_ClothStyle：direction = (player.Male ? 1 : -1)
         # 女体型缩略图朝左，水平镜像整帧（帧中心就是按钮中心）
         if fr is not None and not ch.male:
@@ -1678,7 +1727,9 @@ class CharacterCreatorPanel:
             if fr is not None:
                 key = ("clothchar", variant, self._cloth_effective_hair(variant),
                        row, character.is_male_variant(variant),
-                       tuple(self.draft.colors[k] for k in character.COLOR_KEYS))
+                       tuple(self.draft.colors[k] for k in character.COLOR_KEYS),
+                       armor_preview_slots(getattr(self, "armor_preview", 0),
+                                           character.is_male_variant(variant)))
                 # UICharacter 默认 59x58 居中于 44x80 按钮：帧左上 = 按钮左上 + (2,9)
                 self._blit(key, fr, x + 2, y + 9)
         self._draw_cloth_bottom()
