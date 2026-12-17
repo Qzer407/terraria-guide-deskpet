@@ -42,7 +42,7 @@ from functools import lru_cache
 from PIL import Image, ImageTk
 
 import deskpet.character as character
-from deskpet import sfx
+from deskpet import sfx, visibility
 import deskpet.paths as paths
 import deskpet.player_rig as player_rig
 
@@ -506,6 +506,7 @@ class CharacterCreatorPanel:
         self.win.bind("<Key>", self._on_key)
         self.win.protocol("WM_DELETE_WINDOW", self.cancel)
         self.win.deiconify()
+        visibility.of(self.pet).register_window(self.win)
         try:
             self.win.lift()
             self.win.focus_force()
@@ -625,6 +626,7 @@ class CharacterCreatorPanel:
                 pass
             self._anim_id = None
         try:
+            visibility.of(self.pet).unregister_window(self.win)
             self.win.destroy()
         except Exception:
             pass

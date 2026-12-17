@@ -27,6 +27,8 @@ import deskpet.mobs as mobs
 import deskpet.paths as paths
 import deskpet.config as og
 import deskpet.scaling as scaling
+from deskpet import visibility
+import deskpet.scaling as scaling
 from deskpet.combat import guide_ai, projectile, target
 from deskpet.render import arena
 
@@ -131,6 +133,18 @@ class NymphEvent:
         self._lost_since = 0.0
         # 变身前女孩自己的血（原版 250 / 30 防）；变身之后归 mob.hp 管。
         self.girl_hp = og.LOST_GIRL_HP
+        scaling.of(pet).register(self)
+
+    def on_scale(self, scale):
+        """大小档位变化：伪装态/宁芙体型按新世界系数重算，位置不动。"""
+        if not self.active:
+            return
+        pet = self.pet
+        self.k = pet.k
+        if self.mob is not None:
+            self.mob.rescale(pet.k)
+        w = pet._win_size()[0]
+        self.ai.range = max(150.0, w * 1.9)
 
     # ---------------- 对外 ---------------- #
     @property
@@ -272,7 +286,7 @@ class NymphEvent:
 
     def _girl_trigger(self) -> float:
         """变身条件②的距离门限：12.5 格 = 200 游戏像素，折成桌面像素。"""
-        return og.dist(og.LOST_GIRL_TRIGGER_PX, self.pet.k)
+        return og.dist(og.LOST_GIRL_TRIGGER_PX, self.pet.zoom)
 
     def _tick_wait(self, age):
         pet = self.pet

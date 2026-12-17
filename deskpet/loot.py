@@ -24,6 +24,7 @@ from PIL import Image, ImageTk
 import deskpet.art as pet_art
 import deskpet.config as og
 import deskpet.scaling as scaling
+from deskpet import visibility as visibility_mod
 from deskpet import sfx
 from deskpet import win32
 from deskpet.win32 import KEY, make_click_through, virtual_screen
@@ -88,7 +89,7 @@ def icon_edge(kind: str) -> float:
 class LootDot:
     """桌面上一件掉落物。窗口只有图标那么大，用透明色键抠掉底色。"""
 
-    def __init__(self, root, kind, x, y, size, photo):
+    def __init__(self, root, kind, x, y, size, photo, visibility_api=None):
         self.kind = kind
         self.size = size
         self.photo = photo          # 必须留引用，不然 PhotoImage 会被回收
@@ -97,6 +98,7 @@ class LootDot:
         self.base_y = float(y)
         self.born = time.time()
         self.in_flight = False      # 正被吸向手里：位置交给 tick_pickups，别在 tick_bob 里抖
+        self._vis = visibility_api
         self.win = tk.Toplevel(root)
         self.win.overrideredirect(True)
         self.win.attributes("-topmost", True)
@@ -108,19 +110,46 @@ class LootDot:
         cv = tk.Canvas(self.win, width=size, height=size, bg=KEY,
                        highlightthickness=0, bd=0)
         cv.pack()
-        cv.create_image(size / 2, size / 2, image=photo)
+        self.canvas = cv
+        self.item = cv.create_image(size / 2, size / 2, image=photo)
         self.win.geometry(f"{size}x{size}+{int(self.x)}+{int(self.y)}")
         self.win.update_idletasks()
         try:
             make_click_through(self.win.winfo_id())
         except Exception:
             pass
+        if self._vis is not None:
+            self._vis.register_window(self.win)
+
+    def resize(self, size, photo, x=None, y=None, base_y=None):
+        """换档后按新世界系数重烘图标，保留画面中心与地面线。"""
+        self.size = int(size)
+        self.photo = photo
+        if x is not None:
+            self.x = float(x)
+        if y is not None:
+            self.y = float(y)
+        if base_y is not None:
+            self.base_y = float(base_y)
+        try:
+            self.canvas.config(width=self.size, height=self.size)
+            if self.item is not None:
+                self.canvas.itemconfig(self.item, image=photo)
+                self.canvas.coords(self.item, self.size / 2.0, self.size / 2.0)
+            else:
+                self.item = self.canvas.create_image(
+                    self.size / 2.0, self.size / 2.0, image=photo)
+        except Exception:
+            pass
+        self.move_to(self.x, self.y)
 
     def move_to(self, x, y):
         self.x, self.y = float(x), float(y)
         self.win.geometry(f"{self.size}x{self.size}+{int(self.x)}+{int(self.y)}")
 
     def destroy(self):
+        if self._vis is not None:
+            self._vis.unregister_window(self.win)
         try:
             self.win.destroy()
         except Exception:
@@ -143,6 +172,8 @@ class LootSystem:
         self.tick_t = 0.0
         self.hand_item = None       # 画在主画布上的那件（到手以后）
         self.hand_photo = None
+        self._vis = visibility_mod.of(pet)
+        scaling.of(pet).register(self)
         # 掉落物种类 → 到手之后的结算。加新掉落物：这里加一行 + pet_art.loot_image 加图标，
         # 吸附动画是共用的，不用动
         self.take = {
@@ -178,7 +209,8 @@ class LootSystem:
         x = max(vl + 6, min(sx - size / 2, vr - size - 6))
         # 掉在「怪脚下那条线」上：人在窗口 / 任务栏上打怪时，钱别掉回屏幕底部
         y = (sy if sy else pet.stand_feet()) - size
-        dot = LootDot(pet.root, kind, x, y, size, photo)
+        dot = LootDot(pet.root, kind, x, y, size, photo,
+                      visibility_api=self._vis)
         self.dots.append(dot)
         # 掉太多就收走最早那件，别把桌面铺满
         while len(self.dots) > LOOT_MAX:
@@ -186,6 +218,51 @@ class LootSystem:
             old.destroy()
         self.next_at = min(self.next_at, time.time() + 0.8)
         return dot
+
+    def on_scale(self, scale):
+        """大小档位变化：地上的掉落物、手里的苹果/战利品一起按新 k 重建。"""
+        pet = self.pet
+        if not self.dots and not self.flying:
+            return
+        vl, _vt, vr, _vb = virtual_screen()
+        flying = {id(f["dot"]): f for f in self.flying}
+        for dot in list(self.dots):
+            if not hasattr(dot, "size"):
+                continue
+            new_size = int(max(6.0, icon_edge(dot.kind) * pet.k))
+            if new_size == dot.size:
+                continue
+            old_size = dot.size
+            f = flying.get(id(dot))
+            if f is not None:
+                # 正在飞向手心：保留当前画面中心，别让它瞬移
+                cx = dot.x + old_size / 2.0
+                cy = dot.y + old_size / 2.0
+                new_x = cx - new_size / 2.0
+                new_y = cy - new_size / 2.0
+                new_base = cy + new_size / 2.0 - new_size
+            else:
+                # 地上的：保留底边（落地线）和水平中心
+                cx = dot.x + old_size / 2.0
+                bottom = dot.base_y + old_size
+                new_x = max(vl + 6, min(cx - new_size / 2.0, vr - new_size - 6))
+                new_base = bottom - new_size
+                new_y = new_base
+            photo = ImageTk.PhotoImage(pet_art.loot_image(dot.kind, new_size))
+            dot.resize(new_size, photo, x=new_x, y=new_y, base_y=new_base)
+        for f in list(self.flying):
+            dot = f.get("dot")
+            if dot is None or dot not in self.dots:
+                continue
+            if f.get("stage", 1) == 1:
+                try:
+                    hx0, hy0 = pet._hand_at(PICKUP_CLIP[0], dot.size, dot.size)
+                    f["reach"] = (pet.x + hx0 - dot.size / 2.0,
+                                  pet.y + hy0 - dot.size / 2.0)
+                except Exception:
+                    pass
+            else:
+                self.hold_in_hand(dot)
 
     def tick_bob(self, t):
         """掉落物的呼吸式上下浮动，超时没捡就消失。"""

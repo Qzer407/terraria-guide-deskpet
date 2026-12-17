@@ -76,6 +76,14 @@ class Mob:
         if canvas is not None:
             self.item = canvas.create_image(self.x - stage.vl, self.feet_y - stage.vt, anchor="s")
 
+    def rescale(self, new_k=None):
+        """大小档位变化：按新世界系数重算体型/命中盒（位置中心、脚线不变）。"""
+        k = float(self.pet.k if new_k is None else new_k)
+        body_h = pet_art.BASE * k * 0.875
+        self.w = max(10, int(body_h * self.spec.w_ratio))
+        self.k = self.w / float(self.spec.sprite.fw)
+        self.h = max(7, int(self.spec.sprite.fh * self.k))
+
     # ---------------- 几何 ---------------- #
     def pet_center(self):
         """人的水平中心 + 脚线。脚线要跟着人实际站的地方走（窗口顶边 / 任务栏 / 地面），

@@ -47,6 +47,8 @@ CASES = [
     ("逐帧像素比对", "test_pixel_align.py"),
     ("全局缩放接口", "test_scale_global.py"),
     ("大小三档与自定义", "test_scale_options.py"),
+    ("换档场景实体跟随", "test_scale_entities.py"),
+    ("老板键显隐接口", "test_boss_key.py"),
     ("复活点与出生下落", "test_respawn.py"),
 ]
 

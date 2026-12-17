@@ -30,7 +30,7 @@ import tkinter as tk
 from PIL import Image, ImageTk
 
 import deskpet.art as pet_art
-from deskpet import sfx
+from deskpet import scaling, sfx, visibility
 from deskpet.win32 import (KEY, make_click_through, place_at_bottom,
                            place_below, virtual_screen)
 
@@ -88,6 +88,27 @@ class ChopTree:
         self._top = None            # 树窗上一次的置顶状态（跟人走，别每帧重设）
         self._stack_at = 0.0        # 下一次重排 Z 序的时刻
         self._pos = None            # 树窗上一次的整数坐标（没变就不发 geometry）
+        scaling.of(pet).register(self)
+
+    def on_scale(self, scale):
+        """大小档位变化：树按新世界系数重烘、重新对齐到玩家手边。"""
+        if not self.active or self.phase != "chop":
+            return
+        pet = self.pet
+        k = pet.k
+        img = pet_art.tree_art(TREE_GAME_H, k, self.dmg)
+        self.img = img
+        self.w, self.h = img.size
+        wpet = pet._win_size()[0]
+        feet = pet.stand_feet()
+        cx = pet.x + wpet * 0.5 + TREE_GAP * k
+        self.base_screen = (int(round(cx)), int(round(feet)))
+        if self.win is not None:
+            self._close_window()
+            self.chips = []
+        self._sig = None
+        self._pos = None
+        self._open_window()
 
     # ---------------- 开场 / 收场 ---------------- #
     def start(self):
@@ -158,6 +179,7 @@ class ChopTree:
         self._mask()
         # 树在人后面：光 lift() 抢不过「后建的窗口」，直接排 Z 序
         self.restack()
+        visibility.of(pet).register_window(self.win)
 
     def restack(self):
         """树永远在人下面：人和斧子压着树，树压在别的东西后面。
@@ -324,6 +346,7 @@ class ChopTree:
 
     def _close_window(self):
         if self.win is not None:
+            visibility.of(self.pet).unregister_window(self.win)
             try:
                 self.win.destroy()
             except Exception:

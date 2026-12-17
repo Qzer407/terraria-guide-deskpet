@@ -24,6 +24,7 @@ from PIL import Image, ImageTk
 
 import deskpet.config as og
 import deskpet.paths as paths
+from deskpet import scaling, visibility
 from deskpet import sfx
 from deskpet.win32 import KEY, make_click_through, place_below, virtual_screen
 
@@ -82,6 +83,7 @@ class Bunny:
         self.item = None
         self.photo = None
         self.photos = []
+        self.photos_flip = []
         self.w = 0
         self.h = 0
         self.x = 0.0            # 窗口左上角
@@ -102,14 +104,11 @@ class Bunny:
         self.fx = None               # 死亡特效用的粒子系统，由 Arrows.step 注入
         self.photos_flash = []
         self.photos_flash_flip = []
+        scaling.of(pet).register(self)
 
-    # ---------------- 上场 / 收场 ---------------- #
-    def start(self) -> bool:
+    def _load_frames(self):
+        """按当前世界系数重建 7 帧 × 4 套（普通/翻转/闪白/翻转闪白）贴图。"""
         pet = self.pet
-        if self.active:
-            return False
-        if pet.mode in ("drag", "fall"):
-            return False
         k = pet.k
         self.w = max(10, int(round(SRC_W * k)))
         self.h = max(10, int(round(SRC_H * k)))
@@ -122,6 +121,37 @@ class Bunny:
         self.photos_flash_flip = [
             ImageTk.PhotoImage(pet._to_photo(f))
             for f in flipped_frames(self.w, self.h, flash=True)]
+
+    def on_scale(self, scale):
+        """大小档位变化：原地重烘兔子帧并保持脚底/水平中心不变。"""
+        if not self.active:
+            return
+        old_w, old_h = self.w, self.h
+        old_cx = self.x + old_w / 2.0
+        old_bottom = self.y + old_h
+        self._load_frames()
+        if (self.w, self.h) == (old_w, old_h):
+            return
+        vl, _vt, vr, _vb = virtual_screen()
+        self.x = max(vl + 6, min(old_cx - self.w / 2.0, vr - self.w - 6))
+        self.y = old_bottom - self.h
+        self._cur = None
+        self._pos = None
+        if self.win is not None:
+            self.win.config(width=self.w, height=self.h)
+        if self.canvas is not None:
+            self.canvas.config(width=self.w, height=self.h)
+        self._place()
+
+    # ---------------- 上场 / 收场 ---------------- #
+    def start(self) -> bool:
+        pet = self.pet
+        if self.active:
+            return False
+        if pet.mode in ("drag", "fall"):
+            return False
+        k = pet.k
+        self._load_frames()
         vl, _vt, vr, _vb = virtual_screen()
         cx = pet.x + pet._win_size()[0] * 0.5
         side = random.choice((-1, 1))
@@ -177,9 +207,11 @@ class Bunny:
             place_below(self.win.winfo_id(), pet.root.winfo_id())
         except Exception:
             pass
+        visibility.of(pet).register_window(self.win)
 
     def _close(self):
         if self.win is not None:
+            visibility.of(self.pet).unregister_window(self.win)
             try:
                 self.win.destroy()
             except Exception:

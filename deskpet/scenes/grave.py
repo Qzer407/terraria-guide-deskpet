@@ -56,6 +56,7 @@ import deskpet.scaling as scaling
 import deskpet.config as og
 import deskpet.paths as paths
 from deskpet import sfx
+from deskpet import visibility
 from deskpet import win32
 from deskpet.win32 import (KEY, ensure_shown, make_click_through, place_below,
                            virtual_screen)
@@ -381,7 +382,65 @@ class Tombstone:
         self._sync_screen_pos()
         self._place_window()
         self._mask()
+        visibility.of(self.pet).register_window(self.win)
         self.restack()
+
+    def rescale(self):
+        """大小档位变化：墓碑按新世界系数重烘，保持屏幕中心/脚线。"""
+        if self.win is None or self._despawned:
+            return
+        # 已敲碎只剩碎屑滚动的阶段：别把墓碑贴图又画回来
+        if self.state == "placed" and (not self.placed or self.item is None):
+            return
+        pet = self.pet
+        new_k = float(pet.k)
+        old_k = float(self._k)
+        if abs(new_k - old_k) < 1e-9 and self.w and self.h:
+            return
+        old_cx, old_feet = self.cx, self.feet
+        old_surface_screen = self._oy + self._surface_g * old_k
+        vl, vt, vr, vb = virtual_screen()
+        self._ox, self._oy = float(vl), float(vt)
+        self._k = new_k
+        img0 = tombstone_image(new_k, 0, self.style)
+        self.w, self.h = img0.size
+        pad = max(12, int(self.h * 0.4))
+        self._pad = pad
+        lo_screen = vl + self.w / 2.0 + 2.0
+        hi_screen = vr - self.w / 2.0 - 2.0
+        if hi_screen < lo_screen:
+            lo_screen = hi_screen = (vl + vr) / 2.0
+        self._lo = (lo_screen - self._ox) / new_k
+        self._hi = (hi_screen - self._ox) / new_k
+        surface_screen = max(vt + self.h + 4, min(old_surface_screen, vb - 2))
+        self._surface_g = (surface_screen - self._oy) / new_k
+        if self.state == "fly":
+            self._gx = (old_cx - self._ox) / new_k
+            self._gy = (old_feet - self._oy) / new_k - STONE_GAME / 2.0
+            self._gx = max(self._lo, min(self._gx, self._hi))
+            self._sync_screen_pos()
+        else:
+            self.cx, self.feet = old_cx, old_feet
+            self._gx = (old_cx - self._ox) / new_k
+            self._gy = (old_feet - self._oy) / new_k - STONE_GAME / 2.0
+        if self.canvas is not None:
+            try:
+                self.canvas.config(width=self.w + 2 * pad, height=self.h + pad)
+            except Exception:
+                pass
+        if self.state == "fly":
+            self._slot_cx = pad + self.w / 2.0
+            self._slot_cy = self.h / 2.0 + pad // 3
+            if self.canvas is not None and self.item is not None:
+                try:
+                    self.canvas.coords(self.item, self._slot_cx, self._slot_cy)
+                except Exception:
+                    pass
+            self._set_flight_photo()
+        else:
+            self._set_placed_photo()
+        self._pos = None
+        self._place_window()
 
     def _sync_screen_pos(self):
         # 窗口按「32×32 图格中心 = 射弹中心」对齐：feet = 图格中心 y + 16 游戏 px
@@ -456,7 +515,7 @@ class Tombstone:
                 pass
 
     def _set_placed_photo(self):
-        img = tombstone_image(self.pet.k, 0, self.style)
+        img = tombstone_image(self.pet.k, self.damage, self.style)
         photo = ImageTk.PhotoImage(self.pet._to_photo(img))
         self._photo = photo
         if self.canvas is not None:
@@ -589,6 +648,7 @@ class Tombstone:
             self._tip_size = (0, 0)
             self._tip_text = None
             make_click_through(tip.winfo_id())
+            visibility.of(self.pet).register_window(tip)
             return True
         except Exception:
             self._tip = None
@@ -615,6 +675,14 @@ class Tombstone:
         if t - self._hover_at < 0.016:
             return
         self._hover_at = t
+        if visibility.of(self.pet).hidden:
+            if self._tip_shown and self._tip is not None:
+                self._tip_shown = False
+                try:
+                    self._tip.withdraw()
+                except Exception:
+                    pass
+            return
         try:
             mx, my = win32.cursor_pos()
         except Exception:
@@ -659,6 +727,7 @@ class Tombstone:
 
     def _hide_tip(self):
         if self._tip is not None:
+            visibility.of(self.pet).unregister_window(self._tip)
             try:
                 self._tip.destroy()
             except Exception:
@@ -750,6 +819,7 @@ class Tombstone:
     def close(self):
         self._hide_tip()
         if self.win is not None:
+            visibility.of(self.pet).unregister_window(self.win)
             try:
                 self.win.destroy()
             except Exception:
@@ -776,6 +846,12 @@ class Graveyard:
     def __init__(self, pet):
         self.pet = pet
         self.stones: list[Tombstone] = []
+        scaling.of(pet).register(self)
+
+    def on_scale(self, scale):
+        for g in list(self.stones):
+            if g.alive():
+                g.rescale()
 
     def spawn(self, cx: float, feet: float, misc_text: str = "",
               style: int | None = None, hit_direction: int = 0,

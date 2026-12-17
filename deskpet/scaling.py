@@ -81,15 +81,12 @@ class GlobalScale:
 
         返回 target 本身，方便调用方保存句柄并 `unregister()`。
         """
-        if target not in self._listeners:
+        if not any(x is target for x in self._listeners):
             self._listeners.append(target)
         return target
 
     def unregister(self, target) -> None:
-        try:
-            self._listeners.remove(target)
-        except ValueError:
-            pass
+        self._listeners = [x for x in self._listeners if x is not target]
 
     def notify(self) -> None:
         """档位切换后统一广播；回调里抛错不影响其它对象和主流程。"""

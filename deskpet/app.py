@@ -31,7 +31,7 @@ import deskpet.art as pet_art
 import deskpet.character as character
 import deskpet.win32 as win32
 from deskpet import (action_priority, crash, death_text, fx, loot, perch, scaling,
-                     scenes, sfx, sprite, states, store, world)
+                     scenes, sfx, sprite, states, store, visibility, world)
 from deskpet.eye_helper import PlayerEyeHelper
 from deskpet.body import jump_takeoff
 from deskpet.loot import (LOOT_LIFE, LOOT_MAX, PICKUP_ARM, PICKUP_CLIP,
@@ -226,6 +226,8 @@ class DeskPet:
         self.zoom = self.scale_factor * self.ui
         # 全局缩放接口：所有可视化/面板统一从这里取 k、px、font，换档时 notify()
         self.scale_api = scaling.GlobalScale(self)
+        # 老板键显隐接口：各模块建 Toplevel 后都要向它登记（必须在其它子系统之前创建）
+        self.boss_api = visibility.BossVisibility(self)
         # 睡姿 / Zzz 位置固定用代码默认值，不再提供现场微调入口
         self.pad = 0            # 挥斧时窗口左右各撑开的像素（平时 0）
         self.pad_bottom = 0     # 脚底下面给道具（镐头挥到地面线以下）多留的一截
@@ -350,7 +352,7 @@ class DeskPet:
         # 老板键：快捷键可在「设置 → 老板键」里改，配置落存档。钩子常驻旁听，
         # 不吞按键；接管的移动 / 射箭也走这同一个回调（见 _on_key）。
         self.hotkey = hotkey.normalize(state.get("hotkey", hotkey.DEFAULT_HOTKEY))
-        self.boss_hidden = False
+        self.boss_api.add_listener(self._on_boss_visibility)
         self._boss_pressed = False
         self.hook.install()
 
@@ -1196,6 +1198,7 @@ class DeskPet:
         win.geometry("+%d+%d" % (x, y))
         win.update_idletasks()    # 别用 update()：菜单还挂着 grab，泵消息会重入
         self.spawn_panel = win
+        self.boss_api.register_window(win)
         # 面板尺寸固定（只跟系统 DPI），换档不需要重建/收起面板
         self._panel_t0 = time.time()
         self._panel_job = self.root.after(80, self._watch_spawn_panel)
@@ -1275,6 +1278,7 @@ class DeskPet:
             except Exception:
                 pass
         if win is not None:
+            self.boss_api.unregister_window(win)
             try:
                 win.destroy()
             except Exception:
@@ -1287,6 +1291,12 @@ class DeskPet:
         self._close_spawn_panel()
         self._close_hotkey_panel()
         if self.scale_name != CUSTOM_SCALE:
+            # 从命名档位切到自定义时，以当前档位系数作为起点：否则用户在「大」
+            # 点自定义会突然跳回上次（或默认 1.0）的小尺寸，再按 +/- 才回来。
+            if self.scale_name in self.SIZES:
+                lo = float(self.CUSTOM_SCALE_MIN)
+                hi = float(self.CUSTOM_SCALE_MAX)
+                self.scale_custom = round(max(lo, min(hi, float(self.scale_factor))), 2)
             actions.set_scale(self, CUSTOM_SCALE)
         px = self._panel_px
         if x is None or y is None:
@@ -1350,6 +1360,7 @@ class DeskPet:
         win.geometry("+%d+%d" % (x, y))
         win.update_idletasks()
         self.scale_panel = win
+        self.boss_api.register_window(win)
         # 面板尺寸/字体固定（只跟系统 DPI），调整系数时只更新读数；点面板外面才收。
         self._scale_panel_t0 = time.time()
         self._scale_panel_job = self.root.after(80, self._watch_scale_panel)
@@ -1400,6 +1411,7 @@ class DeskPet:
             except Exception:
                 pass
         if win is not None:
+            self.boss_api.unregister_window(win)
             try:
                 win.destroy()
             except Exception:
@@ -1492,12 +1504,14 @@ class DeskPet:
         win.geometry("+%d+%d" % (x, y))
         win.update_idletasks()
         self.hotkey_panel = win
+        self.boss_api.register_window(win)
         # 面板尺寸固定（只跟系统 DPI），换档不重建/不强制关闭
 
     def _close_hotkey_panel(self):
         win = getattr(self, "hotkey_panel", None)
         self.hotkey_panel = None
         if win is not None:
+            self.boss_api.unregister_window(win)
             try:
                 win.destroy()
             except Exception:
@@ -1587,44 +1601,42 @@ class DeskPet:
         self._place()
         self.set_mode("idle")
 
-    def toggle_boss(self):
-        """老板键：一键把桌宠整个藏起来 / 再叫出来。"""
-        self.boss_hidden = not self.boss_hidden
-        if self.boss_hidden:
-            # 手上那件先收进兜
-            self.loot_sys.abort()
-            if self.food_item:
+    @property
+    def boss_hidden(self) -> bool:
+        """兼容旧读法：真实状态统一由 `pet.boss_api` 保管。"""
+        return self.boss_api.hidden
+
+    @boss_hidden.setter
+    def boss_hidden(self, value):
+        api = getattr(self, "boss_api", None)
+        if api is not None:
+            api.set_hidden(bool(value))
+
+    def _on_boss_visibility(self, hidden: bool):
+        """老板键隐藏前清理临时交互；窗口显隐本身交给 BossVisibility。"""
+        if not hidden:
+            return
+        # 手上那件先收进兜
+        loot_sys = getattr(self, "loot_sys", None)
+        if loot_sys is not None:
+            loot_sys.abort()
+        if getattr(self, "food_item", None):
+            try:
                 self.canvas.delete(self.food_item)
-                self.food_item = None
-            # 游离菜单面板直接收掉，别留下浮在桌面的小窗
-            self._close_spawn_panel()
-            self._close_hotkey_panel()
-            self._close_scale_panel()
-            # 快照其余顶层窗口的显隐，再统一收起：场景层（怪 / 箭 / 粒子）、
-            # 兔子 / 砍树小窗、掉落物小窗都是 root 名下的 Toplevel，光藏主窗口
-            # 它们会留在桌面上。
-            self._boss_win_state = {}
-            for w in self._all_toplevels():
-                try:
-                    self._boss_win_state[w] = w.state()
-                    w.withdraw()
-                except Exception:
-                    pass
-            self.root.withdraw()
-        else:
-            self.root.deiconify()
-            # 按快照还原：隐藏前本来就收起的层，恢复时不再亮出来
-            for w, st in getattr(self, "_boss_win_state", {}).items():
-                try:
-                    if st != "withdrawn":
-                        w.deiconify()
-                except Exception:
-                    pass
-            self._boss_win_state = {}
-            self.root.update_idletasks()
+            except Exception:
+                pass
+            self.food_item = None
+        # 游离菜单面板直接收掉，别留下浮在桌面的小窗
+        self._close_spawn_panel()
+        self._close_hotkey_panel()
+        self._close_scale_panel()
+
+    def toggle_boss(self):
+        """老板键：一键把桌宠整个藏起来 / 再叫出来；实现在 `visibility`。"""
+        return self.boss_api.toggle()
 
     def _all_toplevels(self):
-        """root 名下所有独立顶层窗口（场景层 / 小窗都建在这下面）。"""
+        """root 名下所有独立顶层窗口（兼容旧诊断脚本；显隐统一走 boss_api）。"""
         return [ch for ch in self.root.winfo_children()
                 if isinstance(ch, tk.Toplevel)]
 

@@ -232,24 +232,45 @@ def _normalize_scale_name(pet, name):
     return "小"
 
 
+def _refresh_food_item(pet):
+    """换档时重烘嘴边的苹果：保持原来“跟着手到嘴边”的动画。"""
+    if not getattr(pet, "food_item", None):
+        return
+    try:
+        pet.canvas.delete(pet.food_item)
+    except Exception:
+        pass
+    pet.food_item = None
+    apple = pet_art.apple_image(int(round(26 * pet.k)))
+    pet._food_photo = ImageTk.PhotoImage(pet._to_photo(apple))
+    pet.food_item = pet.canvas.create_image(
+        0, 0, image=pet._food_photo, anchor="center")
+    sync_food(pet, time.perf_counter())
+
+
 def _apply_scale(pet, name):
     old_w, old_h = pet._win_size()
     pet.scale_name = name
     pet.zoom = pet.scale_factor * pet.ui
     pet.clips.clear()
+    # 战斗场景绑定旧比例，直接收场；其余在场场景（砍树/兔子/墓碑/宁芙/掉落物）
+    # 通过全局缩放接口收到 on_scale 后按新系数重烘，避免“人变大、树和怪还是旧的”。
     pet.battle.stop()
-    # 换档广播：打开中的面板等已登记对象通过全局缩放接口收到通知并重建/收起
-    scaling.of(pet).notify()
     if pet.sprite_item is not None:
         pet.canvas.delete(pet.sprite_item)
         pet.sprite_item = None
     w, h = pet._win_size()
-    pet.canvas.config(width=w, height=h)
+    # 窗口真实高度含 pad_bottom（挖矿/挖碑时脚下留白）；以前这里只设了 _win_size
+    # 的高度，会把脚底那截画布裁掉。
+    pet.canvas.config(width=w, height=pet._win_h())
     # 以脚底和水平中心为基准缩放，别让人在半空中漂着
     pet.x += (old_w - w) / 2
     pet.y = pet.y + old_h - h
     pet.y = min(pet.y, pet.ground - h)
     pet._place()
+    # 几何已经切到新尺寸后再广播：监听者读到的新 k、窗口中心、脚线都一致。
+    _refresh_food_item(pet)
+    scaling.of(pet).notify()
     pet.state["scale_name"] = name
     pet.state["scale_custom"] = round(float(getattr(pet, "scale_custom", 1.0)), 2)
     pet.state["scale_version"] = 2

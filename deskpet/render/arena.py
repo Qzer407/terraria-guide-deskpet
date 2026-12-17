@@ -16,6 +16,8 @@ import tkinter as tk
 
 from PIL import Image, ImageTk
 
+from deskpet import visibility
+
 # 纯品红当透明键：木箭的棕色和桌宠那层用的咖啡色键太接近，会互相吃掉
 KEY = "#FF00FE"
 KEY_RGB = (255, 0, 254)
@@ -89,13 +91,14 @@ class Stage:
         except tk.TclError:
             return False
         self.win, self.canvas = win, canvas
+        visibility.of(self.pet).register_window(win)
         return True
 
     def show(self) -> bool:
         if not self.ensure():
             return False
         # 老板键藏起来期间，场景 tick 别把这层又亮回桌面
-        if getattr(self.pet, "boss_hidden", False):
+        if visibility.of(self.pet).hidden:
             return False
         try:
             if self.win.state() == "withdrawn":
@@ -120,6 +123,7 @@ class Stage:
             except tk.TclError:
                 pass
         if self.win is not None:
+            visibility.of(self.pet).unregister_window(self.win)
             try:
                 self.win.destroy()
             except tk.TclError:
