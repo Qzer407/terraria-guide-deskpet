@@ -240,7 +240,8 @@ class TerrariaMenu:
                 _paste(out, line, sc(10), top + (rh - line.height) // 2)
                 continue
             entry = row["entry"]
-            if row["idx"] == hover_idx:
+            hovered = row["idx"] == hover_idx
+            if hovered:
                 hov = theme.make_panel(
                     row_w, max(sc(8), rh - sc(2)),
                     bg_rgb=theme.BTN_HOVER_RGB, bg_alpha=theme.BTN_HOVER_ALPHA,
@@ -249,12 +250,12 @@ class TerrariaMenu:
             cy = top + rh // 2
             if entry["type"] == "checkbutton":
                 on = self._entry_on(entry)
-                img = theme.toggle_image(on, ui)
+                img = theme.toggle_image(on, ui, hover=hovered)
                 ix = sc(10) + max(0, (self._ind_col - img.width) // 2)
                 _paste(out, img, ix, cy - img.height // 2)
             elif entry["type"] == "radiobutton":
                 on = self._selected(entry)
-                img = theme.radio_image(on, ui)
+                img = theme.radio_image(on, ui, hover=hovered)
                 ix = sc(10) + max(0, (self._ind_col - img.width) // 2)
                 _paste(out, img, ix, cy - img.height // 2)
             elif entry["type"] == "cascade":
@@ -285,11 +286,9 @@ class TerrariaMenu:
                 continue
             entry = row["entry"]
             cy = row["top"] + row["h"] // 2
-            on = (self._entry_on(entry)
-                  if entry["type"] == "checkbutton"
-                  else self._selected(entry)
-                  if entry["type"] == "radiobutton" else False)
-            fill = "#ffe745" if on else "#f4f4f4"
+            # 原版 UIToggleLabel：文字颜色只跟悬停走（悬停金黄、常态白），
+            # 选中态只由 Settings_Toggle 实心/空心帧表示。
+            fill = "#ffe745" if row["idx"] == self._hover else "#f4f4f4"
             theme.canvas_text(canvas, tx, cy, entry.get("label", ""),
                               lab_font, fill=fill, anchor="w",
                               thickness=max(1, sc(1)))

@@ -114,7 +114,7 @@ def main():
                     return str(panel.getvar(var_name))
         return ""
 
-    check_true("面板显示系数 1.00", _value_label() == "系数 1.00",
+    check_true("面板只显示系数数值 1.00", _value_label() == "1.00",
                _value_label())
     before_zoom = p.zoom
     buttons["＋"].invoke()
@@ -126,7 +126,7 @@ def main():
                "custom=%.2f zoom=%.2f" % (p.scale_custom, p.zoom))
     check_true("点 + 后自定义面板还开着",
                panel.winfo_exists() and p.scale_panel is panel)
-    check_true("面板读数刷新为 1.10", _value_label() == "系数 1.10",
+    check_true("面板读数刷新为 1.10", _value_label() == "1.10",
                _value_label())
     panel.update_idletasks()
     check_true("自定义面板自身不随系数缩放",

@@ -48,9 +48,12 @@ def main():
     check_true("分隔线尺寸正确", sep.width == 120 and sep.height >= 4)
     t0 = theme.toggle_image(False, 1.0)
     t1 = theme.toggle_image(True, 1.0)
-    check_true("开关两帧 15x14 且不同",
-               t0.size == (15, 14) and t1.size == (15, 14)
+    check_true("开关两帧 14x14 且不同（左空心/右实心）",
+               t0.size == (14, 14) and t1.size == (14, 14)
                and t0.tobytes() != t1.tobytes())
+    check_true("未悬停开关按原版 Silver 着色、悬停为白色",
+               theme.toggle_image(True, 1.0, hover=False).getpixel((7, 7))[0]
+               < theme.toggle_image(True, 1.0, hover=True).getpixel((7, 7))[0])
     check_true("没有全局 PhotoImage 列表", not hasattr(theme, "_PHOTO_REFS"))
 
     from tkinter import font as tkfont
@@ -92,6 +95,16 @@ def main():
         pump(p, 0.05)
         check_true("菜单悬停高亮生效", p.menu._hover == idx_cmd,
                    "hover=%s" % p.menu._hover)
+        menu_fills = {
+            p.menu._canvas.itemcget(i, "text"):
+            p.menu._canvas.itemcget(i, "fill")
+            for i in p.menu._canvas.find_all()
+            if p.menu._canvas.type(i) == "text"
+            and p.menu._canvas.itemcget(i, "fill") != "#000000"}
+        check_true("菜单文字颜色跟悬停走（悬停金黄/其余白色）",
+                   menu_fills.get("状态") == "#ffe745"
+                   and menu_fills.get("皮肤") == "#f4f4f4",
+                   str(menu_fills))
         _old_cursor = win32.cursor_pos
         try:
             win32.cursor_pos = lambda: (1, 1)
@@ -124,12 +137,30 @@ def main():
                    isinstance(sp, widgets.SpawnPanel)
                    and (sp.W, sp.H) == (236, 214))
         spawn_base = theme.make_panel(236, 214).tobytes()
+        sp_fills0 = {sp._canvas.itemcget(i, "text"):
+                     sp._canvas.itemcget(i, "fill")
+                     for i in sp._canvas.find_all()
+                     if sp._canvas.type(i) == "text"
+                     and sp._canvas.itemcget(i, "fill") != "#000000"}
+        check_true("随机生成：选中项未悬停时文字保持白色",
+                   all(v == "#f4f4f4" for k, v in sp_fills0.items()
+                       if k in ("史莱姆", "僵尸", "迷失女孩", "兔子")),
+                   str(sp_fills0))
         r0 = sp._rects[0]
         sp._on_motion(SimpleNamespace(x=(r0[0] + r0[2]) // 2,
                                       y=(r0[1] + r0[3]) // 2))
         pump(p, 0.06)
         check_true("小面板悬停高亮生效", sp._hover is not None,
                    str(sp._hover))
+        sp_fills1 = {sp._canvas.itemcget(i, "text"):
+                     sp._canvas.itemcget(i, "fill")
+                     for i in sp._canvas.find_all()
+                     if sp._canvas.type(i) == "text"
+                     and sp._canvas.itemcget(i, "fill") != "#000000"}
+        check_true("随机生成：悬停项文字变金黄、选中项仍白色",
+                   sp_fills1.get("史莱姆") == "#ffe745"
+                   and sp_fills1.get("兔子") == "#f4f4f4",
+                   str(sp_fills1))
         sp._on_leave(None)
         pump(p, 0.06)
         check_true("小面板移出后清除悬停高亮", sp._hover is None)
@@ -140,7 +171,7 @@ def main():
         pump(p, 0.08)
         check_true("自定义大小面板是原版风格自绘面板",
                    isinstance(scp, widgets.ScalePanel)
-                   and (scp.W, scp.H) == (260, 182))
+                   and (scp.W, scp.H) == (216, 126))
 
         class _K:
             def __init__(self, keysym, char=""):
@@ -172,15 +203,16 @@ def main():
         texts = [scp._canvas.itemcget(i, "text")
                  for i in scp._canvas.find_all()
                  if scp._canvas.type(i) == "text"]
-        check_true("自定义面板不再显示步幅说明",
-                   not any("每步" in t or "步长" in t for t in texts),
-                   str(texts[:4]))
+        check_true("自定义面板不再显示步幅说明或「系数」标注",
+                   not any("每步" in t or "步长" in t or "系数" in t
+                           for t in texts),
+                   str(texts[:6]))
         p._close_scale_panel()
         hk = p.popup_hotkey_panel()
         pump(p, 0.08)
         check_true("老板键面板是原版风格自绘面板",
                    isinstance(hk, widgets.HotkeyPanel)
-                   and (hk.W, hk.H) == (284, 152))
+                   and (hk.W, hk.H) == (284, 148))
         p._close_hotkey_panel()
 
         # 弹窗
@@ -205,10 +237,12 @@ def main():
             c = d2.winfo_children()[0]
             ts = [c.itemcget(i, "text") for i in c.find_all()
                   if c.type(i) == "text"]
-            ok_about = "关于玩家桌宠" in ts and bool(d2.bind("<Escape>"))
+            ok_about = ("关于玩家桌宠" in ts and bool(d2.bind("<Escape>"))
+                        and any("配置文件：" in t for t in ts)
+                        and actions._about_player_icon(p) is not None)
             d2.destroy()
             pump(p, 0.08)
-        check_true("关于弹窗标题/正文由原版风格窗口绘制", ok_about)
+        check_true("关于弹窗用原版气泡图标+素材行绘制", ok_about)
 
         # 源码里不再走系统 messagebox
         for rel in ("deskpet/app.py", "deskpet/ui/actions.py"):

@@ -14,9 +14,10 @@ import os
 import random
 import time
 
-from PIL import ImageTk
+from PIL import Image, ImageTk
 
 import deskpet.art as pet_art
+import deskpet.paths as paths
 import deskpet.world as world
 from deskpet import scaling, store
 from deskpet.paths import APP_NAME, AUTOSTART_VBS, CONFIG_PATH
@@ -409,22 +410,56 @@ def show_status(pet):
         f"现在 {world.phase()} · 天气{sky}")
 
 
+def _about_icon(path, box=None):
+    """读取关于面板里用的原版素材图（可裁帧表第一帧），失败返回 None。"""
+    try:
+        with Image.open(path) as im:
+            img = im.convert("RGBA")
+        if box is not None:
+            img = img.crop(box)
+        bb = img.getbbox()
+        if bb:
+            img = img.crop(bb)
+        return img
+    except Exception:
+        return None
+
+
+def _about_player_icon(pet):
+    """用当前皮肤的原版玩家首帧做关于面板头像。"""
+    try:
+        sh = pet_art.sheet(getattr(pet, "form", "ash"))
+        fr = sh.crop((0, 0, min(40, sh.width), min(56, sh.height))).convert("RGBA")
+        bb = fr.getbbox()
+        return fr.crop(bb) if bb else fr
+    except Exception:
+        return None
+
+
 def about(pet):
+    items = [
+        {"icons": [_about_player_icon(pet)],
+         "text": f"{APP_NAME} v1.2\n"
+                 "按《泰拉瑞亚》原版玩家逻辑行动（100 血 / 木套装 / 无饰品）。\n"
+                 "默认皮肤「玩家」，另有霜色、赤岩与 assets/skins 自定义皮肤。"},
+        {"icons": [_about_icon(paths.APPLE)],
+         "text": "右键菜单：投喂苹果 / 钓鱼 / 砍树 / 睡觉 / 设置；"
+                 "左键单击招手，按住拎起，松手会下落。"},
+        {"icons": [_about_icon(paths.WOODEN_ARROW)],
+         "text": "菜单勾「接管」：A/D 左右跑 · 空格跳 · 左键朝鼠标射箭；"
+                 "大小有 小 / 中 / 大 与自定义系数。"},
+        {"icons": [_about_icon(paths.BLUE_SLIME), _about_icon(paths.COPPER_COIN)],
+         "text": "史莱姆偶尔从屏幕边跳来打架；打赢掉铜币，它会自己走过去捡。"},
+        {"icons": [_about_icon(paths.LOST_GIRL_SHEET, (0, 0, 20, 46)),
+                   _about_icon(paths.NYMPH_SHEET, (0, 0, 38, 56))],
+         "text": "哭哭啼啼的迷失女孩，一靠近就变形成宁芙扑上来；"
+                 "用箭打退，掉的钱更多。"},
+        {"icons": [_about_icon(paths.SLEEP_ICON)],
+         "text": "累了会自己睡觉；还会跳上你正在用的窗口顶边站着，窗口动了也跟着晃。"},
+    ]
     return show_dialog(
-        pet, f"关于{APP_NAME}",
-        f"{APP_NAME} v1.2\n\n"
-        "《泰拉瑞亚》玩家像素桌宠：底层按原版玩家逻辑行动（100 血、木套装、无饰品），\n"
-        "玩家是默认皮肤，另有霜色 / 赤岩和 assets/skins 自定义皮肤。\n"
-        "右键点它有菜单；左键单击招手，按住可以把它拎起来，松手会往下掉。\n"
-        "菜单里勾「接管」后：A/D 左右跑、空格跳、左键朝鼠标射箭。\n"
-        "大小有 小 / 中 / 大 三档，另有自定义系数面板。\n"
-        "偶尔会有史莱姆从屏幕边上跳过来找它打架，它会抬手射箭还击；\n"
-        "打赢了掉铜币，它会自己走过去捡。\n"
-        "偶尔还会遇到一个哭哭啼啼的迷失女孩，一靠近就变形成宁芙扑上来，\n"
-        "得用箭把她打退——她掉的钱比史莱姆多。\n"
-        "它还会跳到你正在用的窗口顶边站着，窗口动了也跟着晃。\n\n"
-        f"配置文件：{CONFIG_PATH}",
-    )
+        pet, f"关于{APP_NAME}", items=items,
+        footer=f"配置文件：{CONFIG_PATH}")
 
 
 

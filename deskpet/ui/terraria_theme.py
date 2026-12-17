@@ -251,23 +251,32 @@ def make_separator(width: int, rgb=SEPARATOR_RGB, alpha: int = SEPARATOR_ALPHA,
     return out
 
 
-def toggle_image(on: bool, ui) -> Image.Image:
-    """原版 Settings_Toggle.png 是 30×14 的两帧（左：关；右：开）。"""
-    key = (bool(on), round(max(1.0, float(ui or 1.0)), 4))
+def toggle_image(on: bool, ui, hover: bool = True) -> Image.Image:
+    """原版 Settings_Toggle.png：30×14，左帧(0,0)关、右帧(16,0)开，各 14×14。
+
+    原版 UIToggleImage.DrawSelf 只按鼠标悬停换色：
+    悬停 Color.White，未悬停 Color.Silver；开关状态只由帧决定，不改文字颜色。
+    """
+    s = max(1.0, float(ui or 1.0))
+    key = (bool(on), round(s, 4), bool(hover))
     got = _TOGGLE_CACHE.get(key)
     if got is not None:
         return got
-    tex = scaled_texture("settings_toggle.png", ui)
-    half = tex.width // 2
-    frame = tex.crop((half, 0, tex.width, tex.height) if on
-                     else (0, 0, half, tex.height))
+    tex = texture("settings_toggle.png")
+    crop = (16, 0, 30, 14) if on else (0, 0, 14, 14)
+    frame = tex.crop(crop)
+    size = (sc(s, 14), sc(s, 14))
+    if frame.size != size:
+        frame = frame.resize(size, Image.NEAREST)
+    if not hover:
+        frame = tint_rgba(frame, (192, 192, 192), 255)
     _TOGGLE_CACHE[key] = frame
     return frame
 
 
-def radio_image(on: bool, ui) -> Image.Image:
-    """单选同样用原版 Settings_Toggle 两帧：暗底上白环/实点比灰 Tick 更清楚。"""
-    return toggle_image(on, ui)
+def radio_image(on: bool, ui, hover: bool = True) -> Image.Image:
+    """单选同样用原版 Settings_Toggle 两帧：未选空心、已选实心。"""
+    return toggle_image(on, ui, hover=hover)
 
 
 def button_bg(w: int, h: int, hover: bool = False, s: float = 1.0) -> Image.Image:
