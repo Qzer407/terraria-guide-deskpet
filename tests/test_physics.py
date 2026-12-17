@@ -8,6 +8,7 @@ import sys
 import time
 
 from harness import ROOT, check, check_true, close, finish, info, pet, pump  # noqa: E402
+from deskpet import timebase  # noqa: E402
 
 sys.path.insert(0, ROOT)
 
@@ -26,8 +27,8 @@ def main():
     p.set_mode("idle")
     p._start_jump()
     apex = 0.0
-    t0 = time.perf_counter()
-    while time.perf_counter() - t0 < 1.2:
+    t0 = timebase.now()
+    while timebase.now() - t0 < 1.2:
         p.root.update()
         time.sleep(0.004)
         apex = max(apex, p.jz)
@@ -42,11 +43,11 @@ def main():
 
     p.set_mode("jump")
     p.jv = og.v(og.JUMP_V_EQ, zoom)
-    rising = p.sprite.frame_for(time.perf_counter()) is first_frame("jump")
+    rising = p.sprite.frame_for(timebase.now()) is first_frame("jump")
     p.jv = 0.0
-    top = p.sprite.frame_for(time.perf_counter()) is first_frame("jump_top")
+    top = p.sprite.frame_for(timebase.now()) is first_frame("jump_top")
     p.jv = -og.v(og.JUMP_V_EQ, zoom)
-    falling = p.sprite.frame_for(time.perf_counter()) is first_frame("jump_down")
+    falling = p.sprite.frame_for(timebase.now()) is first_frame("jump_down")
     check_true("跳跃三段姿势各不相同", rising and top and falling,
                "上升 %s 顶点 %s 下落 %s" % (rising, top, falling))
 
@@ -77,21 +78,21 @@ def main():
     air_t0 = 0.0
     x0 = 0.0
     peak = 0.0
-    t0 = time.perf_counter()
+    t0 = timebase.now()
     # 重构后史莱姆是 mobs.Mob（对象不是 dict）：feet_y / motion.air / x
-    while time.perf_counter() - t0 < 9.0 and len(hops) < 3:
+    while timebase.now() - t0 < 9.0 and len(hops) < 3:
         p.root.update()
         time.sleep(0.004)
         air = s.motion.air
         hop_h = ground - s.feet_y
         if air and not was_air:
-            air_t0 = time.perf_counter()
+            air_t0 = timebase.now()
             x0 = s.x
             peak = 0.0
         if air:
             peak = max(peak, hop_h)
         if was_air and not air:
-            hops.append((time.perf_counter() - air_t0, peak, abs(s.x - x0)))
+            hops.append((timebase.now() - air_t0, peak, abs(s.x - x0)))
         was_air = air
 
     if hops:
@@ -119,12 +120,12 @@ def main():
     # 逐帧差分取中位数：首帧和末帧的计时各差半帧，拿总位移除总时间会偏 5%~10%
     x0, y0 = a["x"], a["y"]
     trace = []
-    t0 = time.perf_counter()
-    while time.perf_counter() - t0 < 0.30:
+    t0 = timebase.now()
+    while timebase.now() - t0 < 0.30:
         p.root.update()
         time.sleep(0.002)
         if not trace or a["x"] != trace[-1][1]:
-            trace.append((time.perf_counter(), a["x"]))
+            trace.append((timebase.now(), a["x"]))
     t0 = trace[0][0]
     dt = trace[-1][0] - t0
     vel = sorted((b[1] - a_[1]) / max(1e-6, b[0] - a_[0])
@@ -156,7 +157,7 @@ def main():
         real_place()
 
     q._place = spy_place
-    states.run(q, time.perf_counter(), 0.024, q._ground_y())
+    states.run(q, timebase.now(), 0.024, q._ground_y())
     check_true("掉落落地当帧窗口跟着落",
                q.mode == "land" and placed
                and abs(placed[-1][1] - float(q._ground_y())) < 0.01,
@@ -168,7 +169,7 @@ def main():
     q.jv = -400.0
     q.set_mode("jump")
     placed.clear()
-    states.run(q, time.perf_counter(), 0.024, q._ground_y())
+    states.run(q, timebase.now(), 0.024, q._ground_y())
     check_true("跳跃落地当帧窗口跟着落",
                bool(placed) and abs(placed[-1][1] - float(q._ground_y())) < 0.01,
                "placed=%s y=%.2f 应在 %.2f" % (bool(placed), q.y, q._ground_y()))

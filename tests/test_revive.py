@@ -13,6 +13,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from harness import pet, pump, close, check_true, info, finish  # noqa: E402
+from deskpet import timebase  # noqa: E402
 
 
 def main():
@@ -30,10 +31,10 @@ def main():
                "active=%s state=%s" % (p.event.active, p.event.state))
 
     # 推事件状态机直到收场（leave 淡出 0.6s 后 stop）
-    t0 = time.perf_counter()
-    while time.perf_counter() - t0 < 3.0:
+    t0 = timebase.now()
+    while timebase.now() - t0 < 3.0:
         p.root.update()
-        p.event.tick(time.perf_counter(), 0.016)
+        p.event.tick(timebase.now(), 0.016)
         if not p.event.active:
             break
     check_true("死亡后事件收场 active=False", not p.event.active,

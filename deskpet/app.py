@@ -30,8 +30,9 @@ import deskpet.input_hook as input_hook
 import deskpet.art as pet_art
 import deskpet.character as character
 import deskpet.win32 as win32
-from deskpet import (action_priority, crash, death_text, fx, loot, perch, scaling,
-                     scenes, sfx, sprite, states, store, visibility, world)
+from deskpet import (action_priority, boss_hotkey, crash, death_text, fx, loot,
+                     perch, scaling, scenes, sfx, sprite, states, state_schema,
+                     store, timebase, visibility, world)
 from deskpet.eye_helper import PlayerEyeHelper
 from deskpet.body import jump_takeoff
 from deskpet.loot import (LOOT_LIFE, LOOT_MAX, PICKUP_ARM, PICKUP_CLIP,
@@ -202,7 +203,9 @@ def wrap_text(draw, text, font, max_w):
 # --------------------------------------------------------------------------- #
 class DeskPet:
     def __init__(self, state: dict):
-        self.state = state
+        # 存档字段全部校验/回退：坏 state.json 不能在启动阶段把进程搞崩。
+        self.state = state_schema.sanitize_state(state)
+        state = self.state
         self.root = tk.Tk()
         self.root.withdraw()
         # 回调里的异常别静悄悄烂掉：windowed 打包没有 stderr，一旦某条 after 链
@@ -238,22 +241,38 @@ class DeskPet:
                                 highlightthickness=0, bd=0, cursor="hand2")
         self.canvas.pack()
 
-        # 位置
+        # 位置：按存档坐标（无效则主屏右侧）找所在显示器，按该屏工作区夹取
         vl, vt, vr, vb = virtual_screen()
-        wl, wt, wr, wb = work_area()
-        self.ground = wb - int(2 * self.ui)   # 留一点地面余量，避免脚被屏幕边缘裁掉
-        x = state.get("x")
-        y = state.get("y")
-        if x is None or y is None:
+        raw_x = state.get("x")
+        raw_y = state.get("y")
+        valid_saved = False
+        if isinstance(raw_x, (int, float)) and isinstance(raw_y, (int, float)):
+            valid_saved = (vl - W < raw_x < vr + W) and (vt - H < raw_y < vb + H)
+        if valid_saved:
+            probe_x, probe_y = float(raw_x) + W / 2.0, float(raw_y) + H / 2.0
+        else:
+            pw = work_area()
+            probe_x = (pw[0] + pw[2]) / 2.0
+            probe_y = (pw[1] + pw[3]) / 2.0
+        mon_rect, work_rect, _hmon = win32.monitor_info_at(probe_x, probe_y)
+        self.monitor_rect = mon_rect
+        self.work_rect = work_rect
+        self.ground = work_rect[3] - int(2 * self.ui)   # 留一点地面余量，避免脚被屏幕边缘裁掉
+        wl, wt, wr, wb = work_rect
+        if valid_saved:
+            x, y = float(raw_x), float(raw_y)
+        else:
             x = wr - W - int(150 * self.ui)
             y = self.ground - H
-        self.x = float(max(vl, min(x, vr - W)))
-        self.y = float(max(vt, min(y, self.ground - H)))
+        self.x = float(max(wl, min(x, wr - W)))
+        self.y = float(max(wt, min(y, max(wt, self.ground - H))))
         self.root.geometry(f"{W}x{H}+{int(self.x)}+{int(self.y)}")
+        self._dpi_checked_at = 0.0
+        self._hidden_since = None
 
         # 角色状态机
         self.mode = "idle"          # idle / walk / drag / fall / land / sleep / eat / pet
-        self.mode_t0 = time.perf_counter()
+        self.mode_t0 = timebase.now()
         self.mode_until = 0.0
         self.dir = 1
         self.vx = 0.0
@@ -263,16 +282,16 @@ class DeskPet:
         self.eye_helper = PlayerEyeHelper()
         self._eye_accum = 0.0
         self.next_guard = 0.0          # 下一次「显示自愈」检查的时刻
-        self.next_wander = time.time() + random.uniform(9, 18)
+        self.next_wander = timebase.now() + random.uniform(9, 18)
         self.hover = False
         self.hover_since = 0.0
         self.dragging = False
         self.drag_moved = False
         self.drag_grab = (0, 0)
         self.press_pos = (0, 0)
-        self.follow = bool(state.get("follow", False))
+        self.follow = state_schema.safe_bool(state.get("follow", False), False)
         form = state.get("form", "ash")
-        self.form = pet_art.LEGACY_FORMS.get(form, form)
+        self.form = pet_art.LEGACY_FORMS.get(form, form) if isinstance(form, str) else "ash"
         if not pet_art.form_ok(self.form):
             self.form = "ash"      # 皮肤文件夹被删了：退回向导
         # 角色外观（原版创建角色面板）：发色/肤色/衣服颜色/发型/衣服体型
@@ -291,22 +310,22 @@ class DeskPet:
         # （账本和拾取动画都在 deskpet/loot.py）；史莱姆凝胶等缺现成贴图的掉落未实现
         self.loot_sys = loot.LootSystem(self)
         self.perch_sys = perch.PerchSystem(self)
-        self.coins = int(state.get("coins", 0))
-        self.apples = int(state.get("apples", 0))     # 砍树掉下来的苹果，投喂会消耗
+        self.coins = state_schema.safe_int(state.get("coins", 0), 0, lo=0)
+        self.apples = state_schema.safe_int(state.get("apples", 0), 0, lo=0)
         # 音效：Windows 自带 winsound 放原版 wav，关掉就彻底不出声
-        self.sound_on = bool(state.get("sound_on", True))
+        self.sound_on = state_schema.safe_bool(state.get("sound_on", True), True)
         sfx.set_enabled(self.sound_on)
-        self.fish = int(state.get("fish", 0))         # 钓鱼钓上来的鱼
-        self.crates = int(state.get("crates", 0))     # 钓上来的木匣
-        self.stones = int(state.get("stones", 0))     # 挖矿崩出来的石头
-        self.ores = int(state.get("ores", 0))         # 挖矿挖到的铜矿
-        self.tombstones = int(state.get("tombstones", 0))  # 挖回来的墓碑物品
+        self.fish = state_schema.safe_int(state.get("fish", 0), 0, lo=0)
+        self.crates = state_schema.safe_int(state.get("crates", 0), 0, lo=0)
+        self.stones = state_schema.safe_int(state.get("stones", 0), 0, lo=0)
+        self.ores = state_schema.safe_int(state.get("ores", 0), 0, lo=0)
+        self.tombstones = state_schema.safe_int(state.get("tombstones", 0), 0, lo=0)
 
         # 站到窗口标题栏上：perch 是当前站着的窗口，_hop 是一次跳跃的插值
         self.perch = None
         self._hop = None
-        self.next_perch = time.time() + random.uniform(35, 80)
-        self.next_doze = time.time() + random.uniform(60, 150)   # 自己犯困的骰子
+        self.next_perch = timebase.now() + random.uniform(35, 80)
+        self.next_doze = timebase.now() + random.uniform(60, 150)   # 自己犯困的骰子
 
         # 接管操控：A/D 移动 · 空格跳 · 左键朝鼠标射箭
         self.takeover = False
@@ -349,12 +368,17 @@ class DeskPet:
         self.death_x = 0.0
         self.death_y = 0.0
         self.hook = input_hook.InputHook(self._on_key, self._on_click)
-        # 老板键：快捷键可在「设置 → 老板键」里改，配置落存档。钩子常驻旁听，
-        # 不吞按键；接管的移动 / 射箭也走这同一个回调（见 _on_key）。
+        # 老板键：快捷键可在「设置 → 老板键」里改，配置落存档。走系统
+        # RegisterHotKey（boss_hotkey.py），不再常驻全局键盘钩子；低级键鼠钩子
+        # 只在接管操控打开时安装（见 _toggle_takeover），关闭接管立即卸载。
         self.hotkey = hotkey.normalize(state.get("hotkey", hotkey.DEFAULT_HOTKEY))
         self.boss_api.add_listener(self._on_boss_visibility)
         self._boss_pressed = False
-        self.hook.install()
+        self._no_global_hotkey = bool(state.get("_test_no_global_hotkey", False))
+        self.boss_listener = boss_hotkey.BossHotkeyListener(self._on_boss_hotkey)
+        if not self._no_global_hotkey:
+            if not self.boss_listener.start(self.hotkey):
+                crash.log_error("老板键注册", "RegisterHotKey 失败，快捷键 %s 可能被占用" % hotkey.pretty(self.hotkey))
 
         # ---- 随机场景（剧本）----
         # 用哪个场景、多久来一次，全在 scenes.RULES 那张表里。这里只负责建实例，
@@ -394,15 +418,15 @@ class DeskPet:
         self.spawn_panel = None
         self._panel_t0 = 0.0
         for _rule in scenes.RULES:
-            self.next_scene[_rule.key] = time.time() + random.uniform(*_rule.first)
+            self.next_scene[_rule.key] = timebase.now() + random.uniform(*_rule.first)
 
         # 数值。hunger/mood/intimacy 是桌宠养成条，原版玩家无此状态概念，
         # 初始值与衰减/增减幅度均为桌宠自造，非原版数值，列入待评估。
-        self.hunger = float(state.get("hunger", 80))
-        self.mood = float(state.get("mood", 82))
-        self.intimacy = float(state.get("intimacy", 0))
-        self.last_save = time.time()
-        self.last_decay = time.time()
+        self.hunger = state_schema.safe_float(state.get("hunger", 80), 80.0, 0.0, 100.0)
+        self.mood = state_schema.safe_float(state.get("mood", 82), 82.0, 0.0, 100.0)
+        self.intimacy = state_schema.safe_float(state.get("intimacy", 0), 0.0)
+        self.last_save = timebase.now()
+        self.last_decay = timebase.now()
         # 菜单「天气 → 雨天」点出来的手动雨：到点自己停，不改世界的真天气
         self._rain_until = 0.0
 
@@ -416,7 +440,7 @@ class DeskPet:
         except Exception:
             pass
 
-        self.t0 = time.perf_counter()
+        self.t0 = timebase.now()
         self.next_tick = self.t0
         self.tick()
         self.root.after(900, self._prebake)
@@ -586,7 +610,7 @@ class DeskPet:
 
     def on_enter(self, _e=None):
         self.hover = True
-        self.hover_since = time.time()
+        self.hover_since = timebase.now()
 
     def on_leave(self, _e=None):
         self.hover = False
@@ -660,7 +684,7 @@ class DeskPet:
     # ------------------------------------------------------------------ #
     def set_mode(self, mode, duration=0.0):
         self.mode = mode
-        self.mode_t0 = time.perf_counter()
+        self.mode_t0 = timebase.now()
         self.mode_until = self.mode_t0 + duration if duration else 0.0
         # 菜单点的「散步 / 跑」才带这个标记：接管主循环凭它区分
         # 「动作在走」和「玩家按着方向键走出来的 walk」，别让一松手还顺着旧目标走
@@ -668,7 +692,7 @@ class DeskPet:
             self._auto_walk = False
 
     def now(self):
-        return time.perf_counter()
+        return timebase.now()
 
     @property
     def scene(self):
@@ -721,7 +745,7 @@ class DeskPet:
             return False
         if self.mode in ("drag", "fall") or self.takeover:
             return False
-        now = time.perf_counter()
+        now = timebase.now()
         if now < self.invuln_until:
             return False              # 无敌帧里的后续伤害直接吞掉
         attack = og.GUIDE_CONTACT_DMG if damage is None else damage
@@ -799,7 +823,7 @@ class DeskPet:
         self._last_killer = None
         self._last_hit_dir = 0
         self._mobs_leave()
-        self.revive_at = time.perf_counter() + og.GUIDE_REVIVE_SECONDS
+        self.revive_at = timebase.now() + og.GUIDE_REVIVE_SECONDS
         sfx.play_voice_death()
 
     def die_demo(self):
@@ -821,7 +845,7 @@ class DeskPet:
         self.alive = True
         self.hp = self.max_hp
         # 重生无敌帧：原版非 PvP 3 秒（180 tick），复活后这段时间不再挨怪打。
-        self.invuln_until = time.perf_counter() + og.REVIVE_INVULN
+        self.invuln_until = timebase.now() + og.REVIVE_INVULN
         self.revive_at = 0.0
         try:
             if self.sprite_item is not None:
@@ -842,9 +866,12 @@ class DeskPet:
         self.vy = 0.0
         spot = getattr(self, "sleep_spawn", None)
         if isinstance(spot, dict):
-            # 原版床设了出生点：回到上次睡觉处（SpawX/SpawY）。
-            cx = max(vl + w / 2.0 + 8.0,
-                     min(float(spot["x"]), vr - w / 2.0 - 8.0))
+            # 原版床设了出生点：按出生点所在显示器工作区夹取（支持多屏）。
+            _mr, wr, _hmon = win32.monitor_info_at(float(spot["x"]), float(spot["y"]))
+            self.work_rect, self.monitor_rect = wr, _mr
+            self.ground = wr[3] - int(2 * self.ui)
+            cx = max(wr[0] + w / 2.0 + 8.0,
+                     min(float(spot["x"]), wr[2] - w / 2.0 - 8.0))
             feet = float(spot["y"])
             ground_feet = self._ground_y() + h
             self.x = cx - w / 2.0
@@ -861,11 +888,18 @@ class DeskPet:
                 self._place()
                 self.set_mode("idle")
         else:
-            # 没睡过床：屏幕正中间生成，然后受重力掉到落脚线
-            cx = (vl + vr) / 2.0
-            cy = (vt + vb) / 2.0
-            self.x = max(vl + 8.0, min(cx - w / 2.0, vr - w - 8.0))
-            self.y = max(vt + 8.0, cy - h / 2.0)
+            # 没睡过床：在当前显示器工作区正中间生成，然后受重力掉到落脚线
+            ww, wh = self._win_size()
+            wl, wt, wr, wb = win32.work_area_at(self.x + ww / 2.0,
+                                                self.y + wh / 2.0)
+            self.work_rect = (wl, wt, wr, wb)
+            self.monitor_rect = win32.monitor_rect_at(self.x + ww / 2.0,
+                                                      self.y + wh / 2.0)
+            self.ground = wb - int(2 * self.ui)
+            cx = (wl + wr) / 2.0
+            cy = (wt + wb) / 2.0
+            self.x = max(wl + 8.0, min(cx - ww / 2.0, wr - ww - 8.0))
+            self.y = max(wt + 8.0, cy - self._win_h() / 2.0)
             self._place()
             self.set_mode("fall")
         self._place()
@@ -1001,7 +1035,7 @@ class DeskPet:
         只叠在真天气之上，**不改** world 的晴雨判定 —— 世界的雨是按钟点拨的，
         手动雨一过就该回到「今天这个点到底下不下」。
         """
-        self._rain_until = time.time() + float(seconds)
+        self._rain_until = timebase.now() + float(seconds)
         # 立刻给几滴，不然点完要等半秒才看见，像没生效
         if self.mode in ("idle", "walk", "run"):
             fx.rain(self, 3)
@@ -1009,11 +1043,11 @@ class DeskPet:
 
     def raining(self):
         """这一刻该不该飘雨丝：世界在下，或者手动那 50 秒还没过。"""
-        return world.raining() or time.time() < self._rain_until
+        return world.raining() or timebase.now() < self._rain_until
 
     def rain_left(self):
         """手动雨还剩几秒（0 = 没在手动下雨）。"""
-        return max(0.0, self._rain_until - time.time())
+        return max(0.0, self._rain_until - timebase.now())
 
     # 下面这些名字测试、场景、诊断脚本一直在用，是对 PerchSystem 的门面
     def _own_hwnds(self):
@@ -1054,7 +1088,7 @@ class DeskPet:
         if self.battle.active:
             return
         if self.battle.start(key):
-            self.next_battle = time.time() + random.uniform(
+            self.next_battle = timebase.now() + random.uniform(
                 *next(r.gap for r in scenes.RULES if r.key == "battle"))
 
     def summon_slime(self):
@@ -1187,20 +1221,16 @@ class DeskPet:
         win.bind("<Escape>", lambda _e: self._close_spawn_panel())
 
         win.update_idletasks()
-        # 贴着菜单右侧开；屏幕右边界放不下就往左翻
+        # 贴着菜单右侧开；在光标所在显示器工作区内夹取/翻边
         w, h = win.winfo_reqwidth(), win.winfo_reqheight()
-        sw, _sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
         gap, flip = px(6), px(12)
-        if x + w + gap > sw:
-            x = max(0, x - w - flip)
-        if y + h + gap > _sh:
-            y = max(0, _sh - h - gap)
+        x, y = self._place_popup(x, y, w, h, gap, flip)
         win.geometry("+%d+%d" % (x, y))
         win.update_idletasks()    # 别用 update()：菜单还挂着 grab，泵消息会重入
         self.spawn_panel = win
         self.boss_api.register_window(win)
         # 面板尺寸固定（只跟系统 DPI），换档不需要重建/收起面板
-        self._panel_t0 = time.time()
+        self._panel_t0 = timebase.now()
         self._panel_job = self.root.after(80, self._watch_spawn_panel)
         return win
 
@@ -1253,8 +1283,8 @@ class DeskPet:
         except Exception:
             self.spawn_panel = None
             return
-        if time.time() - self._panel_t0 > 0.3:
-            state = ctypes.windll.user32.GetAsyncKeyState(0x01)
+        if timebase.now() - self._panel_t0 > 0.3:
+            state = win32.async_key_state(0x01)
             rect = self._panel_rect()
             if rect and (state & 0x8000 or state & 0x0001):
                 cx, cy = win32.cursor_pos()
@@ -1351,18 +1381,13 @@ class DeskPet:
 
         win.update_idletasks()
         w, h = win.winfo_reqwidth(), win.winfo_reqheight()
-        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
-        gap, flip = px(6), px(12)
-        if x + w + gap > sw:
-            x = max(0, x - w - flip)
-        if y + h + gap > sh:
-            y = max(0, sh - h - gap)
+        x, y = self._place_popup(x, y, w, h, px(6), px(12))
         win.geometry("+%d+%d" % (x, y))
         win.update_idletasks()
         self.scale_panel = win
         self.boss_api.register_window(win)
         # 面板尺寸/字体固定（只跟系统 DPI），调整系数时只更新读数；点面板外面才收。
-        self._scale_panel_t0 = time.time()
+        self._scale_panel_t0 = timebase.now()
         self._scale_panel_job = self.root.after(80, self._watch_scale_panel)
         return win
 
@@ -1385,8 +1410,8 @@ class DeskPet:
         except Exception:
             self.scale_panel = None
             return
-        if time.time() - getattr(self, "_scale_panel_t0", 0.0) > 0.3:
-            state = ctypes.windll.user32.GetAsyncKeyState(0x01)
+        if timebase.now() - getattr(self, "_scale_panel_t0", 0.0) > 0.3:
+            state = win32.async_key_state(0x01)
             try:
                 x, y = win.winfo_rootx(), win.winfo_rooty()
                 rect = (x - 2, y - 2, x + win.winfo_width() + 2,
@@ -1479,14 +1504,9 @@ class DeskPet:
                   activebackground=MENU_HOVER, font=self._panel_font(9),
                   padx=px(4), command=start_record).pack(side="left")
 
-        def save():
-            self.hotkey = hotkey.normalize(self._hk_tmp)
-            store.save(self)
-            self._close_hotkey_panel()
-
         tk.Button(bar, text="保存", relief="flat", bd=0, bg=MENU_BG,
                   activebackground=MENU_HOVER, font=self._panel_font(9),
-                  padx=px(4), command=save).pack(side="right")
+                  padx=px(4), command=self._save_hotkey_from_panel).pack(side="right")
         tk.Button(bar, text="取消", relief="flat", bd=0, bg=MENU_BG,
                   activebackground=MENU_HOVER, font=self._panel_font(9),
                   padx=px(4), command=self._close_hotkey_panel).pack(
@@ -1495,17 +1515,26 @@ class DeskPet:
 
         win.update_idletasks()
         w, h = win.winfo_reqwidth(), win.winfo_reqheight()
-        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
-        gap, flip = px(6), px(12)
-        if x + w + gap > sw:
-            x = max(0, x - w - flip)
-        if y + h + gap > sh:
-            y = max(0, sh - h - gap)
+        x, y = self._place_popup(x, y, w, h, px(6), px(12))
         win.geometry("+%d+%d" % (x, y))
         win.update_idletasks()
         self.hotkey_panel = win
         self.boss_api.register_window(win)
         # 面板尺寸固定（只跟系统 DPI），换档不重建/不强制关闭
+
+    def _save_hotkey_from_panel(self):
+        old = self.hotkey
+        new = hotkey.normalize(getattr(self, "_hk_tmp", old))
+        self.hotkey = new
+        if not self._apply_boss_hotkey():
+            # 新组合被占用：恢复旧注册，别让用户按了保存之后老板键彻底失效
+            self.hotkey = old
+            if not getattr(self, "_no_global_hotkey", False):
+                self.boss_listener.update(old)
+            messagebox.showwarning("老板键", "这个快捷键组合可能已被其他程序占用，请换一组再试。")
+            return
+        store.save(self)
+        self._close_hotkey_panel()
 
     def _close_hotkey_panel(self):
         win = getattr(self, "hotkey_panel", None)
@@ -1538,7 +1567,7 @@ class DeskPet:
         if self.event.active or self.battle.active:
             return
         if self.event.start():
-            self.next_event = time.time() + random.uniform(
+            self.next_event = timebase.now() + random.uniform(
                 *next(r.gap for r in scenes.RULES if r.key == "event"))
 
     def _toggle_event(self):
@@ -1591,15 +1620,37 @@ class DeskPet:
         self.loot_sys.abort()            # 手上那件直接进兜
         self.attack_until = 0.0
         if want:
-            self.next_wander = time.time() + 86400
+            self.next_wander = timebase.now() + 86400
+            # 低级键鼠钩子只在接管操控期间安装；关闭接管立即卸载，空闲时不旁听全局输入。
+            if not self.hook.installed:
+                if not self.hook.install():
+                    crash.log_error("接管钩子", "SetWindowsHookEx 安装失败，接管输入暂不可用")
         else:
-            self.next_wander = time.time() + random.uniform(6, 14)
+            try:
+                self.hook.uninstall()
+            except Exception as exc:
+                crash.log_error("卸载接管钩子", exc)
+            self.next_wander = timebase.now() + random.uniform(6, 14)
         self.jz = 0.0
         self.jv = 0.0
         # 站窗口上切接管就留在平台上，别先摔回地面再弹回去
         self.y = self._stand_y()
         self._place()
         self.set_mode("idle")
+
+    def _on_boss_hotkey(self):
+        """RegisterHotKey 监听线程回调：只置标志，Tk/窗口操作留给主循环。"""
+        self._boss_pressed = True
+
+    def _apply_boss_hotkey(self) -> bool:
+        """把当前 self.hotkey 重新注册到系统；测试模式跳过真实注册。"""
+        if getattr(self, "_no_global_hotkey", False):
+            return True
+        ok = self.boss_listener.update(self.hotkey)
+        if not ok:
+            crash.log_error("老板键注册", "RegisterHotKey 失败，快捷键 %s 可能被其他程序占用"
+                            % hotkey.pretty(self.hotkey))
+        return ok
 
     @property
     def boss_hidden(self) -> bool:
@@ -1615,7 +1666,11 @@ class DeskPet:
     def _on_boss_visibility(self, hidden: bool):
         """老板键隐藏前清理临时交互；窗口显隐本身交给 BossVisibility。"""
         if not hidden:
+            # 隐藏期间暂停模拟，恢复后不要用巨大的 dt 一次性补算，也避免绝对时间
+            # 计时器把动画瞬间跳到结尾。冻结的持续时间由各个到点计时器自然承担。
+            self._last_t = timebase.now()
             return
+        self._hidden_since = timebase.now()
         # 手上那件先收进兜
         loot_sys = getattr(self, "loot_sys", None)
         if loot_sys is not None:
@@ -1641,12 +1696,7 @@ class DeskPet:
                 if isinstance(ch, tk.Toplevel)]
 
     def _on_key(self, msg, vk):
-        """钩子回调：只管记标志位，判断和位移一律交给主循环。"""
-        # 老板键优先：不管接管开没开，命中就交给主循环切显隐。
-        if msg in (input_hook.WM_KEYDOWN, input_hook.WM_SYSKEYDOWN):
-            if hotkey.matches(self.hotkey, vk):
-                self._boss_pressed = True
-                return
+        """接管钩子回调：只记标志位，判断和位移一律交给主循环。"""
         if not self.takeover:
             return
         if vk not in (input_hook.VK_A, input_hook.VK_D, input_hook.VK_LEFT,
@@ -1796,15 +1846,59 @@ class DeskPet:
         """Tk 回调里的异常：只记日志，不弹窗、不打断其余循环。"""
         crash.log_error("tk 回调", exc)
 
+    def _sync_monitor_geometry(self, x=None, y=None):
+        """按点所在显示器更新 self.work_rect / self.ground，支持副屏与负坐标屏幕。"""
+        if x is None or y is None:
+            w, h = self._win_size()
+            x = self.x + w / 2.0
+            y = self.y + h / 2.0
+        mon_rect, work_rect, _hmon = win32.monitor_info_at(x, y)
+        if (mon_rect == getattr(self, "monitor_rect", None)
+                and work_rect == getattr(self, "work_rect", None)):
+            return False
+        self.monitor_rect = mon_rect
+        self.work_rect = work_rect
+        self.ground = work_rect[3] - int(2 * self.ui)
+        return True
+
+    def _maybe_refresh_dpi(self, t):
+        """跨到不同缩放比例的显示器时更新系统 DPI 系数。"""
+        if t - getattr(self, "_dpi_checked_at", 0.0) < 0.5:
+            return
+        self._dpi_checked_at = t
+        w, h = self._win_size()
+        dpi = win32.monitor_dpi_at(self.x + w / 2.0, self.y + h / 2.0)
+        if dpi and abs(dpi - self.ui) > 0.02:
+            actions.refresh_dpi(self, max(1.0, float(dpi)))
+
+    def _place_popup(self, x, y, w, h, gap=None, flip=None):
+        """把弹出面板夹在光标所在显示器的工作区内（右/左翻页，支持负坐标副屏）。"""
+        gap = self._panel_px(6) if gap is None else int(gap)
+        flip = self._panel_px(12) if flip is None else int(flip)
+        _mr, wr, _hmon = win32.monitor_info_at(x, y)
+        left, top, right, bottom = wr
+        x = int(x)
+        y = int(y)
+        if x + w + gap > right:
+            x = x - w - flip
+        if y + h + gap > bottom:
+            y = bottom - h - gap
+        x = max(left + gap, min(x, right - w - gap))
+        y = max(top + gap, min(y, bottom - h - gap))
+        return x, y
+
     def _place(self):
         w, h = self._win_size()[0], self._win_h()
+        self._sync_monitor_geometry(self.x + w / 2.0, self.y + h / 2.0)
         vl, vt, vr, vb = virtual_screen()
         self.x = max(vl - w * 0.35, min(self.x, vr - w * 0.65))
         # 站在窗口顶边时窗口可能靠近屏幕顶端，这时候允许整块向上探出去，
         # 只保住角色本体不被裁掉（HEADROOM 那块空白是可以出屏的）
-        low = vt - h * 0.2
+        wt = getattr(self, "work_rect", (vl, vt, vr, vb))[1]
+        mt = getattr(self, "monitor_rect", (vl, vt, vr, vb))[1]
+        low = wt - h * 0.2
         if self.perch is not None or self._hop is not None:
-            low = vt - HEADROOM * self.k
+            low = mt - HEADROOM * self.k
         self.y = max(low, min(self.y, self.ground - 8))
         self.root.geometry(f"{w}x{h}+{int(self.x)}+{int(self.y)}")
 
@@ -1945,17 +2039,32 @@ class DeskPet:
     # ------------------------------------------------------------------ #
     def tick(self):
         try:
-            self._tick()
-        except tk.TclError:
+            if self.boss_hidden:
+                self._tick_hidden()
+            else:
+                self._tick()
+        except tk.TclError as exc:
             # 以前这里直接 return，一个画布操作的 Tcl 报错就能把整只桌宠冻住（主循环再也不排下一帧）。
-            # 只有窗口真的没了才收工，别的一律当这一帧没画成，下一帧照跑。
+            # 只有窗口真的没了才收工，别的一律记日志、下一帧照跑。
             try:
                 if not self.root.winfo_exists():
                     return
             except Exception:
                 return
-            print("tick: TclError, 跳过这一帧", file=sys.stderr)
-        self.root.after(self._next_delay(), self.tick)
+            crash.log_error("主循环 TclError", exc)
+        except Exception as exc:
+            # 任何非 Tcl 异常也不能让 after 链断掉：记 crash.log，继续排下一帧。
+            crash.log_error("主循环", exc)
+        try:
+            self.root.after(self._next_delay(), self.tick)
+        except tk.TclError:
+            return
+
+    def _tick_hidden(self):
+        """老板键隐藏期间暂停模拟/绘制：只保留热键唤醒，CPU 占用降到几乎为零。"""
+        if self._boss_pressed:
+            self._boss_pressed = False
+            self.toggle_boss()
 
     def _next_delay(self):
         """下一帧隔多久（毫秒）。
@@ -1964,15 +2073,19 @@ class DeskPet:
         抛物线的顶点本来就慢，按 32ms 一帧画出来只有一帧位移不到半个像素，
         看着就是「跳到最高点卡了一下」。原版是 60fps，顶点那一段能看到四五帧在减速，
         所以只在跳 / 掉的时候加帧率，地面上的开销一点没变。
+        老板键隐藏期间窗口不可见，直接降到 150ms 只等热键标志。
         """
+        if getattr(self, "boss_hidden", False):
+            return 150
         if self.mode in ("jump", "fall") or self.jz > 0.001 or self.jv != 0.0:
             return 12
         return 24
 
     def _tick(self):
-        t = time.perf_counter()
+        t = timebase.now()
         dt = min(0.1, t - getattr(self, "_last_t", t))
         self._last_t = t
+        self._maybe_refresh_dpi(t)
         w, h = self._win_size()
         ground_y = self._stand_y()
 
@@ -1987,8 +2100,8 @@ class DeskPet:
         # 连置顶窗口都藏），或者被别的程序抢走 topmost 位。这里每 1.5 秒问一次
         # 「我还看得见吗」，被藏了就 ShowWindow 回来、topmost 掉了就补上，不抢焦点。
         # 老板键手动藏起来的不算丢窗口，别自愈把它又弹回来。
-        if not self.boss_hidden and time.time() > self.next_guard:
-            self.next_guard = time.time() + 1.5
+        if not self.boss_hidden and timebase.now() > self.next_guard:
+            self.next_guard = timebase.now() + 1.5
             try:
                 root_id = self.root.winfo_id()
                 win32.ensure_shown(
@@ -2002,7 +2115,7 @@ class DeskPet:
         if eye_steps > 0:
             self._eye_accum -= eye_steps / 60.0
             sleeping = self.mode == "sleep"
-            time_sleeping = (int((time.perf_counter() - self.mode_t0) * 60.0)
+            time_sleeping = (int((timebase.now() - self.mode_t0) * 60.0)
                              if sleeping else 0)
             damaged = self.hp <= self.max_hp * 0.25
             for _ in range(eye_steps):
@@ -2011,7 +2124,7 @@ class DeskPet:
                     moderately_damaged=damaged)
 
         # ---- 复活：死亡计时到点后把人叫回来 ----
-        if not self.alive and time.perf_counter() >= self.revive_at:
+        if not self.alive and timebase.now() >= self.revive_at:
             self._revive()
 
         # ---- 玩家点的持续动作：演到哪儿就占到哪儿 ----
@@ -2072,7 +2185,7 @@ class DeskPet:
                 # 只让「占桌面」的那几场互相让路；兔子这种活的背景不算
                 and not any(getattr(self, r.attr).active
                             for r in scenes.RULES if r.blocking)):
-            now_s = time.time()
+            now_s = timebase.now()
             for rule in scenes.RULES:
                 if not getattr(self, rule.enabled):
                     continue
@@ -2126,8 +2239,8 @@ class DeskPet:
                 and self.gate.allows("idle")
                 and self.mode in ("idle", "walk", "run")):
             cx, cy = cursor_pos()
-            vl, vt, vr, vb = virtual_screen()
-            tx = max(0, min(cx - w / 2, vr - w))
+            wl, wt, wr, wb = win32.work_area_at(cx, cy)
+            tx = max(wl, min(cx - w / 2, wr - w))
             gap = abs(tx - self.x)
             # 起步门槛 / 停步门槛 / 走跑切换门槛，三档都乘 ui
             if gap < 10 * self.ui:
@@ -2162,8 +2275,8 @@ class DeskPet:
             self.loot_sys.check_pickup()
 
         # ---- 数值衰减 ----
-        if time.time() - self.last_decay > 20:
-            self.last_decay = time.time()
+        if timebase.now() - self.last_decay > 20:
+            self.last_decay = timebase.now()
             self.hunger = max(0.0, self.hunger - 0.6)
             target_mood = 45 + self.hunger * 0.4
             self.mood += (target_mood - self.mood) * 0.06
@@ -2195,7 +2308,7 @@ class DeskPet:
             self._step_particles(dt)
 
         # ---- 定期存档 ----
-        if time.time() - self.last_save > 60:
+        if timebase.now() - self.last_save > 60:
             self.save()
 
     # ------------------------------------------------------------------ #
@@ -2204,6 +2317,10 @@ class DeskPet:
 
 
     def quit(self):
+        try:
+            self.boss_listener.stop()
+        except Exception:
+            pass
         try:
             self.bunny.stop()
         except Exception:
@@ -2241,11 +2358,31 @@ def load_state():
 
 
 def main():
-    enable_dpi_awareness()
-    if not single_instance():
+    try:
+        enable_dpi_awareness()
+    except Exception as exc:
+        crash.log_error("DPI 初始化", exc)
+    try:
+        if not single_instance():
+            return
+    except Exception as exc:
+        crash.log_error("单例锁", exc)
         return
-    state = store.load()
-    pet = DeskPet(state)
+    try:
+        state = store.load()
+        pet = DeskPet(state)
+    except Exception as exc:
+        crash.log_error("启动", exc)
+        # 启动失败不能静默消失：向用户显示一次错误对话框（windowed 打包没有控制台）
+        try:
+            import tkinter.messagebox as _mb
+            root = tk.Tk()
+            root.withdraw()
+            _mb.showerror("DeskPet 启动失败", "启动时出错，详情见 crash.log：\n%s" % exc)
+            root.destroy()
+        except Exception:
+            pass
+        return
     pet.root.mainloop()
 
 

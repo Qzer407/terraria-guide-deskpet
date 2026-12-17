@@ -10,6 +10,7 @@ import sys
 import time
 
 from harness import ROOT, check, check_true, close, finish, info, pet, pump  # noqa: E402
+from deskpet import timebase  # noqa: E402
 
 sys.path.insert(0, ROOT)
 
@@ -32,15 +33,15 @@ def main():
     orig_hit = mobs.Mob.on_hit
 
     def spy_shoot(self, hx, hy, tx, ty):
-        shots.append(time.perf_counter())
+        shots.append(timebase.now())
         return orig_shoot(self, hx, hy, tx, ty)
 
     def spy_hit(self, x, y, damage=None):
-        hits.append(time.perf_counter())
+        hits.append(timebase.now())
         return orig_hit(self, x, y, damage)
 
     def spy_slap(dist, damage=None, **kw):
-        slaps.append(time.perf_counter())
+        slaps.append(timebase.now())
         return orig_slap(dist, damage, **kw)
 
     orig_slap = p.hit_by_mob
@@ -61,15 +62,15 @@ def main():
     p.walk_to = spy_walk
 
     x_at_start = p.x
-    t0 = time.perf_counter()
+    t0 = timebase.now()
     # 固定史莱姆：本用例的时长/箭数/位移断言都按史莱姆（HP25/防2，4 箭）写。
     # 不传 spec 会走 random_mob_key，夜里偏刷僵尸（HP45/防6，约 15 箭），与基准不符。
     b.start("slime")
     dist0 = abs(b.mob.x - (p.x + p._win_size()[0] / 2))
-    while b.active and time.perf_counter() - t0 < 25.0:
+    while b.active and timebase.now() - t0 < 25.0:
         p.root.update()
         time.sleep(0.004)
-    total = time.perf_counter() - t0
+    total = timebase.now() - t0
     drift = abs(p.x - x_at_start)
 
     projectile.Arrows.shoot_at = orig_shoot
@@ -105,16 +106,16 @@ def main():
     p.next_loot_at = time.time()
     p.drop_loot(p.x + p._win_size()[0] / 2 + 8 * p.ui, p.ground, "coin")
     seq = []
-    t1 = time.perf_counter()
+    t1 = timebase.now()
     picked_at = None
-    while time.perf_counter() - t1 < 15.0:
+    while timebase.now() - t1 < 15.0:
         p.root.update()
         time.sleep(0.004)
         if not seq or seq[-1] != p.mode:
             seq.append(p.mode)
         if "pickup" in seq and picked_at is None:
-            picked_at = time.perf_counter()
-        if picked_at and time.perf_counter() - picked_at > 2.5:
+            picked_at = timebase.now()
+        if picked_at and timebase.now() - picked_at > 2.5:
             break
     info("收尾动作序列", " -> ".join(seq[-8:]))
     got = "pickup" in seq

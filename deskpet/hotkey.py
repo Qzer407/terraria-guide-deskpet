@@ -99,16 +99,35 @@ def matches(hotkey: dict, vk: int) -> bool:
 
 def is_modifier(vk: int) -> bool:
     """这个键是不是修饰键（录制时不能当主键）。"""
-    return int(vk) in MODIFIER_VKS
+    try:
+        return int(vk) in MODIFIER_VKS
+    except (TypeError, ValueError):
+        return False
+
+
+def _as_bool(value) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    return bool(value)
 
 
 def normalize(hotkey: dict) -> dict:
     """清洗一份配置：去掉坏值、保证字段齐全；坏了就回默认。"""
+    if not isinstance(hotkey, dict):
+        return dict(DEFAULT_HOTKEY)
     try:
         vk = int(hotkey["vk"])
-        return {"vk": vk,
-                "ctrl": bool(hotkey.get("ctrl", False)),
-                "alt": bool(hotkey.get("alt", False)),
-                "shift": bool(hotkey.get("shift", False))}
-    except Exception:
+    except (KeyError, TypeError, ValueError, OverflowError):
         return dict(DEFAULT_HOTKEY)
+    if not (1 <= vk <= 0xFE) or vk in MODIFIER_VKS:
+        return dict(DEFAULT_HOTKEY)
+    out = {
+        "vk": vk,
+        "ctrl": _as_bool(hotkey.get("ctrl", False)),
+        "alt": _as_bool(hotkey.get("alt", False)),
+        "shift": _as_bool(hotkey.get("shift", False)),
+    }
+    # 不带修饰键的单键注册成全局热键会把对应按键从所有程序里吞掉，不接受。
+    if not (out["ctrl"] or out["alt"] or out["shift"]):
+        return dict(DEFAULT_HOTKEY)
+    return out

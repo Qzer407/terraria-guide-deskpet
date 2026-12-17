@@ -17,6 +17,7 @@
 怪物那一半（血量、命中盒、碎块、掉币、运动）全在 mobs.py，这个文件只管剧本。
 """
 from __future__ import annotations
+from deskpet import timebase
 
 import math
 import random
@@ -237,7 +238,7 @@ class NymphEvent:
     # ---------------- 状态 ---------------- #
     def _set_state(self, state: str):
         self.state = state
-        self.stage_t0 = time.perf_counter()
+        self.stage_t0 = timebase.now()
 
     def tick(self, t: float, dt: float):
         """由桌宠主循环每帧调用，别自己再起 after 循环。"""
@@ -348,7 +349,7 @@ class NymphEvent:
         # 射程和打史莱姆同一个量级（那边是 max(150, 史莱姆宽*3.4)）
         self.ai.range = max(150.0, w * 1.9)
         self.ai.reset(home_x=pet.x)
-        self.ai.next_shot = time.perf_counter() + 0.6
+        self.ai.next_shot = timebase.now() + 0.6
 
     # ---------------- 战斗 / 死亡 ---------------- #
     def _tick_mob(self, t, dt):

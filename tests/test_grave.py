@@ -14,6 +14,7 @@ import sys
 import time
 
 from harness import ROOT, check, check_true, close, finish, info, pet, pump  # noqa: E402
+from deskpet import timebase  # noqa: E402
 
 sys.path.insert(0, ROOT)
 
@@ -256,19 +257,19 @@ def main():
                (moved > 0) != nearest_left, "位移 %.0f px，最近边在%s" %
                (moved, "左" if nearest_left else "右"))
 
-    t1 = time.perf_counter()
-    while p.battle.mob is not None and time.perf_counter() - t1 < 12.0:
+    t1 = timebase.now()
+    while p.battle.mob is not None and timebase.now() - t1 < 12.0:
         pump(p, 0.2)
     check_true("离场几秒内就走出屏幕", p.battle.mob is None, "12 秒后还在场")
 
     # ===== 3. 复活：回满血、从旁边回来、把挖墓碑排上 =====
-    p.revive_at = time.perf_counter() - 0.01
+    p.revive_at = timebase.now() - 0.01
     pump(p, 0.3)
     check_true("到点就复活", p.alive and p.hp == p.max_hp,
                "hp=%s/%s" % (p.hp, p.max_hp))
     check_true("复活带重生无敌帧",
-               p.invuln_until > time.perf_counter() + og.REVIVE_INVULN * 0.5,
-               "invuln_until=%.2f now=%.2f" % (p.invuln_until, time.perf_counter()))
+               p.invuln_until > timebase.now() + og.REVIVE_INVULN * 0.5,
+               "invuln_until=%.2f now=%.2f" % (p.invuln_until, timebase.now()))
     dist = abs((p.x + w / 2.0) - p.grave.cx)
     check_true("不是站在墓碑上复活的", dist > 40.0, "离墓碑 %.0f px" % dist)
     check_true("挖墓碑已排上", p.grave_dig.active or p.grave_dig.grave is not None,
@@ -276,9 +277,9 @@ def main():
 
     # ===== 4. 走过去 → 三镐 → 崩碎 → 掉对应样式墓碑 =====
     saw = []
-    t0 = time.perf_counter()
+    t0 = timebase.now()
     dug = False
-    while time.perf_counter() - t0 < 25.0:
+    while timebase.now() - t0 < 25.0:
         p.root.update()
         time.sleep(0.004)
         if p.mode == "mine" and "mine" not in saw:
@@ -312,8 +313,8 @@ def main():
     p.hit_by_mob(10, 999, killer="zombie")
     check_true("第二次死亡墓碑带僵尸凶手文字",
                "僵尸" in p.grave.misc_text, p.grave.misc_text)
-    t_again = time.perf_counter()
-    while time.perf_counter() - t_again < 4.0 and not p.grave.placed:
+    t_again = timebase.now()
+    while timebase.now() - t_again < 4.0 and not p.grave.placed:
         pump(p, 0.05)
     pump(p, 1.2)
     check_true("挖过一块后再死，新墓碑留得住",
@@ -321,7 +322,7 @@ def main():
                "alive=%s placed=%s" % (p.grave.alive(), p.grave.placed))
 
     # ===== 7. 原版：多块墓碑共存，且同一落点被占时靠原版弹跳滚到旁边的空位 =====
-    p.revive_at = time.perf_counter() - 0.01
+    p.revive_at = timebase.now() - 0.01
     # 新复活规则：没睡过床时从屏幕正中掉落，先等落地再制造下一次死亡
     pump(p, 1.3)
     g_first = p.grave
@@ -340,8 +341,8 @@ def main():
     check_true("落点被占时新碑继续飞行弹跳（不重叠放置）",
                g_second.state == "fly" and not g_second.placed,
                "state=%s placed=%s" % (g_second.state, g_second.placed))
-    t_again = time.perf_counter()
-    while time.perf_counter() - t_again < 5.0 and not g_second.placed:
+    t_again = timebase.now()
+    while timebase.now() - t_again < 5.0 and not g_second.placed:
         pump(p, 0.05)
     pump(p, 0.6)
     placed = [g for g in p.graveyard.stones if g.alive() and g.placed]
@@ -396,7 +397,7 @@ def main():
     try:
         grave_scene.win32.cursor_pos = lambda: (400, 300)
         g_second._hover_at = 0.0
-        g_second._tick_hover(time.perf_counter() + 0.1, hover=True)
+        g_second._tick_hover(timebase.now() + 0.1, hover=True)
         g_second._tip.update_idletasks()
         _geo = g_second._tip.geometry()
         _m = re.search(r"\+(-?\d+)\+(-?\d+)$", _geo)
@@ -405,7 +406,7 @@ def main():
                    g_second._tip_shown and _gx == 414 and _gy == 313,
                    "geometry=%s" % _geo)
         check_true("移动鼠标后气泡收起",
-                   (g_second._tick_hover(time.perf_counter() + 0.2, hover=False)
+                   (g_second._tick_hover(timebase.now() + 0.2, hover=False)
                     is None) and not g_second._tip_shown, "")
     finally:
         grave_scene.win32.cursor_pos = _old_cursor

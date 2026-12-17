@@ -9,6 +9,7 @@ import json
 import time
 
 from harness import check as check_n, check_true as check, finish, pet, pump
+from deskpet import timebase  # noqa: E402
 
 from deskpet import store
 from deskpet.scenes import RULES
@@ -55,15 +56,15 @@ def main():
 
     # 往右跳：显示镜像帧（flip=True）；往左跳：显示原帧
     b.phase = "hop"
-    b.hop_t0 = time.perf_counter()
+    b.hop_t0 = timebase.now()
     b.hop_from = b.hop_to = b.x
-    b.deadline = time.perf_counter() + 30.0
+    b.deadline = timebase.now() + 30.0
     b.leaving = False
     b.dir = 1
     pump(p, 0.05)
     check("往右跳用镜像帧", getattr(b, "_cur", (0, None))[1] is True, str(b._cur))
     b.dir = -1
-    b.hop_t0 = time.perf_counter()
+    b.hop_t0 = timebase.now()
     pump(p, 0.05)
     check("往左跳用原帧", getattr(b, "_cur", (0, None))[1] is False, str(b._cur))
     b.phase = "rest"
@@ -76,10 +77,10 @@ def main():
 
     # ---- 5 人一靠近就逃 ----
     b.phase = "rest"
-    b.t_next = time.perf_counter()
+    b.t_next = timebase.now()
     b.x = p.x + p._win_size()[0] * 0.5 - b.w * 0.5 - 8.0 * k   # 贴在人的左边
     b.dir = 1
-    b.deadline = time.perf_counter() + 30.0
+    b.deadline = timebase.now() + 30.0
     b.leaving = False
     pump(p, 0.12)
     check("从人左边靠近就往左逃", b.dir == -1, "dir=%d" % b.dir)
@@ -87,14 +88,14 @@ def main():
     b.x = p.x + p._win_size()[0] * 0.5 + 8.0 * k               # 换到右边
     b.dir = -1
     b.phase = "rest"
-    b.t_next = time.perf_counter()
+    b.t_next = timebase.now()
     pump(p, 0.12)
     check("从人右边靠近就往右逃", b.dir == 1, "dir=%d" % b.dir)
 
     # ---- 6 待够了自己走掉 ----
-    b.deadline = time.perf_counter() - 0.01
+    b.deadline = timebase.now() - 0.01
     b.phase = "rest"
-    b.t_next = time.perf_counter()
+    b.t_next = timebase.now()
     pump(p, 0.1)
     check("到点就进入离场", b.leaving)
     # 把它一路推出屏幕。固定 rest 相位并对齐 hop 端点：不然 hop 中段 tick 会用
@@ -176,7 +177,7 @@ def main():
 
     # 闪白 → 消失（原版兔兔不掉钱，所以地上不该多出东西）
     for _ in range(40):
-        b.tick(time.perf_counter())
+        b.tick(timebase.now())
         p.root.update()
         time.sleep(0.01)
         if not b.active:

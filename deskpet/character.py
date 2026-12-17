@@ -143,22 +143,38 @@ class Character:
                          self.voice_variant, self.voice_pitch)
 
     def sanitize(self) -> "Character":
-        self.hair = max(0, min(MAX_HAIR, int(self.hair)))
+        try:
+            self.hair = max(0, min(MAX_HAIR, int(self.hair)))
+        except Exception:
+            self.hair = 0
+        try:
+            self.skin_variant = int(self.skin_variant)
+        except Exception:
+            self.skin_variant = 0
         if self.skin_variant not in CLOTH_STYLES:
             self.skin_variant = 0
-        self.male = bool(self.male)
-        cols = {}
+        self.male = self.male is True or str(self.male).strip().lower() in ("1", "true", "yes")
+        cols = self.colors if isinstance(self.colors, dict) else {}
+        fixed = {}
         for k in COLOR_KEYS:
-            cols[k] = _clamp_color(self.colors.get(k, GUIDE_COLORS[k]))
-        self.colors = cols
-        self.custom = bool(self.custom)
+            fixed[k] = _clamp_color(cols.get(k, GUIDE_COLORS[k]))
+        self.colors = fixed
+        if isinstance(self.custom, str):
+            self.custom = self.custom.strip().lower() in ("1", "true", "yes")
+        else:
+            self.custom = bool(self.custom)
         self.name = str(getattr(self, "name", "") or "").strip()[:20]
-        self.voice_variant = int(self.voice_variant)
+        try:
+            self.voice_variant = int(self.voice_variant)
+        except Exception:
+            self.voice_variant = 1
         if self.voice_variant not in (1, 2, 3):
             self.voice_variant = 1
         try:
             self.voice_pitch = max(-1.0, min(1.0, float(self.voice_pitch)))
         except Exception:
+            self.voice_pitch = 0.0
+        if self.voice_pitch != self.voice_pitch:  # NaN
             self.voice_pitch = 0.0
         return self
 
@@ -182,20 +198,29 @@ class Character:
         ch.hair = data.get("hair", ch.hair)
         ch.skin_variant = data.get("skin_variant", ch.skin_variant)
         ch.male = data.get("male", True)
-        cols = data.get("colors") or {}
+        cols = data.get("colors")
+        if not isinstance(cols, dict):
+            cols = {}
         for k in COLOR_KEYS:
             v = cols.get(k, ch.colors[k])
             try:
                 ch.colors[k] = _clamp_color(v)
             except Exception:
                 ch.colors[k] = GUIDE_COLORS[k]
-        ch.custom = bool(data.get("custom", False))
+        ch.custom = data.get("custom", False)
         try:
             ch.name = str(data.get("name", "") or "")
         except Exception:
             ch.name = ""
-        ch.voice_variant = int(data.get("voice_variant", 1))
-        ch.voice_pitch = float(data.get("voice_pitch", 0.0))
+        # 坏字段（例如 "x" / null / list）一律回退默认，绝不能把启动搞崩。
+        try:
+            ch.voice_variant = int(data.get("voice_variant", 1))
+        except (TypeError, ValueError, OverflowError):
+            ch.voice_variant = 1
+        try:
+            ch.voice_pitch = float(data.get("voice_pitch", 0.0))
+        except (TypeError, ValueError, OverflowError):
+            ch.voice_pitch = 0.0
         ch = ch.sanitize()
         # 原版没有独立性别存档：Male 由 skinVariant 派生
         ch.male = is_male_variant(ch.skin_variant)

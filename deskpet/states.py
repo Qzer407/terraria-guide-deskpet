@@ -13,6 +13,7 @@
 现在下落只有 `tick_fall`、跳跃只有 `tick_jump`，两条路径都调它们。
 """
 from __future__ import annotations
+from deskpet import timebase
 
 import random
 import time
@@ -109,30 +110,30 @@ def state_idle(pet, t, dt, ground_y):
             gate.hold("pickup", 0.8)
         pet.loot_sys.go()
     # 隔一阵子跳到前台窗口的标题栏上站一会儿（AUTO_PERCH 关着就只剩菜单手动触发）
-    elif (not busy and AUTO_PERCH and time.time() > pet.next_perch
+    elif (not busy and AUTO_PERCH and timebase.now() > pet.next_perch
             and not pet.dragging and not fighting and not pet.perch
             and not pet.follow and not pet.takeover):
-        pet.next_perch = time.time() + random.uniform(70, 160)
+        pet.next_perch = timebase.now() + random.uniform(70, 160)
         if random.random() < 0.6:
             pet.perch_on_window()
     # 犯困：跟瞎逛一样是「自己的事」，但优先级更低一档 —— 有活干（打架 / 捡钱 /
     # 跟着鼠标走）就先不睡。睡着的时长和「被怪吵醒」在 ui/actions.sleep 与
     # 各场景的 start() 里。走 doze() 而不是 sleep()：AI 犯困不该占玩家级闸门。
-    elif (not busy and time.time() > pet.next_doze and not pet.dragging
+    elif (not busy and timebase.now() > pet.next_doze and not pet.dragging
             and not fighting and not pet.perch and not pet.takeover
             and pet.loot_sys.target is None):
-        pet.next_doze = time.time() + random.uniform(*DOZE_GAP)
+        pet.next_doze = timebase.now() + random.uniform(*DOZE_GAP)
         if random.random() < DOZE_CHANCE:
             pet.doze()
     # 跟随鼠标 / 接管时不自己乱逛：否则漫游会偷偷改 target_x、还会插一段转身，
     # 和「去鼠标那儿」抢同一个目标，人就会停在原地一直迈步。
-    elif (not busy and time.time() > pet.next_wander and not pet.dragging
+    elif (not busy and timebase.now() > pet.next_wander and not pet.dragging
             and not fighting and not pet.perch and not pet.follow
             and not pet.takeover):
         if random.random() < 0.55:
             pet.wander()
         else:
-            pet.next_wander = time.time() + random.uniform(10, 22)
+            pet.next_wander = timebase.now() + random.uniform(10, 22)
 
 
 def state_walk(pet, t, dt, ground_y):
@@ -147,7 +148,7 @@ def state_walk(pet, t, dt, ground_y):
         pet._fleeing = False
         pet.loot_sys.target = None
         pet.set_mode("idle")
-        pet.next_wander = time.time() + random.uniform(6, 16)
+        pet.next_wander = timebase.now() + random.uniform(6, 16)
         return
     pet.dir = 1 if dx > 0 else -1
     step = pet.dir * speed * dt
@@ -161,7 +162,7 @@ def state_walk(pet, t, dt, ground_y):
     if abs(pet.x - prev_x) < 0.02 and (t - pet.mode_t0) > 0.5:
         pet._fleeing = False
         pet.set_mode("idle")
-        pet.next_wander = time.time() + random.uniform(6, 16)
+        pet.next_wander = timebase.now() + random.uniform(6, 16)
 
 
 def state_turn(pet, t, dt, ground_y):
@@ -198,7 +199,7 @@ def state_jump(pet, t, dt, ground_y):
 def state_land(pet, t, dt, ground_y):
     if t - pet.mode_t0 > 0.26:
         pet.set_mode("idle")
-        pet.next_wander = time.time() + random.uniform(5, 12)
+        pet.next_wander = timebase.now() + random.uniform(5, 12)
 
 
 def state_timed(pet, t, dt, ground_y):

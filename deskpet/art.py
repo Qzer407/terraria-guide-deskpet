@@ -199,6 +199,10 @@ def invalidate_skins() -> None:
     """重新扫描 assets/skins（测试或运行时加皮肤后调用）。"""
     global _SKIN_FORMS
     _SKIN_FORMS = None
+    try:
+        skins.invalidate_cache()
+    except Exception:
+        pass
     invalidate_appearance()
 
 

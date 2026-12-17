@@ -9,6 +9,7 @@
 
 用法：
     from harness import pet, pump, check, report, finish
+from deskpet import timebase  # noqa: E402
 """
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 import main  # noqa: E402
-from deskpet import sfx, store  # noqa: E402
+from deskpet import paths, sfx, store, timebase  # noqa: E402
 
 sfx.set_enabled(False)      # 测试机不响：原版音效真放起来是一串「咚咚咚」
 
@@ -31,6 +32,7 @@ sfx.set_enabled(False)      # 测试机不响：原版音效真放起来是一�
 _TMP_SAVE = tempfile.mkdtemp(prefix="deskpet_test_state_")
 store.CONFIG_DIR = _TMP_SAVE
 store.CONFIG_PATH = os.path.join(_TMP_SAVE, "state.json")
+paths.LOG_PATH = os.path.join(_TMP_SAVE, "crash.log")   # 测试异常别写进用户真实日志
 
 main.enable_dpi_awareness()
 
@@ -40,6 +42,7 @@ FAKE_STATE = {
     "follow": False, "topmost": False,
     "hunger": 80.0, "mood": 82.0, "intimacy": 0.0,
     "battle_on": False, "event_on": False, "coins": 0,
+    "_test_no_global_hotkey": True,   # 测试不抢用户的老板键注册
 }
 
 _RESULTS: list[tuple[bool, str]] = []
@@ -77,8 +80,8 @@ def pet(hidden: bool = True, scale: str | None = None):
 
 def pump(p, sec: float):
     """跑主循环 sec 秒（不 sleep 满，按帧推进）。"""
-    t_end = time.perf_counter() + sec
-    while time.perf_counter() < t_end:
+    t_end = timebase.now() + sec
+    while timebase.now() < t_end:
         try:
             p.root.update()
         except Exception:
@@ -88,6 +91,10 @@ def pump(p, sec: float):
 
 def close(p):
     """收尾：停止战斗、销毁窗口，不写存档。"""
+    try:
+        p.boss_listener.stop()
+    except Exception:
+        pass
     try:
         p.hook.uninstall()
     except Exception:

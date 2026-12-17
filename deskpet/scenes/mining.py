@@ -11,6 +11,7 @@
 石头和铜矿各走一趟掉落物流程，让向导自己走过去捡。
 """
 from __future__ import annotations
+from deskpet import timebase
 
 import time
 
@@ -57,7 +58,7 @@ class Mining:
             return False
         pet.dir = 1
         self.hits = 0
-        self.t0 = time.perf_counter()
+        self.t0 = timebase.now()
         self.active = True
         pet.set_mode("mine")
         return True

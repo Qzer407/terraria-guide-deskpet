@@ -15,6 +15,7 @@ from PIL import Image
 
 # 先 import harness：它负责把项目根塞进 sys.path，之后才能 import deskpet.*
 from harness import check, check_true, close, info, pet, pump, finish
+from deskpet import timebase  # noqa: E402
 
 import deskpet.art as pet_art
 import deskpet.config as og
@@ -138,10 +139,10 @@ check_true("甩竿时浮标往前飞", bob1 >= bob0 and bob1 > base_x - 2.0,
 # 缩短等待，一直泵到「咬钩」那一刻再看水花（固定泵 0.25s 会赶在甩竿没完时
 # 就去看，偶尔一条水花都没溅出来 — 那是测试写死了时间，不是代码坏了）
 p.fishing.wait_for = 0.05
-p.fishing.t0 = time.perf_counter()
+p.fishing.t0 = timebase.now()
 before = len(p.particles)
-t_end = time.perf_counter() + 2.0
-while time.perf_counter() < t_end and p.fishing.phase != "bite":
+t_end = timebase.now() + 2.0
+while timebase.now() < t_end and p.fishing.phase != "bite":
     pump(p, 0.05)
 check_true("真走到咬钩那一拍", p.fishing.phase == "bite", p.fishing.phase)
 check_true("咬钩时溅起水花", len(p.particles) > before)

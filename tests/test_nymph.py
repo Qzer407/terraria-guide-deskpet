@@ -11,6 +11,7 @@ import sys
 import time
 
 from harness import ROOT, check, check_true, close, finish, info, pet, pump  # noqa: E402
+from deskpet import timebase  # noqa: E402
 
 sys.path.insert(0, ROOT)
 
@@ -29,7 +30,7 @@ def main():
     orig_set = ev._set_state
 
     def spy_set(s):
-        states.append((s, round(time.perf_counter(), 2)))
+        states.append((s, round(timebase.now(), 2)))
         return orig_set(s)
 
     ev._set_state = spy_set
@@ -57,13 +58,13 @@ def main():
     cx = p.x + p._win_size()[0] / 2.0
     d0 = abs(ev.x - cx)
     dmin = d0
-    t0 = time.perf_counter()
-    while ev.state not in ("fight", "die", "done") and time.perf_counter() - t0 < 14.0:
+    t0 = timebase.now()
+    while ev.state not in ("fight", "die", "done") and timebase.now() - t0 < 14.0:
         p.root.update()
         time.sleep(0.002)
         cx = p.x + p._win_size()[0] / 2.0
         dmin = min(dmin, abs(ev.x - cx))
-    dt_walk = time.perf_counter() - t0
+    dt_walk = timebase.now() - t0
     info("靠近", "初始 %.0f px -> 最近 %.0f px，走了 %.1fs（变身线 %.0f px）"
          % (d0, dmin, dt_walk, ev._girl_trigger()))
     check_true("向导自己走过去", d0 - dmin > 100, "只缩了近 %.0f px" % (d0 - dmin))
@@ -74,14 +75,14 @@ def main():
     ev.x = cx + 260
     samples = []
     vx_peak = 0.0
-    t0 = time.perf_counter()
-    while (time.perf_counter() - t0 < 2.6 and ev.state == "fight"
+    t0 = timebase.now()
+    while (timebase.now() - t0 < 2.6 and ev.state == "fight"
            and abs(ev.x - cx) > 60):
         p.root.update()
         time.sleep(0.002)
         # 只在真的位移了才记一笔：主循环 30fps，采样 500Hz，多数采样落在同一帧
         if not samples or ev.x != samples[-1][1]:
-            samples.append((time.perf_counter(), ev.x))
+            samples.append((timebase.now(), ev.x))
         # 顶速直接读运动速度：原版 Fighter AI 有 0.07 px/tick² 的爬坡，
         # 按位移中位数会被起步加速段拉低；峰值才对应 2 px/tick 上限。
         if ev.mob is not None:
@@ -103,7 +104,7 @@ def main():
 
     # ---- 挨箭：HP 血，0.9 秒一箭 ----
     hps = []
-    t0 = time.perf_counter()
+    t0 = timebase.now()
     slaps = 0
     orig_hit = p.hit_by_slime
 
@@ -120,15 +121,15 @@ def main():
     # 100 血的向导打死 —— 人一倒她就离场，场景收场后 ev.hp 变成 0，下面几条
     # 「每箭稳定掉 1 滴血」会全崩（那量的就不是减伤公式了）。
     p.invuln_until = time.time() + 1e9
-    while ev.active and time.perf_counter() - t0 < 22.0:
+    while ev.active and timebase.now() - t0 < 22.0:
         p.root.update()
         time.sleep(0.004)
         if ev.mob is None:       # 她已经收场：别再记 0
             break
         if ev.hp != last:
-            hps.append((round(time.perf_counter() - t0, 2), ev.hp))
+            hps.append((round(timebase.now() - t0, 2), ev.hp))
             last = ev.hp
-    total = time.perf_counter() - t0
+    total = timebase.now() - t0
     p.hit_by_slime = orig_hit
 
     info("状态轨迹", " -> ".join("%s@%.1f" % (s, t - t0) for s, t in states))

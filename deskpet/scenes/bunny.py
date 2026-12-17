@@ -14,6 +14,7 @@
 比开一块大画布省事，也不用管透明区域的命中。
 """
 from __future__ import annotations
+from deskpet import timebase
 
 import math
 import random
@@ -161,7 +162,7 @@ class Bunny:
         self.y = pet.stand_feet() - self.h
         self.dir = 1 if cx > self.x else -1        # 先朝人这边
         self.phase = "rest"
-        now = time.perf_counter()      # 主循环传进来的 t 就是这个钟
+        now = timebase.now()      # 主循环传进来的 t 就是这个钟
         self.t_next = now + random.uniform(0.2, 0.6)
         self.deadline = now + random.uniform(*LIFE)
         self.leaving = False
@@ -272,7 +273,7 @@ class Bunny:
         if random.random() < og.CRIT_CHANCE:
             net *= og.CRIT_MULT
         self.hp -= net
-        self.flash_until = time.perf_counter() + HIT_FLASH
+        self.flash_until = timebase.now() + HIT_FLASH
         # 命中方向：箭从哪边来（= 方向往哪飞），原版 Dust.NewDust 用 hitDirection 甩烟
         self._hit_dir = 1 if (self.x + self.w * 0.5) >= x else -1
         sfx.play("hit")
@@ -282,13 +283,13 @@ class Bunny:
         # 还有血：受惊，朝箭来的反方向蹦，并提前离场
         self.dir = self._hit_dir
         self.phase = "rest"
-        self.t_next = time.perf_counter()
+        self.t_next = timebase.now()
         self.deadline = min(self.deadline,
-                            time.perf_counter() + random.uniform(*FLEE_LIFE))
+                            timebase.now() + random.uniform(*FLEE_LIFE))
 
     def _die(self):
         self.dying = True
-        self.die_t0 = time.perf_counter()
+        self.die_t0 = timebase.now()
         self.phase = "rest"          # 死相用站立帧，别再往前扑
         self.flash_until = 0.0
         sfx.play("hurt")             # 原版小动物死是一声短促叫，不是中箭那声「叮」

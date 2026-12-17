@@ -9,6 +9,7 @@ import sys
 import time
 
 from harness import ROOT, check, check_true, close, finish, info, pet, pump  # noqa: E402
+from deskpet import timebase  # noqa: E402
 
 sys.path.insert(0, ROOT)
 
@@ -57,15 +58,15 @@ def main_():
     p.takeover = True
     p.keys.clear()
     p._down_queued = True                    # 模拟按下 S
-    t0 = time.perf_counter()
-    while p.perch is not None and time.perf_counter() - t0 < 1.0:
+    t0 = timebase.now()
+    while p.perch is not None and timebase.now() - t0 < 1.0:
         p.root.update()
         time.sleep(0.004)
     check_true("按 S 离开平台", p.perch is None)
 
     # 下落 + 落地（接管模式下 fall 的物理是 _tick_takeover 里自己走的）
-    t1 = time.perf_counter()
-    while p.mode in ("fall", "land") and time.perf_counter() - t1 < 3.0:
+    t1 = timebase.now()
+    while p.mode in ("fall", "land") and timebase.now() - t1 < 3.0:
         p.root.update()
         time.sleep(0.004)
     ground = p._ground_y()

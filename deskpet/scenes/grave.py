@@ -42,6 +42,7 @@ https://github.com/11NU0/Terraria-1.4.5.8-decomp-recomp）：
   敲击次数/节拍/站位为桌面观感值（原版物块耐久无固定公开次数），其余照旧。
 """
 from __future__ import annotations
+from deskpet import timebase
 
 import math
 import os
@@ -353,7 +354,7 @@ class Tombstone:
         self._rotation = 0.0
         self._time_left = TIME_LEFT_TICKS
         self._acc = 0.0
-        now = time.perf_counter()
+        now = timebase.now()
         self._fly_t = now
         self._restack_at = now
         self._hover_at = 0.0
@@ -813,7 +814,7 @@ class Tombstone:
         photo = ImageTk.PhotoImage(self.pet._to_photo(img))
         item = self.canvas.create_image(x + self._pad, y, image=photo, anchor="nw")
         self.dust.append({"item": item, "photo": photo, "x": x, "y": y,
-                          "vx": vx, "vy": vy, "born": time.perf_counter(),
+                          "vx": vx, "vy": vy, "born": timebase.now(),
                           "life": random.uniform(0.28, 0.44), "g": 900.0 * k})
 
     def close(self):

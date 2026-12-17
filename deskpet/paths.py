@@ -192,14 +192,26 @@ TOMBSTONE_LOOT_KINDS = ["tombstone"] + ["tombstone_%d" % i for i in range(1, 11)
 # ---------------- 用户数据 ---------------- #
 # 存档和开机自启脚本放在系统目录，不在仓库里；app.py 与 ui/actions.py 共用这份定义。
 APP_NAME = "玩家桌宠"
+
+
+def _roaming_appdata() -> str:
+    """返回绝对路径的漫游 AppData 目录；环境变量缺失/为空时回退到用户目录下。"""
+    raw = (os.environ.get("APPDATA") or "").strip()
+    if raw and os.path.isabs(raw):
+        return raw
+    home = os.path.expanduser("~")
+    return os.path.join(home, "AppData", "Roaming")
+
+
+_ROAMING = _roaming_appdata()
 # 沿用旧目录名：改了会读不到已有存档（尺寸档、配色、亲密度都在里面）
-CONFIG_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "DeskPet")
+CONFIG_DIR = os.path.join(_ROAMING, "DeskPet")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "state.json")
 # 运行期异常落盘：exe 是 windowed，没控制台，Tk 回调里的异常默认没人看得见，
 # 表现就是「画面定格、怪不走」这种哑故障。写到这里，出问题直接读文件。
 LOG_PATH = os.path.join(CONFIG_DIR, "crash.log")
 STARTUP_DIR = os.path.join(
-    os.environ.get("APPDATA", ""), r"Microsoft\Windows\Start Menu\Programs\Startup"
+    _ROAMING, "Microsoft", "Windows", "Start Menu", "Programs", "Startup"
 )
 AUTOSTART_VBS = os.path.join(STARTUP_DIR, "DeskPet.vbs")
 

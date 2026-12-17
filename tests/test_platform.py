@@ -13,6 +13,7 @@ import time
 from types import SimpleNamespace
 
 from harness import ROOT, check, check_true, close, finish, info, pet, pump  # noqa: E402
+from deskpet import timebase  # noqa: E402
 
 sys.path.insert(0, ROOT)
 
@@ -91,20 +92,20 @@ def main():
     p.perch = None
     b = p.battle
     b.start()
-    t0 = time.perf_counter()
-    while time.perf_counter() - t0 < 0.4:
+    t0 = timebase.now()
+    while timebase.now() - t0 < 0.4:
         p.root.update()
         time.sleep(0.004)
     check_true("战斗已开打", b.active and b.mob is not None)
     p.set_mode("drag")
     for _ in range(6):
-        b._step(time.perf_counter())
+        b._step(timebase.now())
         time.sleep(0.02)
     check_true("拖动时怪还在", b.active and b.mob is not None,
                "active=%s mob=%s" % (b.active, b.mob is not None))
     p.set_mode("idle")
     for _ in range(6):
-        b._step(time.perf_counter())
+        b._step(timebase.now())
         time.sleep(0.02)
     check_true("放下后怪继续", b.active and b.mob is not None,
                "active=%s mob=%s" % (b.active, b.mob is not None))
@@ -120,14 +121,14 @@ def main():
     p.takeover = True
     p.keys.clear()
     p._down_queued = True
-    t1 = time.perf_counter()
-    while time.perf_counter() - t1 < 0.3:
+    t1 = timebase.now()
+    while timebase.now() - t1 < 0.3:
         p.root.update()
         time.sleep(0.004)
     check_true("按 S 真的开始下落", p.perch is None and p.mode in ("fall", "land"),
                "mode=%s perch=%s" % (p.mode, p.perch and p.perch["hwnd"]))
-    t2 = time.perf_counter()
-    while p.mode in ("fall", "land") and time.perf_counter() - t2 < 3.0:
+    t2 = timebase.now()
+    while p.mode in ("fall", "land") and timebase.now() - t2 < 3.0:
         p.root.update()
         time.sleep(0.004)
     check("按 S 落到地面不回弹", p._ground_y(), p.y, 6.0, "px",
@@ -144,8 +145,8 @@ def main():
     win32mod.window_rect = lambda hwnd: PLAT_J if hwnd == FAKE_A else None
     p._perch_candidates = lambda: [(FAKE_A, PLAT_J)]
     p._start_jump()
-    t3 = time.perf_counter()
-    while p.mode == "jump" and time.perf_counter() - t3 < 2.0:
+    t3 = timebase.now()
+    while p.mode == "jump" and timebase.now() - t3 < 2.0:
         p.root.update()
         time.sleep(0.004)
     check_true("跳过界会落到平台上", p.perch is not None,
@@ -208,8 +209,8 @@ def main():
     p.battle_on = True                 # 假存档里这条可能被别的测试关过
     p.next_scene["battle"] = 0.0
     p.next_scene["event"] = time.time() + 1e9
-    t4 = time.perf_counter()
-    while not p.battle.active and time.perf_counter() - t4 < 1.5:
+    t4 = timebase.now()
+    while not p.battle.active and timebase.now() - t4 < 1.5:
         p.root.update()
         time.sleep(0.004)
     mob = p.battle.mob

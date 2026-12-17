@@ -12,6 +12,7 @@ import sys
 import time
 
 from harness import ROOT, check_true, close, finish, info, pet, pump  # noqa: E402
+from deskpet import timebase  # noqa: E402
 
 sys.path.insert(0, ROOT)
 
@@ -43,8 +44,8 @@ def main():
 
     b = p.battle
     b.start("slime")          # 点明要史莱姆：不传的话晚上会刷成僵尸，这条就测不着「弹跳」
-    t0 = time.perf_counter()
-    while time.perf_counter() - t0 < 0.5:
+    t0 = timebase.now()
+    while timebase.now() - t0 < 0.5:
         p.root.update()
         time.sleep(0.004)
     before = b.mob.x if b.mob is not None else None
@@ -56,8 +57,8 @@ def main():
     p.drag_moved = True
     p.set_mode("idle")                 # 故意先不设 drag，看主循环会不会自己纠正
     y0 = p.y
-    t_d = time.perf_counter()
-    while time.perf_counter() - t_d < 0.25:
+    t_d = timebase.now()
+    while timebase.now() - t_d < 0.25:
         p.root.update()
         time.sleep(0.01)
     check_true("拖动时主循环强制 drag", p.mode == "drag", "mode=%s" % p.mode)
@@ -84,14 +85,14 @@ def main():
     # ---------------- 二、拖动：迷失女孩不消失 ----------------
     # 上一段留了 set_mode("fall")：落地的动画没跑完的话，迷失女孩 start() 会
     # 直接拒收（mode 还在 fall），等它落地站稳再叫，别赌帧数
-    t_land = time.perf_counter()
-    while p.mode in ("fall", "drag") and time.perf_counter() - t_land < 3.0:
+    t_land = timebase.now()
+    while p.mode in ("fall", "drag") and timebase.now() - t_land < 3.0:
         p.root.update()
         time.sleep(0.004)
     ok = p.event.start()
     check_true("迷失女孩出场", ok and p.event.active)
-    t1 = time.perf_counter()
-    while p.event.state != "wait" and time.perf_counter() - t1 < 3.0:
+    t1 = timebase.now()
+    while p.event.state != "wait" and timebase.now() - t1 < 3.0:
         p.root.update()
         time.sleep(0.004)
     state0 = p.event.state
@@ -118,9 +119,9 @@ def main():
     w, h = p._win_size()
     p.next_loot_at = time.time()
     dot = p.drop_loot(p.x + w / 2, float(PLAT[1]), "coin")
-    t2 = time.perf_counter()
+    t2 = timebase.now()
     got = False
-    while time.perf_counter() - t2 < 6.0:
+    while timebase.now() - t2 < 6.0:
         p.root.update()
         time.sleep(0.004)
         if dot not in p.loot:
@@ -144,8 +145,8 @@ def main():
     before_coins = p.coins
     p.next_loot_at = time.time()
     low = p.drop_loot(p.x + w / 2, p.ground, "coin")   # 掉在下面地面上
-    t3 = time.perf_counter()
-    while time.perf_counter() - t3 < 2.5:
+    t3 = timebase.now()
+    while timebase.now() - t3 < 2.5:
         p.root.update()
         time.sleep(0.004)
     check_true("别层的东西不伸手", low in p.loot and p.coins == before_coins,

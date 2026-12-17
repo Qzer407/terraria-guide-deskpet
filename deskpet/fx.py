@@ -14,6 +14,7 @@
 列入待评估。
 """
 from __future__ import annotations
+from deskpet import timebase
 
 import math
 import random
@@ -150,7 +151,7 @@ def rain(pet, n=3):
         vy = random.uniform(15.0, 22.0) * pet.k
         pet.particles.append({
             "item": item, "photo": photo, "frames": [photo], "f": 0,
-            "born": time.time(),
+            "born": timebase.now(),
             "x": x, "y": y,
             "vx": 0.18 * vy,           # 原版雨是斜的：向右下
             "vy": vy,
@@ -183,7 +184,7 @@ def step(pet, dt):
     """推进一帧：活着的挪位置、到期的从画布上删掉。"""
     alive = []
     k = dt * 25.0          # 旧速度是按 40ms 一帧写的
-    now = time.time()
+    now = timebase.now()
     for p in pet.particles:
         p["life"] -= dt * p.get("decay", 0.55)
         if p["life"] <= 0:

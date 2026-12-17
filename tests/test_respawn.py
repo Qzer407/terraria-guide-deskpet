@@ -4,6 +4,7 @@ import sys
 import time
 
 from harness import ROOT, check_true, close, finish, info, pet, pump  # noqa: E402
+from deskpet import timebase  # noqa: E402
 
 sys.path.insert(0, ROOT)
 
@@ -11,8 +12,8 @@ from deskpet import app as petapp  # noqa: E402
 
 
 def _wait_land(p, limit=3.0):
-    t0 = time.perf_counter()
-    while time.perf_counter() - t0 < limit and p.mode in ("fall", "land"):
+    t0 = timebase.now()
+    while timebase.now() - t0 < limit and p.mode in ("fall", "land"):
         pump(p, 0.05)
 
 
@@ -26,7 +27,7 @@ def main():
     # ---------- 1. 没睡过床：屏幕正中生成，然后受重力掉下来 ----------
     p.invuln_until = 0.0
     p._die()
-    p.revive_at = time.perf_counter() - 0.01
+    p.revive_at = timebase.now() - 0.01
     pump(p, 0.08)
     cx = p.x + p._win_size()[0] / 2.0
     mid_x = (vl + vr) / 2.0

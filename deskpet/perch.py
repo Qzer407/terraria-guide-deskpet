@@ -14,6 +14,7 @@
   ignore_land（哪块、顶边多少、记多久）把它排除掉。
 """
 from __future__ import annotations
+from deskpet import timebase
 
 import random
 import time
@@ -199,7 +200,7 @@ class PerchSystem:
             if not (l - 40 <= cx <= r + 40):
                 continue
             pet.perch = {"hwnd": hwnd, "rect": (l, t, r, b),
-                         "until": time.time() + random.uniform(25, 55)}
+                         "until": timebase.now() + random.uniform(25, 55)}
             pet.y = float(t - h)
             pet._place()
             return True
@@ -229,8 +230,8 @@ class PerchSystem:
         w, h = pet._win_size()
         tx = max(l + 12, min(pet.x, r - w - 12))
         pet.perch = {"hwnd": hwnd, "rect": (l, t, r, b),
-                     "until": time.time() + random.uniform(25, 55)}
-        pet._hop = {"t0": time.perf_counter(), "dur": 0.5,
+                     "until": timebase.now() + random.uniform(25, 55)}
+        pet._hop = {"t0": timebase.now(), "dur": 0.5,
                     "x0": pet.x, "x1": tx,
                     "y0": pet.y, "y1": t - h}
         pet.dir = 1 if tx >= pet.x else -1
@@ -245,7 +246,7 @@ class PerchSystem:
             top = float(rect[1]) if rect else float(pet.y + pet._win_size()[1])
             # 记一下「刚离开哪块平台」：下一帧开始下落时脚正好贴在它顶边上，
             # 不排除掉就会立刻又被判成「踩住了」
-            self.ignore_land = (pet.perch["hwnd"], top, time.time() + 0.8)
+            self.ignore_land = (pet.perch["hwnd"], top, timebase.now() + 0.8)
         pet.perch = None
         pet._hop = None
         if pet.mode not in ("drag", "fall"):
@@ -278,7 +279,7 @@ class PerchSystem:
         skip = None
         ig = self.ignore_land
         if ig is not None:
-            if time.time() > ig[2]:
+            if timebase.now() > ig[2]:
                 self.ignore_land = None
             elif prev_feet <= ig[1] + 2.0:
                 skip = ig[0]
@@ -302,7 +303,7 @@ class PerchSystem:
         h = pet._win_size()[1]
         self.ignore_land = None             # 踩到别处了，刚离开的那块不用再记
         pet.perch = {"hwnd": hwnd, "rect": rect,
-                     "until": time.time() + random.uniform(25, 55)}
+                     "until": timebase.now() + random.uniform(25, 55)}
         pet.y = float(tt - h)
         pet.vy = 0.0
         pet.jz = 0.0
@@ -335,7 +336,7 @@ class PerchSystem:
             return
         if pet.dragging or pet.mode in ("jump", "fall", "land", "drag"):
             return
-        if time.time() > pet.perch["until"]:
+        if timebase.now() > pet.perch["until"]:
             self.hop_down()
             return
         rect = win32.window_rect(pet.perch["hwnd"])

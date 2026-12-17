@@ -9,6 +9,7 @@ import sys
 import time
 
 from harness import ROOT, check_true, finish, info, pet, pump  # noqa: E402
+from deskpet import timebase  # noqa: E402
 
 sys.path.insert(0, ROOT)
 
@@ -51,8 +52,8 @@ def main():
     # ---- 2. 租约到期会自己松开（中途被打断也不会把闸门卡死）----
     g.release("pickup")
     g.hold("combat", 0.3)
-    t0 = time.perf_counter()
-    while time.perf_counter() - t0 < 0.5:
+    t0 = timebase.now()
+    while timebase.now() - t0 < 0.5:
         pump(p, 0.05)
     check_true("租约到期自动让位", g.top()[0] == ap.IDLE,
                "过期后最高级 %s" % ap.LABEL[g.top()[0]])
@@ -72,7 +73,7 @@ def main():
     p.battle.stop()
     p.die_demo()
     pump(p, 0.3)
-    p.revive_at = time.perf_counter() - 0.01      # 立刻复活，让挖碑排上
+    p.revive_at = timebase.now() - 0.01      # 立刻复活，让挖碑排上
     pump(p, 0.4)
     check_true("挖碑任务已排上",
                p.grave_dig.active or p.grave_dig.grave is not None,
@@ -85,9 +86,9 @@ def main():
                "state=%s" % p.grave_dig.state)
 
     # 怪走了（租约过期）就接着挖
-    t0 = time.perf_counter()
+    t0 = timebase.now()
     dug = False
-    while time.perf_counter() - t0 < 30:
+    while timebase.now() - t0 < 30:
         p.root.update()
         time.sleep(0.004)
         if not p.grave.alive() and p.grave_dig.state == "idle":

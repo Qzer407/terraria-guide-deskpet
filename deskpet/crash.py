@@ -11,6 +11,18 @@ import traceback
 
 from deskpet import paths
 
+MAX_LOG_BYTES = 512 * 1024
+
+
+def _rotate_log(path: str) -> None:
+    """日志超过上限就轮转成 .1，避免常驻进程无限长胖。"""
+    try:
+        if os.path.exists(path) and os.path.getsize(path) > MAX_LOG_BYTES:
+            os.replace(path, path + ".1")
+    except OSError:
+        # 轮转失败不能挡住写日志；本次继续追加。
+        pass
+
 
 def log_error(where: str, exc=None):
     """把一条异常写进日志。`exc` 为空时取当前正在处理的异常。"""
@@ -18,11 +30,15 @@ def log_error(where: str, exc=None):
         os.makedirs(paths.CONFIG_DIR, exist_ok=True)
         if exc is None:
             body = traceback.format_exc()
-        else:
+        elif isinstance(exc, BaseException):
             body = "".join(traceback.format_exception(
                 type(exc), exc, exc.__traceback__))
+        else:
+            # 允许记录非异常的错误信息（例如存档损坏的说明）
+            body = str(exc)
         line = "\n===== %s  %s =====\n%s\n" % (
             time.strftime("%Y-%m-%d %H:%M:%S"), where, body)
+        _rotate_log(paths.LOG_PATH)
         with open(paths.LOG_PATH, "a", encoding="utf-8") as f:
             f.write(line)
     except Exception:

@@ -8,6 +8,7 @@ import sys
 import time
 
 from harness import ROOT, check, check_true, close, finish, info, pet, pump  # noqa: E402
+from deskpet import timebase  # noqa: E402
 
 sys.path.insert(0, ROOT)
 
@@ -39,9 +40,9 @@ def main_():
 
     # --- 挪进吸附半径就该吸 ---
     far.move_to(cx + reach * 0.6 - far.size / 2, far.base_y)
-    t0 = time.perf_counter()
+    t0 = timebase.now()
     fly_seen = None
-    while time.perf_counter() - t0 < 0.3 and not getattr(far, "in_flight", False):
+    while timebase.now() - t0 < 0.3 and not getattr(far, "in_flight", False):
         p.root.update()
         time.sleep(0.004)
         if far.in_flight and p._flying and fly_seen is None:
@@ -52,11 +53,11 @@ def main_():
 
     # --- 吸完：进兜、从地上消失、总时长对得上 ---
     coins0 = p.coins
-    t1 = time.perf_counter()
+    t1 = timebase.now()
     # 顺手盯住两段的分界：① 东西还在飞的时候**不许**抬手（不然就是空手举起来）
     saw_stage1 = saw_stage2 = False
     lay_bad = ""
-    while far in p.loot and time.perf_counter() - t1 < 2.5:
+    while far in p.loot and timebase.now() - t1 < 2.5:
         p.root.update()
         time.sleep(0.004)
         f = next((x for x in p._flying if x["dot"] is far), None)
@@ -70,7 +71,7 @@ def main_():
             saw_stage2 = True
             if p.mode != "pickup" and not lay_bad:
                 lay_bad = "东西到手了，动作却没开始"
-    cost = time.perf_counter() - t1
+    cost = timebase.now() - t1
     check_true("吸完从地上消失", far not in p.loot)
     check_true("落了袋", p.coins > coins0, "%d -> %d" % (coins0, p.coins))
     # 0.22 吸到手边 + 3/9 抬手抓 + 0.10 定格 = 0.653，再加轮询误差
@@ -86,10 +87,10 @@ def main_():
     # 掉落物原本是个独立的 topmost 小窗口：点一下桌宠 / 拖一下它，主窗口就跑到
     # 小窗口上面，硬币变成「压在手下」。现在 stage2 改成画在主画布上并 tag_raise。
     c5 = p.drop_loot(cx + 6, p.ground, "coin")
-    t6 = time.perf_counter()
+    t6 = timebase.now()
     above = False
     layer_note = "没等到 stage2"
-    while c5 in p.loot and time.perf_counter() - t6 < 2.5:
+    while c5 in p.loot and timebase.now() - t6 < 2.5:
         p.root.update()
         time.sleep(0.004)
         if p._hand_item is not None and p.sprite_item is not None:
@@ -107,8 +108,8 @@ def main_():
     c1 = p.drop_loot(cx + 8, p.ground, "coin")
     c2 = p.drop_loot(cx + 16, p.ground, "coin")
     flying_max = 0
-    t2 = time.perf_counter()
-    while time.perf_counter() - t2 < 2.5 and (c1 in p.loot or c2 in p.loot):
+    t2 = timebase.now()
+    while timebase.now() - t2 < 2.5 and (c1 in p.loot or c2 in p.loot):
         p.root.update()
         time.sleep(0.004)
         flying_max = max(flying_max, sum(1 for d in p.loot if d.in_flight))
@@ -122,12 +123,12 @@ def main_():
     p.keys.clear()
     c3 = p.drop_loot(cx + 6, p.ground, "coin")
     first = last = None
-    t3 = time.perf_counter()
-    while c3 in p.loot and time.perf_counter() - t3 < 3.0:
+    t3 = timebase.now()
+    while c3 in p.loot and timebase.now() - t3 < 3.0:
         p.root.update()
         time.sleep(0.004)
         if p.mode == "pickup":
-            now = time.perf_counter()
+            now = timebase.now()
             first = first or now
             last = now
     dur = (last - first) if first else 0.0
@@ -136,14 +137,14 @@ def main_():
 
     # --- 接管时按方向键：动作立刻结束，东西直接进兜，别把人钉住 ---
     c4 = p.drop_loot(cx + 6, p.ground, "coin")
-    t4 = time.perf_counter()
-    while p.mode != "pickup" and time.perf_counter() - t4 < 2.0:
+    t4 = timebase.now()
+    while p.mode != "pickup" and timebase.now() - t4 < 2.0:
         p.root.update()
         time.sleep(0.004)
     started = p.mode == "pickup"
     p.keys.add(input_hook.VK_D)
-    t5 = time.perf_counter()
-    while p.mode == "pickup" and time.perf_counter() - t5 < 0.6:
+    t5 = timebase.now()
+    while p.mode == "pickup" and timebase.now() - t5 < 0.6:
         p.root.update()
         time.sleep(0.004)
     stuck = p.mode == "pickup"
@@ -158,8 +159,8 @@ def main_():
     p.root.update()
     started_eat = p.mode == "eat"
     p.keys.add(input_hook.VK_D)
-    t6 = time.perf_counter()
-    while p.mode == "eat" and time.perf_counter() - t6 < 0.6:
+    t6 = timebase.now()
+    while p.mode == "eat" and timebase.now() - t6 < 0.6:
         p.root.update()
         time.sleep(0.004)
     stuck_eat = p.mode == "eat"
@@ -174,8 +175,8 @@ def main_():
     p.root.update()
     started_eat2 = p.mode == "eat"
     p._click = (p.x + 300.0, p.y + 40.0)
-    t7 = time.perf_counter()
-    while p.mode == "eat" and time.perf_counter() - t7 < 0.6:
+    t7 = timebase.now()
+    while p.mode == "eat" and timebase.now() - t7 < 0.6:
         p.root.update()
         time.sleep(0.004)
     check_true("接管时点左键能顶掉吃东西", started_eat2 and p.mode != "eat",

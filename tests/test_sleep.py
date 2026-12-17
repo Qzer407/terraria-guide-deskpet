@@ -10,6 +10,7 @@ import sys
 import time
 
 from harness import ROOT, check_true, close, finish, info, pet, pump  # noqa: E402
+from deskpet import timebase  # noqa: E402
 
 sys.path.insert(0, ROOT)
 
@@ -28,7 +29,7 @@ def main():
     p.next_wander = time.time() + 1e9
     p.next_loot_at = time.time() + 1e9
     p.sleep()
-    now = time.perf_counter()
+    now = timebase.now()
     left = p.mode_until - now
     check_true("睡着时在睡", p.mode == "sleep", "mode=%s" % p.mode)
     check_true("睡觉有时间上限（会自然醒）",
@@ -36,7 +37,7 @@ def main():
                "还剩 %.1f 秒，窗口 %s" % (left, actions.SLEEP_TIME))
 
     # ---------- 2. 到点自己醒 ----------
-    p.mode_until = time.perf_counter() - 0.01
+    p.mode_until = timebase.now() - 0.01
     pump(p, 0.25)
     check_true("到点自然醒", p.mode != "sleep", "mode=%s" % p.mode)
 
@@ -65,7 +66,7 @@ def main():
 
     # ---------- 5. 睡着的时长不是永久的（跟随不会因此永久失灵） ----------
     p.sleep()
-    p.mode_until = time.perf_counter() - 0.01
+    p.mode_until = timebase.now() - 0.01
     pump(p, 0.2)
     check_true("睡完能回到自己的事上", p.mode in ("idle", "walk", "run"),
                "mode=%s" % p.mode)

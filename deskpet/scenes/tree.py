@@ -22,6 +22,7 @@
 6. **树在最底层**：树窗钉在 Z 序最下面（`HWND_BOTTOM`），人和斧子都在它前面。
 """
 from __future__ import annotations
+from deskpet import timebase
 
 import random
 import time
@@ -135,7 +136,7 @@ class ChopTree:
         self._pos = None
         self._sig = None
         self.hits = 0
-        self.t0 = time.perf_counter()
+        self.t0 = timebase.now()
         pet.set_mode("chop")
         return True
 
@@ -241,7 +242,7 @@ class ChopTree:
             "item": item, "photo": photo,
             "small": self._dust_photo(type_id, scale * 0.55),
             "shrink_at": life * 0.55,
-            "born": time.perf_counter(),
+            "born": timebase.now(),
             "birth_y": y,
             "x": x, "y": y, "vx": vx, "vy": vy,
             "g": (900.0 if grav is None else grav) * k,

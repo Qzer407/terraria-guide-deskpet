@@ -17,6 +17,7 @@ wiki 只说要等一会儿。桌面上取 2.6~5.4 秒；木匣独立掷骰 10%�
 见 CRATE_CHANCE 出处），其余钓获为鱼。
 """
 from __future__ import annotations
+from deskpet import timebase
 
 import math
 import random
@@ -75,7 +76,7 @@ class Fishing:
         pet.dir = 1
         self._build()
         self.phase = "cast"
-        self.t0 = time.perf_counter()
+        self.t0 = timebase.now()
         self.wait_for = random.uniform(*WAIT)
         self.active = True
         pet.set_mode("fish")
@@ -179,7 +180,7 @@ class Fishing:
 
     def _next(self, phase):
         self.phase = phase
-        self.t0 = time.perf_counter()
+        self.t0 = timebase.now()
 
     def _paint(self):
         """把鱼线从竿梢拉到浮标，浮标画在线的末端。"""

@@ -9,6 +9,7 @@
     3. 每帧把 `step` / `on_shatter` / `on_death` 三个钩子转发给挂上来的行为
 """
 from __future__ import annotations
+from deskpet import timebase
 
 import math
 import random
@@ -142,7 +143,7 @@ class Mob:
         if self.dead or self.gored:
             return
         self.leaving = True
-        self.leave_t0 = self._now or time.perf_counter()
+        self.leave_t0 = self._now or timebase.now()
         self.atk = None
         self.hold = False
 

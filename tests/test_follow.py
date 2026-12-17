@@ -10,6 +10,7 @@ import sys
 import time
 
 from harness import ROOT, check_true, close, finish, info, pet, pump  # noqa: E402
+from deskpet import timebase  # noqa: E402
 
 sys.path.insert(0, ROOT)
 
@@ -39,8 +40,8 @@ def main():
     appmod.cursor_pos = lambda: (1300, 600)
     x0 = p.x
     modes = []
-    t0 = time.perf_counter()
-    while time.perf_counter() - t0 < 1.0:
+    t0 = timebase.now()
+    while timebase.now() - t0 < 1.0:
         p.root.update()
         time.sleep(0.004)
         modes.append(p.mode)
@@ -79,8 +80,8 @@ def main():
     appmod.cursor_pos = lambda: (1500, 600)
     x0 = p.x
     saw_target = False
-    t0 = time.perf_counter()
-    while time.perf_counter() - t0 < 1.0:
+    t0 = timebase.now()
+    while timebase.now() - t0 < 1.0:
         p.root.update()
         time.sleep(0.004)
         saw_target = saw_target or p.loot_sys.target is not None
@@ -108,12 +109,12 @@ def main():
     coins_before = p.coins
     cuts = []
     modes = []
-    t0 = time.perf_counter()
-    while time.perf_counter() - t0 < 3.2 and p.coins == coins_before:
+    t0 = timebase.now()
+    while timebase.now() - t0 < 3.2 and p.coins == coins_before:
         p.root.update()
         time.sleep(0.004)
         if not modes or modes[-1][1] != p.mode:
-            modes.append((time.perf_counter() - t0, p.mode))
+            modes.append((timebase.now() - t0, p.mode))
     for (ta, ma), (tb, mb) in zip(modes, modes[1:]):
         if ma == "pickup" and mb in ("walk", "run") and tb - ta < 0.2:
             cuts.append("%s@%.2f" % (mb, tb))

@@ -345,6 +345,16 @@ pyinstaller --noconfirm --clean --onefile --windowed --name DeskPet ^
 - 单文件运行时任务管理器里会看到**两个** `DeskPet.exe`（外层引导 + 解包后的子进程），正常现象，杀外层即可。
 - `build/`、`dist/`、`*.spec` 已进 `.gitignore`，不进仓库。
 
+## 稳定性与运行环境
+
+- Python 3.12；依赖锁定在 `requirements.txt`（`Pillow==12.3.0`，打包需要 `pyinstaller==6.21.0`）。
+- 老板键改用系统 `RegisterHotKey`（`MOD_NOREPEAT`，后台消息窗口线程），不再常驻全局键盘钩子；低级键鼠钩子只在勾选「接管」期间安装，关闭接管立即卸载。
+- 存档采用「写 `.tmp` → `fsync` → 备份 `.bak` → `os.replace` 原子替换」；坏存档自动回退备份或空存档，读档字段统一在 `deskpet/state_schema.py` 清洗。
+- 运行期异常写入 `%APPDATA%\DeskPet\crash.log`（超过 512 KB 自动轮转 `.1`）；主循环对任意异常都会记录并续排下一帧。
+- 计时统一使用单调时钟 `deskpet/timebase.py`（接近墙钟量级，不受系统改时间/NTP 回拨影响）。
+- 多显示器与 DPI：按光标/桌宠所在显示器的工作区定位与夹取，跨屏 DPI 变化时自动重烘；全局热键显隐期间暂停模拟并降频。
+- 回归测试：`python tests/run_all.py`（40 组，含 `tests/test_audit_fixes.py` 覆盖本轮稳定性修复）。
+
 ## 版权与免责
 
 - 《泰拉瑞亚》（Terraria）及本项目 `assets/` 下的全部美术素材——`guide_sheet.png`、`blue_slime.png`、`wooden_bow.png`、`wooden_arrow.png`、`guide.svg`——版权归 **Re-Logic** 所有。

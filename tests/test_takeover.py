@@ -9,14 +9,15 @@ import sys
 import time
 
 from harness import check_true, close, finish, info, pet  # noqa: E402
+from deskpet import timebase  # noqa: E402
 
 import deskpet.input_hook as input_hook  # noqa: E402
 
 
 def tick(p, sec, until=None):
     """跑 sec 秒；给了 until 就一到条件成立立刻返回 True。"""
-    t_end = time.perf_counter() + sec
-    while time.perf_counter() < t_end:
+    t_end = timebase.now() + sec
+    while timebase.now() < t_end:
         try:
             p.root.update()
         except Exception:

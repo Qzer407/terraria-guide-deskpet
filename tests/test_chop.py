@@ -8,6 +8,7 @@ from __future__ import annotations
 import time
 
 from harness import check_true as check, finish, pet, pump
+from deskpet import timebase  # noqa: E402
 
 from deskpet import store
 from deskpet.scenes import tree as chop
@@ -108,9 +109,9 @@ def main():
     # pump 是按真实时间推进的，一把全跑到「崩开之后」就抓不到那一瞬了，
     # 所以先跑到第三斧附近，再用 20ms 的小步逼近 burst 那一帧。
     pump(p, chop.CHOPS * chop.SWING - 0.6)
-    t_end = time.perf_counter() + 2.0
+    t_end = timebase.now() + 2.0
     best = list(p.chop.chips)
-    while time.perf_counter() < t_end and not (p.chop.phase == "burst" and p.chop.chips):
+    while timebase.now() < t_end and not (p.chop.phase == "burst" and p.chop.chips):
         pump(p, 0.02)
         if len(p.chop.chips) > len(best):
             best = list(p.chop.chips)

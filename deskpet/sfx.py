@@ -20,6 +20,7 @@
 开关：右键「设置 → 音效」，存在存档的 `sound_on`。
 """
 from __future__ import annotations
+from deskpet import timebase
 
 import array
 import hashlib
@@ -79,7 +80,7 @@ def play(name: str) -> bool:
     if not path:
         return False
     limit = THROTTLE.get(name, 0.10)
-    now = time.perf_counter()
+    now = timebase.now()
     if now - _last.get(name, -1e9) < limit:
         return False
     _last[name] = now
@@ -197,7 +198,7 @@ def play_voice_hurt(variant: int = 1, pitch: float = 0.0, rng=random,
     if not _enabled:
         return False
     if not bypass_throttle:
-        now = time.perf_counter()
+        now = timebase.now()
         if now - _last.get("voice_hurt", -1e9) < THROTTLE["voice_hurt"]:
             return False
         _last["voice_hurt"] = now
@@ -223,7 +224,7 @@ def play_voice_death() -> bool:
     if not os.path.isfile(path):
         return False
     limit = THROTTLE.get("voice_death", 0.5)
-    now = time.perf_counter()
+    now = timebase.now()
     if now - _last.get("voice_death", -1e9) < limit:
         return False
     _last["voice_death"] = now

@@ -8,6 +8,7 @@
 每个函数第一个参数都是 `pet`（DeskPet 实例），DeskPet 上有同名门面转调过来。
 """
 from __future__ import annotations
+from deskpet import timebase
 
 import os
 import random
@@ -68,7 +69,7 @@ def feed(pet):
         pet.canvas.delete(pet.food_item)
     pet.food_item = pet.canvas.create_image(
         0, 0, image=pet._food_photo, anchor="center")
-    sync_food(pet, time.perf_counter())
+    sync_food(pet, timebase.now())
 
 
 def sync_food(pet, t):
@@ -126,7 +127,7 @@ def wander(pet, run=False):
     else:
         pet.dir = new_dir
         pet.set_mode(mode)
-    pet.next_wander = time.time() + random.uniform(20, 40)
+    pet.next_wander = timebase.now() + random.uniform(20, 40)
 
 
 def dash(pet):
@@ -192,7 +193,7 @@ def wake(pet, reason=""):
     if pet.mode != "sleep":
         return False
     pet.set_mode("idle")
-    pet.next_doze = time.time() + random.uniform(90, 240)
+    pet.next_doze = timebase.now() + random.uniform(90, 240)
     return True
 
 
@@ -245,7 +246,7 @@ def _refresh_food_item(pet):
     pet._food_photo = ImageTk.PhotoImage(pet._to_photo(apple))
     pet.food_item = pet.canvas.create_image(
         0, 0, image=pet._food_photo, anchor="center")
-    sync_food(pet, time.perf_counter())
+    sync_food(pet, timebase.now())
 
 
 def _apply_scale(pet, name):
@@ -285,6 +286,30 @@ def _apply_scale(pet, name):
         store.save(pet)
     except Exception:
         pass
+
+
+def refresh_dpi(pet, dpi):
+    """跨显示器 DPI 变化：更新全局缩放系数并重烘缓存，保持脚底位置。"""
+    old_w, old_h = pet._win_size()
+    pet.ui = max(1.0, float(dpi))
+    pet.zoom = pet.scale_factor * pet.ui
+    wr = getattr(pet, "work_rect", None)
+    if wr:
+        pet.ground = wr[3] - int(2 * pet.ui)
+    pet.clips.clear()
+    pet.battle.stop()
+    if pet.sprite_item is not None:
+        pet.canvas.delete(pet.sprite_item)
+        pet.sprite_item = None
+    w, h = pet._win_size()
+    pet.canvas.config(width=w, height=pet._win_h())
+    pet.x += (old_w - w) / 2.0
+    pet.y += old_h - h
+    pet.y = min(pet.y, pet.ground - h)
+    pet._place()
+    _refresh_food_item(pet)
+    scaling.of(pet).notify()
+    pet._prebake()
 
 
 def set_scale(pet, name):
@@ -356,6 +381,7 @@ def toggle_autostart(pet):
                     f's.Run """{exe}"" ""{script}""", 0, False\r\n'
                 )
             # 用 UTF-16 写，避免路径里带中文时 cscript 解析出错
+            os.makedirs(os.path.dirname(AUTOSTART_VBS), exist_ok=True)
             with open(AUTOSTART_VBS, "w", encoding="utf-16") as f:
                 f.write(vbs)
         else:

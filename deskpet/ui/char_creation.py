@@ -45,6 +45,7 @@ import deskpet.character as character
 from deskpet import sfx, visibility
 import deskpet.paths as paths
 import deskpet.player_rig as player_rig
+import deskpet.win32 as win32
 
 FW, FH = 40, 56
 LOGICAL_W = 500
@@ -472,12 +473,20 @@ class CharacterCreatorPanel:
         self._after_ids = []
         self._anim_id = None
 
-        sw = int(self.origin_root.winfo_screenwidth())
-        sh = int(self.origin_root.winfo_screenheight())
         W = self.S(LOGICAL_W)
         H = self.S(LOGICAL_H)
-        x = max(0, (sw - W) // 2)
-        y = max(0, (sh - H) // 2 - self.S(24))
+        try:
+            # 以桌宠所在显示器的工作区居中（副屏 / 负坐标屏也能开在正确位置）
+            cx = self.pet.x + self.pet._win_size()[0] / 2.0
+            cy = self.pet.y + self.pet._win_size()[1] / 2.0
+            _mr, wr, _hmon = win32.monitor_info_at(cx, cy)
+            left, top, right, bottom = wr
+        except Exception:
+            left, top = 0, 0
+            right = int(self.origin_root.winfo_screenwidth())
+            bottom = int(self.origin_root.winfo_screenheight())
+        x = left + max(0, (right - left - W) // 2)
+        y = top + max(0, (bottom - top - H) // 2 - self.S(24))
         self.win = tk.Toplevel(self.origin_root)
         self.win.withdraw()
         self.win.overrideredirect(True)

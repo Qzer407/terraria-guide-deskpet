@@ -10,6 +10,7 @@ import sys
 import time
 
 from harness import ROOT, check, check_true, close, finish, info, pet, pump  # noqa: E402
+from deskpet import timebase  # noqa: E402
 
 sys.path.insert(0, ROOT)
 
@@ -23,12 +24,12 @@ from deskpet.combat import projectile, target  # noqa: E402
 
 def _drive(p, secs, tick):
     """按真实时间跑一会儿，每帧回调 tick(dt, now)。"""
-    last = time.perf_counter()
+    last = timebase.now()
     t0 = last
-    while time.perf_counter() - t0 < secs:
+    while timebase.now() - t0 < secs:
         p.root.update()
         time.sleep(0.004)
-        now = time.perf_counter()
+        now = timebase.now()
         dt = min(0.06, max(0.001, now - last))
         last = now
         tick(dt, now)
@@ -126,7 +127,7 @@ def main():
     off = ["%.0fpx" % abs((d.base_y + d.size) - p.stand_feet()) for d in p.loot]
     check_true("战利品落在脚下那条线上", all(p._same_level(d) for d in p.loot),
                "偏差 %s" % (", ".join(off) or "无掉落"))
-    check_true("新怪收场后会被判为走完", m.gone(time.perf_counter()))
+    check_true("新怪收场后会被判为走完", m.gone(timebase.now()))
 
     # ---------- 4. 走路的怪 ----------
     walker = mobs.MobSpec(
@@ -155,7 +156,7 @@ def main():
     # 停下来该回站立帧：以前会定格在「一条腿迈出去」的中间帧
     w3 = mobs.Mob(walker, p, stage, parts, w2.x, p.ground)
     w3.x = w3.pet_center()[0]          # 正贴着人 → 落在 1px 死区里，算站住
-    w3.step(1 / 30.0, time.perf_counter())
+    w3.step(1 / 30.0, timebase.now())
     check_true("站住时是第 0 帧", w3.motion.visual()["idx"] == 0,
                "idx=%d" % w3.motion.visual()["idx"])
 
@@ -164,10 +165,10 @@ def main():
     ai2 = guide_ai.GuideFighter(p, arrows)
     ai2.home_x = p.x
     wpx = p._win_size()[0]
-    ai2._begin_retreat(time.perf_counter(), 200.0, wpx, None)     # 怪在右边
+    ai2._begin_retreat(timebase.now(), 200.0, wpx, None)     # 怪在右边
     right_ok = ai2.retreat_x is None or ai2.retreat_x < p.x
     ai2.retreat_x = None
-    ai2._begin_retreat(time.perf_counter(), -200.0, wpx, None)    # 怪在左边
+    ai2._begin_retreat(timebase.now(), -200.0, wpx, None)    # 怪在左边
     left_ok = ai2.retreat_x is None or ai2.retreat_x > p.x
     check_true("拉扯只往远离怪的一侧退", right_ok and left_ok,
                "怪在右→退左 %s，怪在左→退右 %s" % (right_ok, left_ok))
@@ -176,12 +177,12 @@ def main():
     ai = guide_ai.GuideFighter(p, arrows, shoot_gap=0.5)
     ai.range = 400.0
     ai.reset()
-    ai.tick(time.perf_counter(), w2)
+    ai.tick(timebase.now(), w2)
     check_true("向导对任意怪都能开火", ai.pending is not None)
 
     ai.reset()
     p.takeover = True
-    ai.tick(time.perf_counter(), w2)
+    ai.tick(timebase.now(), w2)
     check_true("接管时向导绝不自动开火", ai.pending is None)
     p.takeover = False
 

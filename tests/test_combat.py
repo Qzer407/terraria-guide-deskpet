@@ -17,6 +17,7 @@ import sys
 import time
 
 from harness import ROOT, check, check_true, close, finish, info, pet, pump  # noqa: E402
+from deskpet import timebase  # noqa: E402
 
 sys.path.insert(0, ROOT)
 
@@ -45,10 +46,10 @@ class FakeParts:
 
 def spin(p, mob=None, sec=0.0, watch=None):
     """按真实时间跑一段：推主循环，顺手推怪。watch(dt, now) 每帧回调。"""
-    t0 = time.perf_counter()
+    t0 = timebase.now()
     last = t0
     while True:
-        now = time.perf_counter()
+        now = timebase.now()
         if now - t0 >= sec:
             break
         dt = now - last
@@ -105,8 +106,8 @@ def main():
     # ---- 3. 受击动作会自己收尾 ----
     p.hit_by_mob(-10)
     seq = []
-    t0 = time.perf_counter()
-    while time.perf_counter() - t0 < 1.2:
+    t0 = timebase.now()
+    while timebase.now() - t0 < 1.2:
         p.root.update()
         time.sleep(0.004)
         if not seq or seq[-1] != p.mode:
@@ -150,7 +151,7 @@ def main():
     slime.motion.vy = 0.0
     slime.feet_y = ground - 40.0
     slime.cool = 0.0
-    slime.step(0.004, time.perf_counter())
+    slime.step(0.004, timebase.now())
     info("史莱姆空扑", "mode=%s air=%s" % (p.mode, slime.motion.air))
     check_true("史莱姆跳上去就伤人（跳就是它的出手）", p.mode == "hurt",
                "mode=%s atk=%s" % (p.mode, slime.atk))

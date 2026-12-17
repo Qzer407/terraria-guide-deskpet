@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+from deskpet import timebase
 """向导动作的统一优先级闸门。
 
 用户定的层级（数字越小越优先）：
@@ -38,14 +39,14 @@ class Gate:
 
     def hold(self, name: str, seconds: float = 0.4):
         """占住闸门一段时间（每帧调就等于一直占着）。"""
-        self._holds[name] = (RANK[name], time.perf_counter() + seconds)
+        self._holds[name] = (RANK[name], timebase.now() + seconds)
 
     def release(self, name: str):
         self._holds.pop(name, None)
 
     def top(self):
         """当前最高的占用：返回 (级别, 名字)。没人占就是 (IDLE, "idle")。"""
-        now = time.perf_counter()
+        now = timebase.now()
         live = [(r, n) for n, (r, until) in self._holds.items() if until > now]
         if not live:
             return (IDLE, "idle")

@@ -11,6 +11,7 @@
 * 待机只用帧 0：帧 1 是迈步姿势，混进去会每 1.6 秒闪一下腿，像原地抽搐。
 """
 from __future__ import annotations
+from deskpet import timebase
 
 import math
 import time
@@ -219,7 +220,7 @@ class SpriteView:
             if eye_helper is not None and eye_helper.state == eye_helper.IN_BED:
                 eye_frame = int(eye_helper.eye_frame_to_show)
             else:
-                sleep_ticks = int((time.perf_counter() - pet.mode_t0) * 60.0)
+                sleep_ticks = int((timebase.now() - pet.mode_t0) * 60.0)
                 eye_frame = 0 if sleep_ticks < 60 else (1 if sleep_ticks < 120 else 2)
             closed = eye_frame == 2
             key = key[:-1] + ("眼皮%d" % eye_frame,)
@@ -288,7 +289,7 @@ class SpriteView:
         # 悬停要持续一小会儿才算，否则窗口自己移动时鼠标在边缘反复进出，
         # 帧会在 hover 和 idle 之间来回跳，看着像抽搐
         if (pet.hover and m == "idle" and not pet.dragging
-                and time.time() - pet.hover_since > 0.15):
+                and timebase.now() - pet.hover_since > 0.15):
             return self.single("hover", HOVER_POSE)
         frames, fps, loop = self.clip(m)
         return frames[self.clip_pos(t, m)]

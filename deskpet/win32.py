@@ -1,24 +1,34 @@
 # -*- coding: utf-8 -*-
-"""Windows 底层小工具：屏幕矩形、窗口矩形、置顶/穿透样式、单实例。
+"""Windows 底层小工具：屏幕/多显示器矩形、窗口矩形、置顶/穿透样式、单实例。
 
 这里只放「跟 ctypes 打交道」的东西，不含任何桌宠语义。
-两个注意事项（都踩过）：
 
-* `window_rect` 用 DWM 的 EXTENDED_FRAME_BOUNDS，Win10 的窗口外面有一圈
-  看不见的透明边，直接 GetWindowRect 算出来的顶边会高 8 像素左右，
-  站上去就悬空。
-* `make_click_through` 改完扩展样式必须把透明色键重新设一遍，
-  否则 Tk 原来设的 SetLayeredWindowAttributes 失效，窗口变成一块黑方块。
+ctypes 约定：所有涉及 HWND / HANDLE / HMONITOR 的 API 都显式声明 argtypes 和
+restype，避免 64 位指针被默认 c_int 截断；错误码统一用 use_last_error=True
+配合 ctypes.get_last_error() 读取。
 """
 from __future__ import annotations
 
 import ctypes
+import ctypes.wintypes as wintypes
 import os
-
 
 # 透明色：取一个接近描边色、又不会出现在图案内部的深棕色
 KEY = "#965C38"
 KEY_RGB = (150, 92, 56)
+
+_u32 = ctypes.WinDLL("user32", use_last_error=True)
+_k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+try:
+    _dwm = ctypes.WinDLL("dwmapi", use_last_error=True)
+except OSError:  # pragma: no cover - 极老系统没有 dwmapi
+    _dwm = None
+try:
+    _shcore = ctypes.WinDLL("shcore", use_last_error=True)
+except OSError:  # pragma: no cover
+    _shcore = None
+
+LRESULT = ctypes.c_ssize_t
 
 
 class _RECT(ctypes.Structure):
@@ -26,61 +36,224 @@ class _RECT(ctypes.Structure):
                 ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
 
 
+class _MONITORINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD),
+                ("rcMonitor", _RECT), ("rcWork", _RECT),
+                ("dwFlags", wintypes.DWORD)]
+
+
+# --------------------------------------------------------------------------- #
+# 函数签名（一次性配好）
+# --------------------------------------------------------------------------- #
+_u32.GetSystemMetrics.argtypes = [ctypes.c_int]
+_u32.GetSystemMetrics.restype = ctypes.c_int
+_u32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+_u32.GetCursorPos.restype = wintypes.BOOL
+_u32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(_RECT)]
+_u32.GetWindowRect.restype = wintypes.BOOL
+_u32.GetForegroundWindow.restype = wintypes.HWND
+_u32.IsIconic.argtypes = [wintypes.HWND]
+_u32.IsIconic.restype = wintypes.BOOL
+_u32.IsWindowVisible.argtypes = [wintypes.HWND]
+_u32.IsWindowVisible.restype = wintypes.BOOL
+_u32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+_u32.GetWindowTextLengthW.restype = ctypes.c_int
+_u32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+_u32.GetClassNameW.restype = ctypes.c_int
+_u32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+_u32.GetAncestor.restype = wintypes.HWND
+_u32.WindowFromPoint.argtypes = [wintypes.POINT]
+_u32.WindowFromPoint.restype = wintypes.HWND
+_u32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+_u32.GetWindowThreadProcessId.restype = wintypes.DWORD
+_u32.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
+_u32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+_u32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+_u32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
+_u32.SetWindowPos.argtypes = [wintypes.HWND, ctypes.c_void_p, ctypes.c_int,
+                              ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                              wintypes.UINT]
+_u32.SetWindowPos.restype = wintypes.BOOL
+_u32.SetLayeredWindowAttributes.argtypes = [wintypes.HWND, wintypes.COLORREF,
+                                            wintypes.BYTE, wintypes.DWORD]
+_u32.SetLayeredWindowAttributes.restype = wintypes.BOOL
+_u32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+_u32.ShowWindow.restype = wintypes.BOOL
+_u32.SystemParametersInfoW.argtypes = [wintypes.UINT, wintypes.UINT,
+                                       ctypes.c_void_p, wintypes.UINT]
+_u32.SystemParametersInfoW.restype = wintypes.BOOL
+_u32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+_u32.MonitorFromPoint.restype = wintypes.HANDLE
+_u32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_MONITORINFO)]
+_u32.GetMonitorInfoW.restype = wintypes.BOOL
+_u32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+_u32.GetAsyncKeyState.restype = ctypes.c_short
+if hasattr(_u32, "GetDpiForWindow"):
+    _u32.GetDpiForWindow.argtypes = [wintypes.HWND]
+    _u32.GetDpiForWindow.restype = wintypes.UINT
+
+_k32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+_k32.GetModuleHandleW.restype = wintypes.HMODULE
+_k32.CloseHandle.argtypes = [wintypes.HANDLE]
+_k32.CloseHandle.restype = wintypes.BOOL
+_k32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+_k32.CreateMutexW.restype = wintypes.HANDLE
+if _dwm is not None:
+    _dwm.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD,
+                                           ctypes.c_void_p, wintypes.DWORD]
+    _dwm.DwmGetWindowAttribute.restype = ctypes.c_long
+if _shcore is not None:
+    _shcore.GetDpiForMonitor.argtypes = [wintypes.HANDLE, ctypes.c_int,
+                                         ctypes.POINTER(wintypes.UINT),
+                                         ctypes.POINTER(wintypes.UINT)]
+    _shcore.GetDpiForMonitor.restype = ctypes.c_long
+
+_INSTANCE_MUTEX = None
+_WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+
+# --------------------------------------------------------------------------- #
+# DPI 与显示器
+# --------------------------------------------------------------------------- #
 def enable_dpi_awareness():
+    """优先 PerMonitorV2；系统不支持时逐级回退。"""
     try:
-        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        if hasattr(_u32, "SetProcessDpiAwarenessContext"):
+            fn = _u32.SetProcessDpiAwarenessContext
+            fn.argtypes = [ctypes.c_void_p]
+            fn.restype = wintypes.BOOL
+            if fn(ctypes.c_void_p(-4)):     # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+                return
     except Exception:
-        try:
-            ctypes.windll.user32.SetProcessDPIAware()
-        except Exception:
-            pass
+        pass
+    try:
+        if _shcore is not None:
+            if _shcore.SetProcessDpiAwareness(2) == 0:   # PROCESS_PER_MONITOR_DPI_AWARE
+                return
+    except Exception:
+        pass
+    try:
+        _u32.SetProcessDPIAware()
+    except Exception:
+        pass
+
+
+def _primary_work_area_fallback():
+    w = max(1, int(_u32.GetSystemMetrics(0)))
+    h = max(1, int(_u32.GetSystemMetrics(1)))
+    return 0, 0, w, h
 
 
 def work_area():
     """主屏工作区（排除任务栏）。"""
     r = _RECT()
     try:
-        ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(r), 0)
-        if r.right > 0 and r.bottom > 0:
-            return r.left, r.top, r.right, r.bottom
+        if _u32.SystemParametersInfoW(0x0030, 0, ctypes.byref(r), 0):
+            if r.right > r.left and r.bottom > r.top:
+                return int(r.left), int(r.top), int(r.right), int(r.bottom)
     except Exception:
         pass
-    w = ctypes.windll.user32.GetSystemMetrics(0)
-    h = ctypes.windll.user32.GetSystemMetrics(1)
-    return 0, 0, w, h
+    return _primary_work_area_fallback()
 
 
 def virtual_screen():
     """整个虚拟桌面（多屏也算进来）。"""
     try:
-        g = ctypes.windll.user32.GetSystemMetrics
+        g = _u32.GetSystemMetrics
         x, y = g(76), g(77)
         return x, y, x + g(78), y + g(79)
     except Exception:
         return 0, 0, 1920, 1080
 
 
+def monitor_info_at(x, y):
+    """点坐标所在显示器：返回 (monitor_rect, work_rect, hmonitor)。
+
+    任一显示器都可以（负坐标也支持）；失败时回退主屏。
+    """
+    try:
+        pt = wintypes.POINT(int(x), int(y))
+        hmon = _u32.MonitorFromPoint(pt, 2)      # MONITOR_DEFAULTTONEAREST
+        if hmon:
+            mi = _MONITORINFO()
+            mi.cbSize = ctypes.sizeof(_MONITORINFO)
+            if _u32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+                mr = (int(mi.rcMonitor.left), int(mi.rcMonitor.top),
+                      int(mi.rcMonitor.right), int(mi.rcMonitor.bottom))
+                wr = (int(mi.rcWork.left), int(mi.rcWork.top),
+                      int(mi.rcWork.right), int(mi.rcWork.bottom))
+                if mr[2] > mr[0] and mr[3] > mr[1]:
+                    return mr, wr, int(hmon)
+    except Exception:
+        pass
+    wa = work_area()
+    return wa, wa, None
+
+
+def work_area_at(x, y):
+    """点 (x, y) 所在显示器的工作区（排除该屏任务栏）。"""
+    return monitor_info_at(x, y)[1]
+
+
+def monitor_rect_at(x, y):
+    """点 (x, y) 所在显示器的完整矩形。"""
+    return monitor_info_at(x, y)[0]
+
+
+def monitor_dpi_at(x, y):
+    """点所在显示器的有效 DPI 缩放（1.0 = 96 DPI）。拿不到返回 None。"""
+    try:
+        _mr, _wr, hmon = monitor_info_at(x, y)
+        if hmon and _shcore is not None:
+            dx, dy = wintypes.UINT(), wintypes.UINT()
+            if _shcore.GetDpiForMonitor(hmon, 0, ctypes.byref(dx), ctypes.byref(dy)) == 0:
+                dpi = int(dx.value or dy.value)
+                if dpi > 0:
+                    return dpi / 96.0
+        if hasattr(_u32, "GetDpiForSystem"):
+            dpi = int(_u32.GetDpiForSystem())
+            if dpi > 0:
+                return dpi / 96.0
+    except Exception:
+        pass
+    return None
+
+
 def cursor_pos():
-    import ctypes.wintypes as wt
+    pt = wintypes.POINT()
+    try:
+        _u32.GetCursorPos(ctypes.byref(pt))
+        return int(pt.x), int(pt.y)
+    except Exception:
+        return 0, 0
 
-    pt = wt.POINT()
-    ctypes.windll.user32.GetCursorPos(ctypes.byref(pt))
-    return pt.x, pt.y
+
+def async_key_state(vk: int) -> int:
+    """GetAsyncKeyState 包装（低位=上次调用后按过，高位=此刻按着）。"""
+    try:
+        return int(_u32.GetAsyncKeyState(int(vk)))
+    except Exception:
+        return 0
 
 
+# --------------------------------------------------------------------------- #
+# 窗口查询与样式
+# --------------------------------------------------------------------------- #
 def window_rect(hwnd: int):
     """窗口的真实可见矩形（DWM 扩展边框，去掉 Win10 那圈透明边）。"""
     r = _RECT()
     try:
-        # DWMWA_EXTENDED_FRAME_BOUNDS = 9
-        if ctypes.windll.dwmapi.DwmGetWindowAttribute(
-                hwnd, 9, ctypes.byref(r), ctypes.sizeof(r)) == 0 and r.right > r.left:
-            return r.left, r.top, r.right, r.bottom
+        if _dwm is not None:
+            # DWMWA_EXTENDED_FRAME_BOUNDS = 9
+            if (_dwm.DwmGetWindowAttribute(int(hwnd), 9, ctypes.byref(r),
+                                           ctypes.sizeof(r)) == 0
+                    and r.right > r.left):
+                return int(r.left), int(r.top), int(r.right), int(r.bottom)
     except Exception:
         pass
     try:
-        if ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(r)):
-            return r.left, r.top, r.right, r.bottom
+        if _u32.GetWindowRect(int(hwnd), ctypes.byref(r)):
+            return int(r.left), int(r.top), int(r.right), int(r.bottom)
     except Exception:
         pass
     return None
@@ -89,13 +262,12 @@ def window_rect(hwnd: int):
 def foreground_window():
     """当前前台窗口：返回 (hwnd, (l, t, r, b))，拿不到就 None。"""
     try:
-        u = ctypes.windll.user32
-        hwnd = u.GetForegroundWindow()
+        hwnd = _u32.GetForegroundWindow()
         if not hwnd:
             return None
-        if u.IsIconic(hwnd) or not u.IsWindowVisible(hwnd):
+        if _u32.IsIconic(hwnd) or not _u32.IsWindowVisible(hwnd):
             return None
-        if u.GetWindowTextLengthW(hwnd) <= 0:
+        if _u32.GetWindowTextLengthW(hwnd) <= 0:
             return None
         rect = window_rect(hwnd)
         if rect is None:
@@ -103,7 +275,7 @@ def foreground_window():
         l, t, r, b = rect
         if r - l < 320 or b - t < 160:
             return None
-        return hwnd, rect
+        return int(hwnd), rect
     except Exception:
         return None
 
@@ -111,16 +283,13 @@ def foreground_window():
 def window_under_cursor():
     """鼠标指针底下那个顶层窗口（会被我们自己的窗口挡住，调用方自己排掉）。"""
     try:
-        import ctypes.wintypes as wt
-        u = ctypes.windll.user32
-        pt = wt.POINT()
-        u.GetCursorPos(ctypes.byref(pt))
-        hwnd = u.WindowFromPoint(pt)
+        pt = wintypes.POINT()
+        _u32.GetCursorPos(ctypes.byref(pt))
+        hwnd = _u32.WindowFromPoint(pt)
         if not hwnd:
             return None
-        GA_ROOT = 2
-        hwnd = u.GetAncestor(hwnd, GA_ROOT) or hwnd
-        if not u.IsWindowVisible(hwnd):
+        hwnd = _u32.GetAncestor(hwnd, 2) or hwnd     # GA_ROOT
+        if not _u32.IsWindowVisible(hwnd):
             return None
         rect = window_rect(hwnd)
         if rect is None:
@@ -128,16 +297,15 @@ def window_under_cursor():
         l, t, r, b = rect
         if r - l < 320 or b - t < 160:
             return None
-        return hwnd, rect
+        return int(hwnd), rect
     except Exception:
         return None
 
 
 def window_class(hwnd: int) -> str:
-    """窗口类名（任务栏、桌面这类特殊窗口就靠它认）。"""
     try:
         buf = ctypes.create_unicode_buffer(128)
-        ctypes.windll.user32.GetClassNameW(hwnd, buf, 128)
+        _u32.GetClassNameW(int(hwnd), buf, 128)
         return buf.value
     except Exception:
         return ""
@@ -145,31 +313,28 @@ def window_class(hwnd: int) -> str:
 
 def is_visible(hwnd: int) -> bool:
     try:
-        return bool(ctypes.windll.user32.IsWindowVisible(hwnd))
+        return bool(_u32.IsWindowVisible(int(hwnd)))
     except Exception:
         return False
 
 
 def is_iconic(hwnd: int) -> bool:
     try:
-        return bool(ctypes.windll.user32.IsIconic(hwnd))
+        return bool(_u32.IsIconic(int(hwnd)))
     except Exception:
         return False
 
 
 def root_of(hwnd: int) -> int:
-    """往上归一化到顶层窗口。"""
     try:
-        u = ctypes.windll.user32
-        GA_ROOT = 2
-        return u.GetAncestor(hwnd, GA_ROOT) or hwnd
+        return int(_u32.GetAncestor(int(hwnd), 2) or hwnd)
     except Exception:
-        return hwnd
+        return int(hwnd or 0)
 
 
 def text_length(hwnd: int) -> int:
     try:
-        return int(ctypes.windll.user32.GetWindowTextLengthW(hwnd))
+        return int(_u32.GetWindowTextLengthW(int(hwnd)))
     except Exception:
         return 0
 
@@ -178,25 +343,39 @@ def enum_windows():
     """屏幕上从最前到最后的顶层窗口句柄。"""
     out = []
     try:
-        import ctypes.wintypes as wt
-        u = ctypes.windll.user32
-        # 回调得挂住，不然被 gc 掉了枚举会中断
-        cb = ctypes.WINFUNCTYPE(ctypes.c_bool, wt.HWND, wt.LPARAM)(
-            lambda h, _l: (out.append(h), True)[1])
-        u.EnumWindows(cb, 0)
+        cb = _WNDENUMPROC(lambda h, _l: (out.append(int(h)), True)[1])
+        _u32.EnumWindows(cb, 0)
         return out, cb          # 回调一起返回，调用方要留引用
     except Exception:
         return out, None
 
 
-def single_instance() -> bool:
-    """用命名互斥量保证只跑一个实例。"""
+def single_instance(name: str = "TerrariaGuideDeskPetMutex") -> bool:
+    """用命名互斥量保证只跑一个实例；句柄保存在模块级防止被提前释放。"""
+    global _INSTANCE_MUTEX
+    if _INSTANCE_MUTEX is not None:
+        return False            # 同一进程里重复调用也算已有实例
     try:
-        kernel32 = ctypes.windll.kernel32
-        kernel32.CreateMutexW(None, False, "TerrariaGuideDeskPetMutex")
-        return kernel32.GetLastError() != 183
-    except Exception:
+        ctypes.set_last_error(0)
+        handle = _k32.CreateMutexW(None, False, str(name))
+        err = ctypes.get_last_error()
+        if not handle:
+            return False        # 创建失败：宁可拒绝启动，也别放任多实例写存档
+        if err == 183:          # ERROR_ALREADY_EXISTS
+            _k32.CloseHandle(handle)
+            return False
+        _INSTANCE_MUTEX = handle
         return True
+    except Exception:
+        return False
+
+
+def _get_window_long(hwnd: int, index: int) -> int:
+    return int(_u32.GetWindowLongPtrW(int(hwnd), int(index)))
+
+
+def _set_window_long(hwnd: int, index: int, value: int) -> None:
+    _u32.SetWindowLongPtrW(int(hwnd), int(index), int(value))
 
 
 def make_noactivate(hwnd: int):
@@ -205,9 +384,9 @@ def make_noactivate(hwnd: int):
         GWL_EXSTYLE = -20
         WS_EX_NOACTIVATE = 0x08000000
         WS_EX_TOOLWINDOW = 0x00000080
-        u = ctypes.windll.user32
-        style = u.GetWindowLongW(hwnd, GWL_EXSTYLE)
-        u.SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)
+        style = _get_window_long(hwnd, GWL_EXSTYLE)
+        _set_window_long(hwnd, GWL_EXSTYLE,
+                         style | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)
     except Exception:
         pass
 
@@ -221,114 +400,91 @@ def make_click_through(hwnd: int, key_rgb=KEY_RGB):
         WS_EX_TOOLWINDOW = 0x00000080
         WS_EX_NOACTIVATE = 0x08000000
         LWA_COLORKEY = 0x00000001
-        u = ctypes.windll.user32
-        style = u.GetWindowLongW(hwnd, GWL_EXSTYLE)
-        u.SetWindowLongW(hwnd, GWL_EXSTYLE,
+        style = _get_window_long(hwnd, GWL_EXSTYLE)
+        _set_window_long(hwnd, GWL_EXSTYLE,
                          style | WS_EX_LAYERED | WS_EX_TRANSPARENT
                          | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
         colorref = key_rgb[0] | (key_rgb[1] << 8) | (key_rgb[2] << 16)
-        u.SetLayeredWindowAttributes(hwnd, colorref, 0, LWA_COLORKEY)
+        _u32.SetLayeredWindowAttributes(int(hwnd), colorref, 0, LWA_COLORKEY)
     except Exception:
         pass
 
 
 def owns_window(hwnd: int) -> bool:
-    """这个句柄是不是本进程的窗口（菜单、弹窗也算）。"""
     try:
-        pid = ctypes.c_ulong(0)
-        ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-        return pid.value == os.getpid()
+        pid = wintypes.DWORD(0)
+        _u32.GetWindowThreadProcessId(int(hwnd), ctypes.byref(pid))
+        return int(pid.value) == os.getpid()
     except Exception:
         return False
 
 
 def top_window_at(x, y):
-    """屏幕点 (x, y) 上最上层的窗口句柄（归一化到顶层窗口）。"""
     try:
-        import ctypes.wintypes as wt
-        u = ctypes.windll.user32
-        hit = u.WindowFromPoint(wt.POINT(int(x), int(y)))
+        hit = _u32.WindowFromPoint(wintypes.POINT(int(x), int(y)))
         if not hit:
             return None
-        GA_ROOT = 2
-        return u.GetAncestor(hit, GA_ROOT) or hit
+        return int(_u32.GetAncestor(hit, 2) or hit)
     except Exception:
         return None
 
 
-def place_below(hwnd: int, hwnd_above: int):
-    """把 hwnd 插到 hwnd_above 下面一层（两个都是置顶窗口时也管用）。
+def _set_window_pos(hwnd, insert_after, flags: int):
+    _u32.SetWindowPos(int(hwnd), insert_after, 0, 0, 0, 0, flags)
 
-    兔子 / 掉落物是独立的小窗口，建得比桌宠晚，Windows 就把它压在人上面 ——
-    这里直接排一次 Z 序，别指望 lift() 抢得过。
-    """
+
+def place_below(hwnd: int, hwnd_above: int):
+    """把 hwnd 插到 hwnd_above 下面一层（两个都是置顶窗口时也管用）。"""
     try:
-        u = ctypes.windll.user32
         SWP_NOSIZE = 0x0001
         SWP_NOMOVE = 0x0002
         SWP_NOACTIVATE = 0x0010
         below = root_of(hwnd) or hwnd
         above = root_of(hwnd_above) or hwnd_above
-        u.SetWindowPos(below, above, 0, 0, 0, 0,
-                       SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
+        _set_window_pos(below, ctypes.c_void_p(int(above)),
+                        SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
     except Exception:
         pass
 
 
 def place_at_bottom(hwnd: int):
-    """把 hwnd 扔到整个 Z 序的最底下（桌面之上、所有普通窗口之下）。
-
-    砍树那棵树就该在最下面：向导、斧子、兔子、掉的苹果都得压在它前面。
-    用 `HWND_BOTTOM` 直接钉底，比「压在谁下面」稳 —— 后建的窗口不会再翻上来。
-    """
+    """把 hwnd 扔到整个 Z 序的最底下（桌面之上、所有普通窗口之下）。"""
     try:
-        u = ctypes.windll.user32
         SWP_NOSIZE = 0x0001
         SWP_NOMOVE = 0x0002
         SWP_NOACTIVATE = 0x0010
-        HWND_BOTTOM = 1
-        u.SetWindowPos(root_of(hwnd) or hwnd, HWND_BOTTOM, 0, 0, 0, 0,
-                       SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
+        HWND_BOTTOM = ctypes.c_void_p(1)
+        _set_window_pos(root_of(hwnd) or hwnd, HWND_BOTTOM,
+                        SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
     except Exception:
         pass
 
 
 def ensure_shown(hwnd: int, topmost: bool = True) -> bool:
-    """自愈：窗口被藏起来了就显示出来，topmost 位丢了就补上。
+    """自愈：窗口被藏起来了就显示出来，topmost 位真正丢了才补一次。
 
-    Windows 上有三种情况会把桌宠「弄丢」，都跟代码逻辑无关：
-      · 按 Win+D（显示桌面）：shell 会把所有顶层窗口一起隐藏，topmost 也藏；
-      · 别的程序 Alt+Tab / 最小化最大化时抢掉 topmost 位；
-      · 某些全屏应用退出后，原先挂在它上面的 owner 窗口被连带隐藏。
-    这里只做两件事：`IsWindowVisible` 为假就 `ShowWindow(SW_SHOWNOACTIVATE)`
-    （不抢焦点），`WS_EX_TOPMOST` 掉了就在自己这一层重新置顶。
-    返回是否真的动了手，方便测试和日志。
-
-    注意：独占全屏（exclusive fullscreen，比如某些游戏/播放器）会绕过 DWM 合成，
-    那种状态下任何普通窗口都画不上去 —— 这一层修不了，别指望它。
+    Win+D / 某些全屏应用退出会把置顶窗口隐藏或抢走 topmost 位。只在
+    `IsWindowVisible` 为假或 `WS_EX_TOPMOST` 丢失时才调用 Win32，避免每 1.5 秒
+    无条件 SetWindowPos 与全屏程序抢 Z 序。
+    返回是否真的动了手。
     """
-    u = ctypes.windll.user32
-    hwnd = root_of(hwnd) or hwnd
+    hwnd = root_of(hwnd) or int(hwnd)
     changed = False
     try:
-        if not u.IsWindowVisible(hwnd):
+        if not _u32.IsWindowVisible(hwnd):
             SW_SHOWNOACTIVATE = 4
-            u.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
+            _u32.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
             changed = True
         if topmost:
             GWL_EXSTYLE = -20
             WS_EX_TOPMOST = 0x00000008
-            SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE = 0x0001, 0x0002, 0x0010
-            SWP_NOOWNERZORDER = 0x0200
-            HWND_TOPMOST = -1
-            # 每个周期都重新置顶一次，而不是「丢了才补」：
-            # 全屏/最大化的应用（浏览器 F11、全屏播放器）自己也会置顶，
-            # 只在丢位时才补的话，会被它们一直压在自己上面。SWP_NOACTIVATE
-            # 保证不会把焦点从用户正在用的窗口抢走。
-            if not (u.GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST):
+            if not (_get_window_long(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST):
+                SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE = 0x0001, 0x0002, 0x0010
+                SWP_NOOWNERZORDER = 0x0200
+                _set_window_pos(
+                    hwnd, ctypes.c_void_p(-1),
+                    SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOOWNERZORDER)
                 changed = True
-            u.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
-                           SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOOWNERZORDER)
     except Exception:
         pass
     return changed

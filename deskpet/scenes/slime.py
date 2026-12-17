@@ -7,6 +7,7 @@
 要加新怪物，先看 `mobs.py` 末尾的 SPECS；要改打法，看 `guide_ai.py`。
 """
 from __future__ import annotations
+from deskpet import timebase
 
 import random
 import time
@@ -133,7 +134,7 @@ class BattleScene:
         if pet.gate.allows("idle"):
             pet.set_mode("idle")
 
-        self._t = time.perf_counter()
+        self._t = timebase.now()
         self.active = True
         self.fps = 0.0
         self._nframes = 0
@@ -161,7 +162,7 @@ class BattleScene:
             return
         self.arrows_sys.shoot_at(hx, hy, tx, ty)
         if self.job is None:
-            self._t = time.perf_counter()
+            self._t = timebase.now()
             self._loop()
 
     # ---------------- 主循环 ---------------- #
@@ -170,7 +171,7 @@ class BattleScene:
             self.job = None
             self.stage.hide()
             return
-        now = time.perf_counter()
+        now = timebase.now()
         try:
             self._step(now)
         except tk.TclError:

@@ -14,6 +14,7 @@
 3. **一次只捡一件**。同时吸三枚金币会出现"举一次手收三件"，动作和东西对不上。
 """
 from __future__ import annotations
+from deskpet import timebase
 
 import math
 import time
@@ -96,7 +97,7 @@ class LootDot:
         self.x = float(x)
         self.y = float(y)
         self.base_y = float(y)
-        self.born = time.time()
+        self.born = timebase.now()
         self.in_flight = False      # 正被吸向手里：位置交给 tick_pickups，别在 tick_bob 里抖
         self._vis = visibility_api
         self.win = tk.Toplevel(root)
@@ -216,7 +217,7 @@ class LootSystem:
         while len(self.dots) > LOOT_MAX:
             old = self.dots.pop(0)
             old.destroy()
-        self.next_at = min(self.next_at, time.time() + 0.8)
+        self.next_at = min(self.next_at, timebase.now() + 0.8)
         return dot
 
     def on_scale(self, scale):
@@ -281,7 +282,7 @@ class LootSystem:
                 # 飞行中的位置由 tick_pickups 算，这里别再用浮动去抢
                 alive.append(dot)
                 continue
-            if time.time() - dot.born > LOOT_LIFE:
+            if timebase.now() - dot.born > LOOT_LIFE:
                 dot.destroy()
                 if dot is self.target:
                     self.target = None
@@ -310,7 +311,7 @@ class LootSystem:
             return
         if pet.mode == "pickup":                  # 动作已经在放了，别叠第二次
             return
-        if time.time() - getattr(dot, "born", 0.0) < PICKUP_ARM:
+        if timebase.now() - getattr(dot, "born", 0.0) < PICKUP_ARM:
             return                                # 刚落地，先让它停稳
         dot.in_flight = True
         # 飞过来的路上先把它提到最上层：主窗口和掉落物窗口都是 topmost，
@@ -328,7 +329,7 @@ class LootSystem:
         hx0, hy0 = pet._hand_at(PICKUP_CLIP[0], dot.size, dot.size)
         self.flying.append({
             "dot": dot, "x0": dot.x, "y0": dot.y,
-            "t0": time.perf_counter(), "fly": PICKUP_FLY,
+            "t0": timebase.now(), "fly": PICKUP_FLY,
             "reach": (pet.x + hx0 - dot.size / 2,      # 掉落物窗口左上角
                       pet.y + hy0 - dot.size / 2),
             "stage": 1, "release": None,
@@ -343,7 +344,7 @@ class LootSystem:
         不管谁被激活，它在手里永远是最上面那层。
         """
         pet = self.pet
-        t = time.perf_counter()
+        t = timebase.now()
         seq = pet.CLIPS["pickup"][0]
         frame = seq[pet._clip_pos(t, "pickup")] if pet.mode == "pickup" else seq[-1]
         hx, hy = pet._hand_at(frame, dot.size, dot.size)
@@ -569,7 +570,7 @@ class LootSystem:
     def go(self):
         """挑最近的一件掉落物走过去；走不到（贴边）就隔几秒再试。"""
         pet = self.pet
-        if time.time() < self.next_at:
+        if timebase.now() < self.next_at:
             return
         dot, _dist = self.nearest()
         if dot is None:
@@ -589,7 +590,7 @@ class LootSystem:
         pet.target_x = tx
         pet.dir = 1 if tx > pet.x else -1
         pet.set_mode("run" if abs(tx - pet.x) > og.dist(220.0, pet.zoom) else "walk")
-        self.next_at = time.time() + 3.0
+        self.next_at = timebase.now() + 3.0
 
 
 
