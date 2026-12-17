@@ -61,7 +61,7 @@ def main():
                "还有 %s" % [k for k in petapp.DeskPet.CLIPS if k == "cheer"])
 
     # ---------- 4. 场景表 ----------
-    p = pet()
+    p = pet(boss=True)
     bad_attr = [r.key for r in scenes.RULES if not hasattr(p, r.attr)]
     bad_flag = [r.key for r in scenes.RULES if not hasattr(p, r.enabled)]
     check_true("场景实例都挂在桌宠上", not bad_attr, str(bad_attr))

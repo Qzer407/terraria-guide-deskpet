@@ -527,6 +527,7 @@ class HotkeyPanel(_TerrariaPanel):
 
     def start_record(self):
         self.pet._hk_recording = True
+        self.pet._boss_pressed = False
         self.pet._hk_tmp = dict(hotkey.DEFAULT_HOTKEY)
         self._key_lab.config(text="…")
         self._hint_lab.config(text="请按下新的组合键…")

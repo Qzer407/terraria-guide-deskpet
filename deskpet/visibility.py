@@ -161,11 +161,6 @@ class BossVisibility:
     def _show(self) -> None:
         self._hidden = False
         root = self._root()
-        if root is not None:
-            try:
-                root.deiconify()
-            except Exception:
-                pass
         saved, self._saved = self._saved, {}
         for win, state in saved.items():
             if state == "withdrawn" or not self._alive(win):
@@ -174,11 +169,30 @@ class BossVisibility:
                 win.deiconify()
             except Exception:
                 pass
+        # 主窗口最后恢复：此前先 deiconify 舞台/其它顶层，最后再亮主窗口，
+        # 保证反复切换后玩家窗口不会被自己恢复的透明舞台压在下面或丢 Z 序。
+        if root is not None:
+            try:
+                root.deiconify()
+            except Exception:
+                pass
         # 隐藏期间新登记、但快照后立刻被关闭的窗口：清掉即可
         self._prune()
         if root is not None:
             try:
                 root.update_idletasks()
+            except Exception:
+                pass
+            try:
+                from deskpet import win32
+                topmost = bool(int(root.attributes("-topmost") or 0))
+                if topmost:
+                    # 重新声明置顶把主窗口抬回 topmost 带最上层（高于场景舞台）
+                    root.attributes("-topmost", True)
+                root.lift()
+                # Windows 层兜底：deiconify 后如果仍被系统隐藏（Win+D / 全屏退出 /
+                # 连续老板键切换偶发丢可见位），SW_SHOWNOACTIVATE 拉回来。
+                win32.ensure_shown(root.winfo_id(), topmost)
             except Exception:
                 pass
         self._notify(False)

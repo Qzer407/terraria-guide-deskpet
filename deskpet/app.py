@@ -372,6 +372,7 @@ class DeskPet:
         self.hotkey = hotkey.normalize(state.get("hotkey", hotkey.DEFAULT_HOTKEY))
         self.boss_api.add_listener(self._on_boss_visibility)
         self._boss_pressed = False
+        self._boss_hotkey_suspended = False
         self._no_global_hotkey = bool(state.get("_test_no_global_hotkey", False))
         self.boss_listener = boss_hotkey.BossHotkeyListener(self._on_boss_hotkey)
         if not self._no_global_hotkey:
@@ -1373,6 +1374,9 @@ class DeskPet:
         self._close_hotkey_panel()
         self._close_spawn_panel()
         self._close_scale_panel()
+        # 配置面板打开期间暂停系统热键：点菜单「老板键」打开配置不能同时触发显隐；
+        # 录制新组合时旧组合也不能被 RegisterHotKey 吞掉或把桌宠藏起来。
+        self._suspend_boss_hotkey()
         px = self._panel_px
         cx, cy = cursor_pos()
         off = px(14)
@@ -1388,27 +1392,36 @@ class DeskPet:
     def _save_hotkey_from_panel(self):
         old = self.hotkey
         new = hotkey.normalize(getattr(self, "_hk_tmp", old))
-        self.hotkey = new
-        if not self._apply_boss_hotkey():
-            # 新组合被占用：恢复旧注册，别让用户按了保存之后老板键彻底失效
+        # 面板打开期间全局热键是停掉的，这里直接试注册新组合：
+        # 成功才落存档并关面板；失败保持旧配置，面板留着让用户换一组。
+        if getattr(self, "_no_global_hotkey", False):
+            ok = True
+        else:
+            ok = self.boss_listener.update(new)
+        if not ok:
             self.hotkey = old
-            if not getattr(self, "_no_global_hotkey", False):
-                self.boss_listener.update(old)
             show_dialog(self, "老板键", "这个快捷键组合可能已被其他程序占用，请换一组再试。",
                         warn=True)
             return
+        self.hotkey = new
+        self._boss_hotkey_suspended = False
+        self._hk_recording = False
         store.save(self)
         self._close_hotkey_panel()
 
     def _close_hotkey_panel(self):
         win = getattr(self, "hotkey_panel", None)
         self.hotkey_panel = None
+        self._hk_recording = False
         if win is not None:
             self.boss_api.unregister_window(win)
             try:
                 win.destroy()
             except Exception:
                 pass
+            # 面板关了才恢复当前老板键；保存成功时监听器已用新组合重启，
+            # _boss_hotkey_suspended 已清，这里不会重复重启。
+            self._resume_boss_hotkey()
 
     def random_mob_key(self):
         """随机生成时挑哪只怪：池里只有一种就给那一种，两种都在才按钟点偏向。
@@ -1504,11 +1517,46 @@ class DeskPet:
 
     def _on_boss_hotkey(self):
         """RegisterHotKey 监听线程回调：只置标志，Tk/窗口操作留给主循环。"""
+        if (getattr(self, "_boss_hotkey_suspended", False)
+                or getattr(self, "hotkey_panel", None) is not None
+                or getattr(self, "_hk_recording", False)):
+            return
         self._boss_pressed = True
+
+    def _suspend_boss_hotkey(self):
+        """配置老板键/录制期间临时注销系统热键，避免触发显隐或吞掉按键。"""
+        if getattr(self, "_boss_hotkey_suspended", False):
+            return
+        self._boss_hotkey_suspended = True
+        self._boss_pressed = False
+        if getattr(self, "_no_global_hotkey", False):
+            return
+        try:
+            self.boss_listener.stop()
+        except Exception:
+            pass
+
+    def _resume_boss_hotkey(self):
+        """关闭老板键配置面板后恢复当前热键（隐藏状态下也要能唤醒）。"""
+        if not getattr(self, "_boss_hotkey_suspended", False):
+            return
+        self._boss_hotkey_suspended = False
+        if getattr(self, "_no_global_hotkey", False):
+            return
+        self._boss_pressed = False
+        try:
+            ok = self.boss_listener.update(self.hotkey)
+        except Exception:
+            ok = False
+        if not ok:
+            crash.log_error("老板键注册", "RegisterHotKey 失败，快捷键 %s 可能被占用"
+                            % hotkey.pretty(self.hotkey))
 
     def _apply_boss_hotkey(self) -> bool:
         """把当前 self.hotkey 重新注册到系统；测试模式跳过真实注册。"""
         if getattr(self, "_no_global_hotkey", False):
+            return True
+        if getattr(self, "_boss_hotkey_suspended", False):
             return True
         ok = self.boss_listener.update(self.hotkey)
         if not ok:
@@ -1928,7 +1976,9 @@ class DeskPet:
         """老板键隐藏期间暂停模拟/绘制：只保留热键唤醒，CPU 占用降到几乎为零。"""
         if self._boss_pressed:
             self._boss_pressed = False
-            self.toggle_boss()
+            if not getattr(self, "_boss_hotkey_suspended", False) \
+                    and getattr(self, "hotkey_panel", None) is None:
+                self.toggle_boss()
 
     def _next_delay(self):
         """下一帧隔多久（毫秒）。
@@ -1956,7 +2006,9 @@ class DeskPet:
         # 老板键切显隐（回调里只置标志，这里才动窗口）
         if self._boss_pressed:
             self._boss_pressed = False
-            self.toggle_boss()
+            if not getattr(self, "_boss_hotkey_suspended", False) \
+                    and getattr(self, "hotkey_panel", None) is None:
+                self.toggle_boss()
 
         # ---- 显示自愈 ----
         # 现场反馈：全屏窗口之后再切回来就看不到它了，按 Win+D 回到桌面也看不到。

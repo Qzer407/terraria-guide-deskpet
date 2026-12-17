@@ -25,6 +25,38 @@ if ROOT not in sys.path:
 import main  # noqa: E402
 from deskpet import paths, sfx, store, timebase  # noqa: E402
 
+# ---- 测试屏蔽罩：任何 UI 测试都不允许在用户屏幕上出现窗口 ----
+# 1) 所有 Toplevel 一创建就 alpha=0（包括测试自己 new 的 Toplevel 与已有子类）；
+# 2) 所有 deiconify 前再确认 alpha=0；3) 屏蔽 focus_force/focus_set，
+# 避免 alpha=0 的窗口仍然抢走用户焦点或任务栏闪动。
+# 4) pet(hidden=True) 默认同时进入老板键隐藏态，弹出面板登记后保持 withdraw。
+import tkinter as tk  # noqa: E402
+
+_ORIG_TOPLEVEL_INIT = tk.Toplevel.__init__
+_ORIG_DEICONIFY = tk.Wm.deiconify
+
+
+def _transparent_toplevel_init(self, *args, **kwargs):
+    _ORIG_TOPLEVEL_INIT(self, *args, **kwargs)
+    try:
+        self.attributes("-alpha", 0.0)
+    except Exception:
+        pass
+
+
+def _transparent_deiconify(self):
+    try:
+        self.attributes("-alpha", 0.0)
+    except Exception:
+        pass
+    return _ORIG_DEICONIFY(self)
+
+
+tk.Toplevel.__init__ = _transparent_toplevel_init
+tk.Wm.deiconify = _transparent_deiconify
+tk.Misc.focus_force = lambda self: None
+tk.Misc.focus_set = lambda self: None
+
 sfx.set_enabled(False)      # 测试机不响：原版音效真放起来是一串「咚咚咚」
 
 # 存档也指到临时目录：有的用例会调 pet.save()（比如勾选随机生成），
@@ -48,12 +80,24 @@ FAKE_STATE = {
 _RESULTS: list[tuple[bool, str]] = []
 
 
-def pet(hidden: bool = True, scale: str | None = None):
-    """建一只离屏桌宠。hidden=False 时窗口可见（只在截图测试里用）。"""
+def pet(hidden: bool = True, scale: str | None = None, boss: bool = False):
+    """建一只离屏桌宠（默认不进入老板键隐藏态，保证主循环模拟照常推进）。
+
+    测试屏蔽罩已经保证不会在用户屏幕上出现 UI：
+    · root 与所有 Toplevel 创建/显示时都设 alpha=0；
+    · focus_force/focus_set 被屏蔽，不抢焦点；
+    · 纯 UI 测试会显式 `p.boss_api.set_hidden(True)` 进入老板键隐藏态，
+      菜单/面板登记后保持 withdraw。
+    """
     st = dict(FAKE_STATE)
     if scale:
         st["scale_name"] = scale
     p = main.DeskPet(st)
+    if hidden:
+        try:
+            p.root.attributes("-alpha", 0.0)
+        except Exception:
+            pass
     # __init__ 会装全局键鼠钩子；离屏测试必须马上摘掉，否则真实鼠标/键盘点击会串进
     # p.keys / p._click，造成 test_takeover 等依赖按键时序的用例偶发跳到 attack/jump。
     try:
@@ -75,6 +119,8 @@ def pet(hidden: bool = True, scale: str | None = None):
     p.root.update()
     if hidden:
         p.root.withdraw()
+        if boss:
+            p.boss_api.set_hidden(True)
     return p
 
 

@@ -19,6 +19,8 @@ def _wait_land(p, limit=3.0):
 
 def main():
     p = pet()
+    # 复活下落测的是「回地面」，别被用户桌面上显隐不定的任务栏/窗口平台截胡
+    p._perch_candidates = lambda: []
     pump(p, 0.2)
     w, h = p._win_size()
     vl, vt, vr, vb = petapp.virtual_screen()

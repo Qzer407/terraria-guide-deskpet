@@ -59,7 +59,7 @@ def _reset_idle(p):
 
 
 def main() -> int:
-    p = pet(hidden=True)
+    p = pet(hidden=True, boss=True)
 
     # 1) 从「大」打开自定义面板：应以当前 4.95 为起点，而不是突然跳回 1.0
     p.set_scale("大")

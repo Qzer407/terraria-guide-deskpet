@@ -252,13 +252,15 @@ def make_separator(width: int, rgb=SEPARATOR_RGB, alpha: int = SEPARATOR_ALPHA,
 
 
 def toggle_image(on: bool, ui, hover: bool = True) -> Image.Image:
-    """原版 Settings_Toggle.png：30×14，左帧(0,0)关、右帧(16,0)开，各 14×14。
+    """原版 Settings_Toggle.png：30×14，左帧(0,0)关(空心)、右帧(16,0)开(实心)，各 14×14。
 
-    原版 UIToggleImage.DrawSelf 只按鼠标悬停换色：
-    悬停 Color.White，未悬停 Color.Silver；开关状态只由帧决定，不改文字颜色。
+    原版 `UIKeybindingToggleListItem.DrawSelf` 里开关贴图始终用 Color.White
+    绘制（悬停只影响行底色和文字颜色），所以选中态永远是扎眼的实心亮白方块，
+    不再按悬停把未选中项提亮或把选中项压成 Silver（那样肉眼容易看成反了）。
+    `hover` 仅为兼容调用方保留，不再改变贴图颜色。
     """
     s = max(1.0, float(ui or 1.0))
-    key = (bool(on), round(s, 4), bool(hover))
+    key = (bool(on), round(s, 4))
     got = _TOGGLE_CACHE.get(key)
     if got is not None:
         return got
@@ -268,8 +270,8 @@ def toggle_image(on: bool, ui, hover: bool = True) -> Image.Image:
     size = (sc(s, 14), sc(s, 14))
     if frame.size != size:
         frame = frame.resize(size, Image.NEAREST)
-    if not hover:
-        frame = tint_rgba(frame, (192, 192, 192), 255)
+    # 原版设置行贴图固定 Color.White；选中/未选只由实心/空心两帧区分。
+    frame = tint_rgba(frame, (255, 255, 255), 255)
     _TOGGLE_CACHE[key] = frame
     return frame
 

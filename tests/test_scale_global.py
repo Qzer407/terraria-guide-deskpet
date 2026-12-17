@@ -122,7 +122,7 @@ def _spawn_metrics(p):
 
 
 def main():
-    p = pet()
+    p = pet(boss=True)
     api = p.scale_api
     check_true("桌宠挂载全局缩放接口",
                isinstance(api, scaling.GlobalScale) and scaling.of(p) is api)

@@ -59,7 +59,7 @@ def main():
                    {"scale_name": "自定义", "scale_custom": -3,
                     "scale_version": 2})[1] == 0.5)
 
-    p = pet()
+    p = pet(boss=True)
 
     # ---------- 2. 菜单里只有 小/中/大 + 自定义 ----------
     sub = _size_menu(p)

@@ -14,7 +14,9 @@ from deskpet import visibility  # noqa: E402
 
 
 def main() -> int:
-    p = pet(hidden=True)
+    # boss=False：本用例要验证初始未隐藏和显隐切换语义；
+    # harness 已把 root/Toplevel 全部 alpha=0 + 屏外，不会在屏幕出现 UI。
+    p = pet(hidden=True, boss=False)
     # 把 root 挪到屏幕外再测 deiconify，避免测试时在用户桌面闪一下
     try:
         p.root.geometry("+4000+4000")
@@ -184,6 +186,41 @@ def main() -> int:
     check_true("恢复后掉落物小窗回来", dot.win.state() == "normal")
     dot.destroy()
     p.loot_sys.dots.clear()
+    p.root.withdraw()
+
+    # 反复切换后主窗口必须仍在 normal 且 Win32 可见位为真
+    import ctypes
+    p.root.withdraw()
+    for _ in range(12):
+        api.set_hidden(True)
+        api.set_hidden(False)
+    p.root.update_idletasks()
+    hwnd = p.root.winfo_id()
+    parent = ctypes.windll.user32.GetParent(hwnd) or hwnd
+    check_true("反复老板键切换后玩家窗口仍可见",
+               p.root.state() == "normal"
+               and bool(ctypes.windll.user32.IsWindowVisible(parent)))
+    p.root.withdraw()
+
+    # 菜单打开老板键配置面板 / 录制期间，不能同时触发老板键显隐
+    hk = p.popup_hotkey_panel()
+    check_true("老板键配置面板打开时暂停热键", p._boss_hotkey_suspended is True)
+    p._on_boss_hotkey()
+    p.tick()
+    check_true("配置面板打开时热键被拦截",
+               p.boss_hidden is False and p.hotkey_panel is hk)
+    hk.start_record()
+    p._on_boss_hotkey()
+    p.tick()
+    check_true("录制老板键时旧热键不触发显隐",
+               p.boss_hidden is False and p._hk_recording is True)
+    p._close_hotkey_panel()
+    check_true("关闭配置面板后恢复热键开关", p._boss_hotkey_suspended is False)
+    p.root.withdraw()
+    p._on_boss_hotkey()
+    p.tick()
+    check_true("关闭配置面板后老板键恢复触发", p.boss_hidden is True)
+    api.set_hidden(False)
     p.root.withdraw()
 
     info("老板键", "显隐接口 / 窗口登记 / 幂等 / 监听 / 菜单清理")

@@ -48,12 +48,15 @@ def main():
     check_true("分隔线尺寸正确", sep.width == 120 and sep.height >= 4)
     t0 = theme.toggle_image(False, 1.0)
     t1 = theme.toggle_image(True, 1.0)
-    check_true("开关两帧 14x14 且不同（左空心/右实心）",
+    check_true("开关两帧 14x14 且不同（选中=右帧实心 / 未选=左帧空心）",
                t0.size == (14, 14) and t1.size == (14, 14)
                and t0.tobytes() != t1.tobytes())
-    check_true("未悬停开关按原版 Silver 着色、悬停为白色",
-               theme.toggle_image(True, 1.0, hover=False).getpixel((7, 7))[0]
-               < theme.toggle_image(True, 1.0, hover=True).getpixel((7, 7))[0])
+    check_true("选中实心帧中心不透明、未选空心帧中心透明",
+               t1.getpixel((7, 7))[3] == 255 and t0.getpixel((7, 7))[3] == 0)
+    check_true("开关贴图与原版设置行一致始终纯白（不随悬停变暗/变亮）",
+               theme.toggle_image(True, 1.0, hover=False).tobytes()
+               == theme.toggle_image(True, 1.0, hover=True).tobytes()
+               and t1.getpixel((7, 7))[0] >= 240)
     check_true("没有全局 PhotoImage 列表", not hasattr(theme, "_PHOTO_REFS"))
 
     from tkinter import font as tkfont
