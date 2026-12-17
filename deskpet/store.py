@@ -54,6 +54,8 @@ def save(pet):
         "tombstones": int(getattr(pet, "tombstones", 0)),
         "sound_on": bool(getattr(pet, "sound_on", True)),
         "hotkey": hotkey.normalize(getattr(pet, "hotkey", hotkey.DEFAULT_HOTKEY)),
+        # 复活点（上次睡觉位置）；None = 没睡过，复活时屏幕正中掉落
+        "sleep_spawn": getattr(pet, "sleep_spawn", None),
     }
     try:
         os.makedirs(CONFIG_DIR, exist_ok=True)

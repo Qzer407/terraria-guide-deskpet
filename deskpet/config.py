@@ -236,3 +236,32 @@ GUIDE_REVIVE_SECONDS = 30.0
 # 来源：ronlab《Invincibility frame》重生档、teemo 系统拆解表 Respawn 180/300 tick。
 REVIVE_INVULN = 3.0
 
+# --------------------------------------------------------------------------- #
+# 原版 Gore / Dust / 拾取判定常量
+# --------------------------------------------------------------------------- #
+# [代码] Terraria 1.4.5.8 反编译：
+#   Gore.NewGore：velocity.Y -= rand(1.0..3.0) px/tick，velocity.X += rand(-2.0..2.0) px/tick；
+#   Gore.Update：velocity.Y += 0.2f px/tick²。
+#   Dust.NewDust：每轴叠加 rand(-20..20)*0.1 = -2.0..2.0 px/tick；
+#   Dust.Update：velocity.Y += 0.1f px/tick²，velocity.X *= 0.99f / tick。
+#   单位都是游戏像素 / tick，换桌面像素走 v() / acc()，随世界缩放 zoom。
+GORE_GRAVITY = 0.2
+GORE_SPAWN_VX_TICK = 2.0
+GORE_SPAWN_VY_MIN_TICK = 1.0
+GORE_SPAWN_VY_MAX_TICK = 3.0
+DUST_GRAVITY = 0.1
+DUST_JITTER_TICK = 2.0
+DUST_FRICTION_TICK = 0.99
+# 兔子（NPC ID 299）HitEffect 死亡分支：10 粒 type=5 白烟（SpeedX=2*hitDirection、
+# SpeedY=-2），再 1 块 Gore_433。
+BUNNY_DEATH_DUST_N = 10
+BUNNY_DEATH_DUST_SX_TICK = 2.0
+BUNNY_DEATH_DUST_SY_TICK = -2.0
+BUNNY_GORE_COUNT = 1
+
+# [代码] Player.cs：defaultItemGrabRange = 42 游戏像素；拾取判定是先把玩家
+# hitbox（20×42 游戏像素）四周各扩 42 游戏像素，再与物品 hitbox 相交。
+ITEM_GRAB_RANGE = 42.0
+PLAYER_HITBOX_W = 20.0
+PLAYER_HITBOX_H = 42.0
+

@@ -193,22 +193,31 @@ class Particles:
     def _canvas(self):
         return self.stage.canvas
 
-    def block(self, x, y, r, col, vx, vy, life, grav=320.0, tag=None):
+    def block(self, x, y, r, col, vx, vy, life, grav=320.0, tag=None,
+              friction=None, stop_vy=40.0):
+        """矩形色块粒子。
+
+        friction 是「每 tick 水平速度乘数」（原版 Dust 是 0.99）；
+        stop_vy 是落地反弹后判定停下的速度门限（桌面 px/s，按世界缩放传入）。
+        """
         canvas = self._canvas()
         if canvas is None:
             return
         item = canvas.create_rectangle(x - r, y - r, x + r, y + r, fill=col, outline="", width=0)
         self.items.append({"kind": "block", "item": item, "x": x, "y": y, "r": r,
-                           "vx": vx, "vy": vy, "life": life, "grav": grav})
+                           "vx": vx, "vy": vy, "life": life, "grav": grav,
+                           "friction": friction, "stop_vy": stop_vy})
 
-    def image(self, x, y, img: Image.Image, tag, vx, vy, life, grav=900.0):
+    def image(self, x, y, img: Image.Image, tag, vx, vy, life, grav=900.0,
+              friction=None, stop_vy=40.0):
         canvas = self._canvas()
         if canvas is None:
             return
         photo = self.stage.photo(img, tag)
         item = canvas.create_image(x, y, image=photo, anchor="center")
         self.items.append({"kind": "img", "item": item, "x": x, "y": y,
-                           "vx": vx, "vy": vy, "life": life, "grav": grav})
+                           "vx": vx, "vy": vy, "life": life, "grav": grav,
+                           "friction": friction, "stop_vy": stop_vy})
 
     def flash(self, x, y, r, life=0.08, col="#ffffff"):
         canvas = self._canvas()
@@ -235,6 +244,9 @@ class Particles:
             if p["kind"] == "flash":
                 keep.append(p)
                 continue
+            friction = p.get("friction")
+            if friction is not None:
+                p["vx"] *= friction ** (dt * 60.0)
             p["vy"] += p["grav"] * dt
             p["x"] += p["vx"] * dt
             p["y"] += p["vy"] * dt
@@ -242,7 +254,7 @@ class Particles:
                 p["y"] = ground
                 p["vy"] *= -0.35
                 p["vx"] *= 0.6
-                if abs(p["vy"]) < 40:
+                if abs(p["vy"]) < p.get("stop_vy", 40.0):
                     p["vy"] = 0.0
                     p["vx"] = 0.0
             try:

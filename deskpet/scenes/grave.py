@@ -876,6 +876,9 @@ class GraveDig:
         if not pet.alive or pet.dragging or pet.takeover:
             self._abort_to_walk()
             return
+        # 复活后还没落地（从屏幕中间 / 床高度掉落中）先别抢走位，免得半空瞬移到碑前
+        if pet.mode in ("fall", "land"):
+            return
         gate = getattr(pet, "gate", None)
         if gate is not None and not gate.allows("grave"):
             if pet.mode in ("walk", "mine"):

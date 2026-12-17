@@ -33,8 +33,8 @@ AUTO_PERCH = False
 DOZE_GAP = (70.0, 190.0)
 DOZE_CHANCE = 0.45
 
-# 落地扬灰的门限：慢慢滑下来那种别跟着冒烟
-DUST_IMPACT = 300.0
+# 落地扬灰的门限（游戏像素 / tick，乘世界缩放）：慢慢滑下来那种别跟着冒烟
+DUST_IMPACT = 5.0
 # 落地补偿动作的时长（秒）：掉下来砸地上 / 半路踩到平台，脚步压力不一样
 LAND_AFTER_DROP = 0.26
 LAND_ON_PLATFORM = 0.2
@@ -46,14 +46,15 @@ LAND_ON_PLATFORM = 0.2
 def tick_fall(pet, dt, ground_y, dust=True):
     """下落一帧。落到地面或半路踩到平台就切 land，返回 True 表示还悬在空中。"""
     prev_feet = pet.y + pet._win_size()[1]
-    pet.y, pet.vy = fall_step(pet.y, pet.vy, dt, pet.ui)
+    zoom = getattr(pet, "zoom", pet.k)
+    pet.y, pet.vy = fall_step(pet.y, pet.vy, dt, zoom)
     feet = pet.y + pet._win_size()[1]
     if pet.y >= ground_y:
         impact = abs(pet.vy)
         pet.y = ground_y
         pet.vy = 0.0
-        if dust and impact > DUST_IMPACT * pet.ui:
-            pet.spawn_dust(max(3, min(8, int(impact / (220.0 * pet.ui)))))
+        if dust and impact > og.v(DUST_IMPACT, zoom):
+            pet.spawn_dust(max(3, min(8, int(impact / og.v(220.0 / 60.0, zoom)))))
         pet.set_mode("land", LAND_AFTER_DROP)
         return False
     if pet._try_land_platform(prev_feet, feet):

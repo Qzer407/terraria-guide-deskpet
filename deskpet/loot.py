@@ -22,6 +22,7 @@ import tkinter as tk
 from PIL import Image, ImageTk
 
 import deskpet.art as pet_art
+import deskpet.config as og
 import deskpet.scaling as scaling
 from deskpet import sfx
 from deskpet import win32
@@ -411,13 +412,36 @@ class LootSystem:
         pet.mood = min(100.0, pet.mood + 0.6)
 
     # ---------------- 去哪捡 ---------------- #
-    def same_level(self, dot, tol: float = 40.0) -> bool:
-        """这件掉落物是不是掉在「我脚下这条线」上。
+    def in_grab_box(self, dot) -> bool:
+        """原版 Player.GrabItems 判定：玩家 hitbox 扩 itemGrabRange 后与物品 hitbox 相交。
 
-        以前只比水平距离：人站在窗口上，地面上那枚硬币横向正好在脚边，
-        也会被判成「够得着」，于是伸手去抓一个二十几层楼下的东西。
+        [代码] Player.cs：defaultItemGrabRange = 42 游戏像素，玩家 hitbox 20×42；
+        扩展后的判定区域随世界缩放 k 一起换算，不再用桌面 UI 系数 ui。
+        这是「能不能伸手拿到」，不是「在不在同一层地上」。
         """
-        return abs((dot.base_y + dot.size) - self.pet.stand_feet()) <= tol * self.pet.ui
+        pet = self.pet
+        w, _h = pet._win_size()
+        k = pet.k
+        cx = pet.x + w / 2.0
+        feet = pet.stand_feet()
+        r = og.ITEM_GRAB_RANGE * k
+        pw = og.PLAYER_HITBOX_W * k
+        ph = og.PLAYER_HITBOX_H * k
+        left = cx - pw / 2.0 - r
+        right = cx + pw / 2.0 + r
+        top = feet - ph - r
+        bottom = feet + r
+        dx, dy, ds = dot.x, dot.base_y, dot.size
+        return (dx + ds >= left and dx <= right
+                and dy + ds >= top and dy <= bottom)
+
+    def same_level(self, dot, tol=None) -> bool:
+        """这件掉落物是不是掉在「我脚下这条线」上（决定要不要走过去捡）。
+
+        同一层才能过去；能不能伸手拿由 `in_grab_box`（原版拾取框）判断。
+        """
+        limit = 40.0 if tol is None else float(tol)
+        return abs((dot.base_y + dot.size) - self.pet.stand_feet()) <= limit * self.pet.k
 
     def nearest(self):
         pet = self.pet
@@ -433,24 +457,20 @@ class LootSystem:
         return best, bestd
 
     def in_reach(self) -> bool:
-        """脚边是不是就有一件能立刻伸手的（还没起飞的）。
+        """脚边是不是就有一件已经落进原版拾取框的（还没起飞的）。
 
         给优先级阶梯用：走到硬币跟前那一帧 `target` 刚好被清掉，要是跟随
         这时抢进来，人会先朝鼠标跑半步再折回来捡 —— 看着就是「钱都不要了」。
         """
-        pet = self.pet
-        w, _h = pet._win_size()
-        cx = pet.x + w / 2
-        reach = max(w * PICKUP_REACH, 38.0 * pet.ui)
         for dot in self.dots:
-            if dot.in_flight or not self.same_level(dot):
+            if dot.in_flight:
                 continue
-            if abs(dot.x + dot.size / 2 - cx) < reach:
+            if self.in_grab_box(dot):
                 return True
         return False
 
     def check_pickup(self):
-        """走到手边（约 0.55 个身位）才伸手，且一次只捡最近的一件。
+        """落进原版拾取框（hitbox + 42 游戏像素）才伸手，且一次只捡最近的一件。
 
         以前是把范围内所有东西同时启动吸附：掉三个金币会一起飞，
         一次抬手收三件，动作和物品对不上。现在串行 —— 捡完一件
@@ -459,13 +479,12 @@ class LootSystem:
         pet = self.pet
         w, _h = pet._win_size()
         cx = pet.x + w / 2
-        reach = max(w * PICKUP_REACH, 38.0 * pet.ui)
         best, bestd = None, 1e9
         for dot in self.dots:
-            if dot.in_flight or not self.same_level(dot):
+            if dot.in_flight or not self.in_grab_box(dot):
                 continue
             d = abs(dot.x + dot.size / 2 - cx)
-            if d < reach and d < bestd:
+            if d < bestd:
                 best, bestd = dot, d
         if best is not None:
             self.start_pickup(best)
@@ -492,7 +511,7 @@ class LootSystem:
         self.target = dot
         pet.target_x = tx
         pet.dir = 1 if tx > pet.x else -1
-        pet.set_mode("run" if abs(tx - pet.x) > 220 * pet.ui else "walk")
+        pet.set_mode("run" if abs(tx - pet.x) > og.dist(220.0, pet.zoom) else "walk")
         self.next_at = time.time() + 3.0
 
 

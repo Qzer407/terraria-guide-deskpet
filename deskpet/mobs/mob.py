@@ -113,7 +113,7 @@ class Mob:
         现在看不见就自己溜达，等他又回到这条线上再接着追。
         """
         pet = self.pet
-        tol = 60.0 * max(1.0, float(getattr(pet, "ui", 1.0)))
+        tol = og.dist(60.0, getattr(pet, "zoom", pet.k))
         return abs(float(pet.stand_feet()) - self.ground) <= tol
 
     # ---------------- 钩子转发 ---------------- #
@@ -214,18 +214,26 @@ class Mob:
 
     # ---------------- 受击 ---------------- #
     def burst(self, x, y, power=1.0):
-        """原版那种「挨打/碎掉」的碎屑：从命中点往四周溅，受重力。"""
+        """原版 Dust.NewDust 式挨打/落空尘土：初速 = 基准 + rand(-2..2)/轴。
+
+        原版 Dust：每轴随机 ±2.0 px/tick，重力 0.1 px/tick²，水平 0.99/tick 摩擦；
+        全部按游戏单位经 `og.v/acc` 换算，随世界缩放 zoom 一起变。
+        """
         pet = self.pet
+        zoom = getattr(pet, "zoom", pet.k)
         n = int(6 + 9 * power)
         for _ in range(n):
-            ang = random.uniform(0, math.tau)
-            spd = random.uniform(90, 340) * power
-            size = random.uniform(0.8, 1.73) * max(2.25, pet.k)   # 碎屑边长（游戏像素）
-            self.particles.block(x, y, size / 2.0,
-                                 random.choice(self.spec.burst_cols),
-                                 math.cos(ang) * spd,
-                                 math.sin(ang) * spd - 80,
-                                 random.uniform(0.55, 0.95))
+            vx_tick = random.uniform(-og.DUST_JITTER_TICK, og.DUST_JITTER_TICK)
+            vy_tick = -1.0 + random.uniform(-og.DUST_JITTER_TICK, og.DUST_JITTER_TICK)
+            scale = 1.0 + random.randint(-20, 20) * 0.01   # 原版 Dust scale 0.8~1.2
+            r = max(0.5, 2.0 * scale * pet.k)
+            self.particles.block(
+                x, y, r, random.choice(self.spec.burst_cols),
+                og.v(vx_tick, zoom), og.v(vy_tick, zoom),
+                random.uniform(0.55, 0.95),
+                grav=og.acc(og.DUST_GRAVITY, zoom),
+                friction=og.DUST_FRICTION_TICK,
+                stop_vy=40.0 * pet.k)
 
     def on_hit(self, x, y, damage=None):
         """挨了一箭。震退半步、闪白、按防御减伤掉血，血空了就死。

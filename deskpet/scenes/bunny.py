@@ -241,12 +241,14 @@ class Bunny:
             net *= og.CRIT_MULT
         self.hp -= net
         self.flash_until = time.perf_counter() + HIT_FLASH
+        # 命中方向：箭从哪边来（= 方向往哪飞），原版 Dust.NewDust 用 hitDirection 甩烟
+        self._hit_dir = 1 if (self.x + self.w * 0.5) >= x else -1
         sfx.play("hit")
         if self.hp <= 0:
             self._die()
             return
         # 还有血：受惊，朝箭来的反方向蹦，并提前离场
-        self.dir = 1 if (self.x + self.w * 0.5) >= x else -1
+        self.dir = self._hit_dir
         self.phase = "rest"
         self.t_next = time.perf_counter()
         self.deadline = min(self.deadline,
@@ -263,35 +265,50 @@ class Bunny:
         self._puff()
 
     def _puff(self):
-        """死亡特效：白烟 + 肉色碎屑（原版小动物被击杀是「噗」一下散开）。
+        """死亡特效：按原版 NPC ID 299 的 HitEffect 分支。
 
-        粒子跑在战斗层那块画布上（和史莱姆的血点同一套），所以要把屏幕坐标
-        换算成画布坐标。拿不到粒子系统（比如没有战斗场景）就跳过，不报错。
+        原版：10 粒 Dust type=5（SpeedX = 2*hitDirection, SpeedY = -2，叠加
+        Dust.NewDust 每轴 ±2.0 px/tick 抖动；重力 0.1 px/tick²、水平 0.99/tick 摩擦）
+        + 1 块 Gore_433（初速 X ±2.0、Y -1~-3 px/tick，重力 0.2 px/tick²）。
+        全部按游戏单位经 og.v/acc 换算，随世界缩放 zoom 缩放。
         """
         fx = getattr(self, "fx", None)
         stage = getattr(fx, "stage", None)
         if fx is None or stage is None or getattr(stage, "canvas", None) is None:
             return
-        k = max(1.0, self.pet.k)
+        pet = self.pet
+        k = pet.k
+        zoom = getattr(pet, "zoom", k)
+        hit_dir = 1 if getattr(self, "_hit_dir", 1) >= 0 else -1
         cx = self.x + self.w * 0.5 - stage.vl
         cy = self.y + self.h * 0.55 - stage.vt
-        # 白烟：慢、轻、往上飘一点，三四百毫秒散掉
-        for _ in range(int(9 + 3 * min(k, 3.0))):
-            ang = random.uniform(0.0, math.tau)
-            spd = random.uniform(35.0, 120.0)
-            r = random.uniform(0.9, 1.9) * max(2.25, k) * 0.9
-            fx.block(cx, cy, r, random.choice(("#ffffff", "#f3f3f3", "#e9e9e9")),
-                     math.cos(ang) * spd, math.sin(ang) * spd - 26.0,
-                     random.uniform(0.34, 0.60), grav=40.0)
-        # 肉色碎屑：溅得远、掉得快
-        for _ in range(int(5 + 2 * min(k, 3.0))):
-            ang = random.uniform(0.0, math.tau)
-            spd = random.uniform(130.0, 320.0)
-            size = random.uniform(0.8, 1.7) * max(2.25, k)
-            fx.block(cx, cy, size * 0.5,
+        # Dust.NewDust(position, width, height, 5, 2*hitDirection, -2)：位置在兔子 hitbox 内随机
+        for _ in range(og.BUNNY_DEATH_DUST_N):
+            px = self.x + random.uniform(0.0, max(1.0, self.w)) - stage.vl
+            py = self.y + random.uniform(0.0, max(1.0, self.h)) - stage.vt
+            vx_tick = (og.BUNNY_DEATH_DUST_SX_TICK * hit_dir
+                       + random.uniform(-og.DUST_JITTER_TICK, og.DUST_JITTER_TICK))
+            vy_tick = (og.BUNNY_DEATH_DUST_SY_TICK
+                       + random.uniform(-og.DUST_JITTER_TICK, og.DUST_JITTER_TICK))
+            r = random.uniform(1.6, 2.6) * k
+            fx.block(px, py, r, random.choice(("#ffffff", "#f3f3f3", "#e9e9e9")),
+                     og.v(vx_tick, zoom), og.v(vy_tick, zoom),
+                     random.uniform(0.34, 0.60),
+                     grav=og.acc(og.DUST_GRAVITY, zoom),
+                     friction=og.DUST_FRICTION_TICK,
+                     stop_vy=40.0 * k)
+        # Gore.NewGore(position, velocity, 433)：肉块 1 块，原版随机初速 + gore 重力
+        for _ in range(og.BUNNY_GORE_COUNT):
+            vx_tick = random.uniform(-og.GORE_SPAWN_VX_TICK, og.GORE_SPAWN_VX_TICK)
+            vy_tick = -random.uniform(og.GORE_SPAWN_VY_MIN_TICK,
+                                      og.GORE_SPAWN_VY_MAX_TICK)
+            r = max(0.8, random.uniform(2.5, 4.0) * k)
+            fx.block(cx, cy, r,
                      random.choice(("#f7b6bf", "#ea93a0", "#d9737f")),
-                     math.cos(ang) * spd, math.sin(ang) * spd - 96.0,
-                     random.uniform(0.45, 0.80), grav=320.0)
+                     og.v(vx_tick, zoom), og.v(vy_tick, zoom),
+                     random.uniform(0.45, 0.80),
+                     grav=og.acc(og.GORE_GRAVITY, zoom),
+                     stop_vy=40.0 * k)
         fx.flash(cx, cy, max(5.0, self.w * 0.32), life=0.09)
 
     def _drop_and_vanish(self):

@@ -333,6 +333,16 @@ class DeskPet:
         self.gate = action_priority.Gate()
         self.alive = True
         self.revive_at = 0.0
+        # 复活点（原版床 / SpawnX,SpawnY 语义）：上次睡觉的位置（中心 x、脚底 y）。
+        # 没睡过床则为 None，复活时从屏幕正中间生成再掉下来。
+        raw_spawn = state.get("sleep_spawn")
+        self.sleep_spawn = None
+        if isinstance(raw_spawn, dict):
+            try:
+                self.sleep_spawn = {"x": float(raw_spawn["x"]),
+                                    "y": float(raw_spawn["y"])}
+            except (KeyError, TypeError, ValueError):
+                self.sleep_spawn = None
         self.tombstone = None          # 墓碑画布项（死亡期间立在脚下）
         self.death_x = 0.0
         self.death_y = 0.0
@@ -805,7 +815,7 @@ class DeskPet:
         self._die()
 
     def _revive(self):
-        """复活：回满血、显回立绘，站到墓碑旁边几步远，然后把挖墓碑这件事排上。"""
+        """复活：回满血、显回立绘；按原版出生点复活（上次睡觉处，没睡过则屏幕正中掉落）。"""
         self.alive = True
         self.hp = self.max_hp
         # 重生无敌帧：原版非 PvP 3 秒（180 tick），复活后这段时间不再挨怪打。
@@ -820,19 +830,43 @@ class DeskPet:
         stone = self.grave
         if stone is None or not stone.alive():
             stone = self.graveyard.latest_placed()
-        base_x = stone.cx if stone is not None and stone.alive() else self.death_x
-        # 从墓碑旁边回来：给「走过去挖」留出这段路，别直接站在墓碑上
-        w = self._win_size()[0]
-        away = grave_scene.REVIVE_AWAY * self.k
-        vl, _vt, vr, _vb = virtual_screen()
-        mid = (vl + vr) / 2.0
-        # 墓碑在左半边就从右边回来，反之亦然 —— 别把人放到屏幕外面
-        cx_new = base_x + away if base_x < mid else base_x - away
-        cx_new = max(vl + w / 2.0 + 8.0, min(cx_new, vr - w / 2.0 - 8.0))
-        self.x = cx_new - w / 2.0
-        self.y = float(self._stand_y())
+        w, h = self._win_size()
+        vl, vt, vr, vb = virtual_screen()
+        # 复活会重置平台状态；先把旧 perch 清掉，落脚线才按地面 / 目标平台重算
+        self.perch = None
+        self._hop = None
+        self.jz = 0.0
+        self.jv = 0.0
+        self.vy = 0.0
+        spot = getattr(self, "sleep_spawn", None)
+        if isinstance(spot, dict):
+            # 原版床设了出生点：回到上次睡觉处（SpawX/SpawY）。
+            cx = max(vl + w / 2.0 + 8.0,
+                     min(float(spot["x"]), vr - w / 2.0 - 8.0))
+            feet = float(spot["y"])
+            ground_feet = self._ground_y() + h
+            self.x = cx - w / 2.0
+            if feet < ground_feet - 8.0:
+                # 上次睡在窗口 / 任务栏顶：平台还在就吸附回去，平台没了就从床高度掉下来
+                self.y = feet - h
+                self._place()
+                if self.perch_sys.attach_under_feet(feet):
+                    self.set_mode("idle")
+                else:
+                    self.set_mode("fall")
+            else:
+                self.y = float(self._stand_y())
+                self._place()
+                self.set_mode("idle")
+        else:
+            # 没睡过床：屏幕正中间生成，然后受重力掉到落脚线
+            cx = (vl + vr) / 2.0
+            cy = (vt + vb) / 2.0
+            self.x = max(vl + 8.0, min(cx - w / 2.0, vr - w - 8.0))
+            self.y = max(vt + 8.0, cy - h / 2.0)
+            self._place()
+            self.set_mode("fall")
         self._place()
-        self.set_mode("idle")
         if stone is not None and stone.alive():
             self.grave_dig.assign(stone)
 
@@ -918,7 +952,7 @@ class DeskPet:
         """在 (sx, sy) 掉一件掉落物（怪死时由 mobs/abilities.py 调）。"""
         return self.loot_sys.drop(sx, sy, kind)
 
-    def _same_level(self, dot, tol: float = 40.0) -> bool:
+    def _same_level(self, dot, tol=None) -> bool:
         return self.loot_sys.same_level(dot, tol)
 
     def _hand_at(self, frame, iw, ih):
@@ -1087,6 +1121,21 @@ class DeskPet:
         self._refresh_pool_vars()
         return self.pool_vars
 
+    # ---------------- 弹出面板（固定尺寸，只跟系统 DPI，不跟桌宠大小缩放） ---------------- #
+    def _panel_px(self, v: float) -> int:
+        """面板自己的像素尺寸：只乘系统 DPI（self.ui），不乘世界缩放 k。"""
+        if not v:
+            return 0
+        dpi = max(1.0, float(getattr(self, "ui", 1.0)))
+        return max(1, int(round(float(v) * dpi)))
+
+    @staticmethod
+    def _panel_font(pt: int, weight: str | None = None):
+        """面板字体：和右键菜单一样固定字号，不随桌宠大小档位放大。"""
+        if weight:
+            return ("Microsoft YaHei UI", pt, weight)
+        return ("Microsoft YaHei UI", pt)
+
     # ---------------- 「随机生成」的勾选面板 ---------------- #
     def open_spawn_panel(self, x=None, y=None):
         """点菜单里的「随机生成」开出勾选面板。
@@ -1094,12 +1143,13 @@ class DeskPet:
         为什么不做成三级菜单：Tk/Windows 的原生菜单**点一下 checkbutton 就
         unpost**，想多勾只能反复右键 —— 这是菜单控件的行为，没有开关能拦。
         所以这一项改成贴着菜单旁边的小面板：勾选时不动，点面板外面才收，
-        外观照着菜单做（浅灰底、左对齐、紧凑行高）。
+        外观照着菜单做（浅灰底、左对齐、紧凑行高）；面板尺寸固定，不跟
+        桌宠大小系数缩放。
         """
         self._close_spawn_panel()
         self._close_scale_panel()
-        sc = self.scale_api
-        off = sc.px(14)
+        px = self._panel_px
+        off = px(14)
         if x is None or y is None:
             cx, cy = win32.cursor_pos()
             x, y = cx + off, cy + off
@@ -1108,16 +1158,15 @@ class DeskPet:
         win = tk.Toplevel(self.root)
         win.overrideredirect(True)
         win.attributes("-topmost", True)
-        win.configure(bg=MENU_BG, bd=sc.px(1), relief="solid")
+        win.configure(bg=MENU_BG, bd=px(1), relief="solid")
 
-        px = sc.px
         vars_map = self._ensure_pool_vars()
         for i, (kind, label) in enumerate(self.SPAWN_KINDS):
             var = vars_map[kind]
             tk.Checkbutton(win, text=label, variable=var, anchor="w", bg=MENU_BG,
                            activebackground=MENU_HOVER, selectcolor="#ffffff",
                            relief="flat", bd=0, highlightthickness=0,
-                           font=sc.font(10), padx=px(8),
+                           font=self._panel_font(10), padx=px(8),
                            command=lambda k=kind: self.toggle_spawn(k)).pack(
                 fill="x", padx=px(2), pady=(px(6), 0) if i == 0 else 0)
 
@@ -1127,11 +1176,11 @@ class DeskPet:
         bar.pack(fill="x", padx=px(6), pady=(0, px(5)))
         for text, on in (("全选", True), ("全不选", False)):
             tk.Button(bar, text=text, relief="flat", bd=0, bg=MENU_BG,
-                      activebackground=MENU_HOVER, font=sc.font(9),
+                      activebackground=MENU_HOVER, font=self._panel_font(9),
                       padx=px(6), command=lambda v=on: self._all_spawn(v)).pack(side="left")
         # 点面板外面会自动收（见 _watch_spawn_panel），这里再给一个明确的关闭方式
         tk.Button(bar, text="关闭", relief="flat", bd=0, bg=MENU_BG,
-                  activebackground=MENU_HOVER, font=sc.font(9),
+                  activebackground=MENU_HOVER, font=self._panel_font(9),
                   padx=px(6), command=self._close_spawn_panel).pack(side="right")
         win.bind("<Escape>", lambda _e: self._close_spawn_panel())
 
@@ -1147,8 +1196,7 @@ class DeskPet:
         win.geometry("+%d+%d" % (x, y))
         win.update_idletasks()    # 别用 update()：菜单还挂着 grab，泵消息会重入
         self.spawn_panel = win
-        # 全局换档通知：打开中的面板按创建时的 k 排版，档位一变就收起，下次按新档位重建
-        self._spawn_scale_hook = sc.register(lambda _s: self._close_spawn_panel())
+        # 面板尺寸固定（只跟系统 DPI），换档不需要重建/收起面板
         self._panel_t0 = time.time()
         self._panel_job = self.root.after(80, self._watch_spawn_panel)
         return win
@@ -1240,8 +1288,7 @@ class DeskPet:
         self._close_hotkey_panel()
         if self.scale_name != CUSTOM_SCALE:
             actions.set_scale(self, CUSTOM_SCALE)
-        sc = self.scale_api
-        px = sc.px
+        px = self._panel_px
         if x is None or y is None:
             cx, cy = win32.cursor_pos()
             off = px(14)
@@ -1254,13 +1301,13 @@ class DeskPet:
         win.configure(bg=MENU_BG, bd=px(1), relief="solid")
 
         tk.Label(win, text="自定义大小", bg=MENU_BG, anchor="w",
-                 font=sc.font(10)).pack(fill="x", padx=px(10),
-                                            pady=(px(8), px(2)))
+                 font=self._panel_font(10)).pack(fill="x", padx=px(10),
+                                                  pady=(px(8), px(2)))
         row = tk.Frame(win, bg=MENU_BG)
         row.pack(fill="x", padx=px(8), pady=px(2))
         value_var = tk.StringVar(master=win, value="系数 %.2f" % self.scale_custom)
         value_lab = tk.Label(row, textvariable=value_var, bg=MENU_BG,
-                             anchor="center", font=sc.font(12, "bold"),
+                             anchor="center", font=self._panel_font(12, "bold"),
                              width=10)
         value_lab.pack(side="left", fill="x", expand=True, padx=px(4))
 
@@ -1269,11 +1316,13 @@ class DeskPet:
             value_var.set("系数 %.2f" % self.scale_custom)
 
         minus = tk.Button(row, text="－", relief="flat", bd=0, bg=MENU_BG,
-                          activebackground=MENU_HOVER, font=sc.font(12, "bold"),
+                          activebackground=MENU_HOVER,
+                          font=self._panel_font(12, "bold"),
                           padx=px(10), command=lambda: adjust(-CUSTOM_SCALE_STEP))
         minus.pack(side="left")
         plus = tk.Button(row, text="＋", relief="flat", bd=0, bg=MENU_BG,
-                         activebackground=MENU_HOVER, font=sc.font(12, "bold"),
+                         activebackground=MENU_HOVER,
+                         font=self._panel_font(12, "bold"),
                          padx=px(10), command=lambda: adjust(CUSTOM_SCALE_STEP))
         plus.pack(side="right")
 
@@ -1283,9 +1332,10 @@ class DeskPet:
         bar.pack(fill="x", padx=px(6), pady=(0, px(5)))
         tk.Label(bar, text="每步 %.2f · %.1f–%.1f" % (
             CUSTOM_SCALE_STEP, CUSTOM_SCALE_MIN, CUSTOM_SCALE_MAX),
-            bg=MENU_BG, fg="#666", font=sc.font(8)).pack(side="left", padx=px(2))
+            bg=MENU_BG, fg="#666", font=self._panel_font(8)).pack(
+                side="left", padx=px(2))
         tk.Button(bar, text="关闭", relief="flat", bd=0, bg=MENU_BG,
-                  activebackground=MENU_HOVER, font=sc.font(9),
+                  activebackground=MENU_HOVER, font=self._panel_font(9),
                   padx=px(6), command=self._close_scale_panel).pack(side="right")
         win.bind("<Escape>", lambda _e: self._close_scale_panel())
 
@@ -1300,8 +1350,7 @@ class DeskPet:
         win.geometry("+%d+%d" % (x, y))
         win.update_idletasks()
         self.scale_panel = win
-        # 刻意不注册 scale_api 换档通知：调 +/− 本身就会 notify，
-        # 注册了会导致点一下就关面板；点面板外面才收。
+        # 面板尺寸/字体固定（只跟系统 DPI），调整系数时只更新读数；点面板外面才收。
         self._scale_panel_t0 = time.time()
         self._scale_panel_job = self.root.after(80, self._watch_scale_panel)
         return win
@@ -1362,8 +1411,7 @@ class DeskPet:
         self._close_hotkey_panel()
         self._close_spawn_panel()
         self._close_scale_panel()
-        sc = self.scale_api
-        px = sc.px
+        px = self._panel_px
         cx, cy = cursor_pos()
         off = px(14)
         x, y = int(cx + off), int(cy + off)
@@ -1377,14 +1425,14 @@ class DeskPet:
         self._hk_recording = False
 
         tk.Label(win, text="老板键（一键隐藏 / 显示）", bg=MENU_BG, anchor="w",
-                 font=sc.font(9)).pack(fill="x", padx=px(10),
-                                            pady=(px(8), px(2)))
+                 font=self._panel_font(9)).pack(fill="x", padx=px(10),
+                                                 pady=(px(8), px(2)))
         key_lab = tk.Label(win, text=hotkey.pretty(self.hotkey), bg=MENU_BG,
-                           anchor="center", font=sc.font(12, "bold"),
+                           anchor="center", font=self._panel_font(12, "bold"),
                            width=16)
         key_lab.pack(fill="x", padx=px(10), pady=px(2))
         hint = tk.Label(win, text="", bg=MENU_BG, anchor="center",
-                        font=sc.font(8), fg="#666")
+                        font=self._panel_font(8), fg="#666")
         hint.pack(fill="x", padx=px(10))
 
         def start_record():
@@ -1416,7 +1464,7 @@ class DeskPet:
         bar = tk.Frame(win, bg=MENU_BG)
         bar.pack(fill="x", padx=px(6), pady=px(6))
         tk.Button(bar, text="修改", relief="flat", bd=0, bg=MENU_BG,
-                  activebackground=MENU_HOVER, font=sc.font(9),
+                  activebackground=MENU_HOVER, font=self._panel_font(9),
                   padx=px(4), command=start_record).pack(side="left")
 
         def save():
@@ -1425,10 +1473,10 @@ class DeskPet:
             self._close_hotkey_panel()
 
         tk.Button(bar, text="保存", relief="flat", bd=0, bg=MENU_BG,
-                  activebackground=MENU_HOVER, font=sc.font(9),
+                  activebackground=MENU_HOVER, font=self._panel_font(9),
                   padx=px(4), command=save).pack(side="right")
         tk.Button(bar, text="取消", relief="flat", bd=0, bg=MENU_BG,
-                  activebackground=MENU_HOVER, font=sc.font(9),
+                  activebackground=MENU_HOVER, font=self._panel_font(9),
                   padx=px(4), command=self._close_hotkey_panel).pack(
             side="right", padx=px(4))
         win.bind("<Escape>", lambda _e: self._close_hotkey_panel())
@@ -1444,15 +1492,11 @@ class DeskPet:
         win.geometry("+%d+%d" % (x, y))
         win.update_idletasks()
         self.hotkey_panel = win
-        self._hk_scale_hook = sc.register(lambda _s: self._close_hotkey_panel())
+        # 面板尺寸固定（只跟系统 DPI），换档不重建/不强制关闭
 
     def _close_hotkey_panel(self):
         win = getattr(self, "hotkey_panel", None)
         self.hotkey_panel = None
-        hook = getattr(self, "_hk_scale_hook", None)
-        self._hk_scale_hook = None
-        if hook is not None:
-            self.scale_api.unregister(hook)
         if win is not None:
             try:
                 win.destroy()
@@ -1555,6 +1599,7 @@ class DeskPet:
             # 游离菜单面板直接收掉，别留下浮在桌面的小窗
             self._close_spawn_panel()
             self._close_hotkey_panel()
+            self._close_scale_panel()
             # 快照其余顶层窗口的显隐，再统一收起：场景层（怪 / 箭 / 粒子）、
             # 兔子 / 砍树小窗、掉落物小窗都是 root 名下的 Toplevel，光藏主窗口
             # 它们会留在桌面上。
@@ -1698,6 +1743,14 @@ class DeskPet:
     def roll(self):
         self.gate.hold("player", 3.0)
         actions.roll(self)
+
+    def record_sleep_spot(self):
+        """原版把床设成出生点：记录这次睡觉的中心 x 与脚底 y，并持久化。"""
+        w = self._win_size()[0]
+        self.sleep_spawn = {"x": float(self.x + w / 2.0),
+                            "y": float(self.stand_feet())}
+        self.state["sleep_spawn"] = dict(self.sleep_spawn)
+        store.save(self)
 
     def sleep(self, announce=True):
         # 不用占玩家级闸门：睡觉本身就是 idle 的产物，占住反而会把自己后续的

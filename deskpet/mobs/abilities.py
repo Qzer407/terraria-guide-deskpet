@@ -27,6 +27,7 @@ from PIL import Image
 
 from .sprite import sheet
 from .. import scaling
+import deskpet.config as og
 
 
 class Behavior:
@@ -200,7 +201,7 @@ class Ranged(Behavior):
         sp = self.spec
         w = pet._win_size()[0]
         cx = pet.x + w / 2.0
-        reach = self.spec.shot_range * pet.ui
+        reach = og.dist(self.spec.shot_range, getattr(pet, "zoom", pet.k))
         if abs(mob.x - cx) > reach:
             return
         if now < self.next_shot:
@@ -228,8 +229,9 @@ class Drops(Behavior):
                     # 落在**向导脚下那条线**上，不是怪的脚线：史莱姆常常在半空被打死，
                     # 用 mob.feet_y 会把钱挂在离地几十像素的空中，
                     # `_same_level` 判不过去，向导永远不捡，钱就在那儿飘着。
-                    mob.pet.drop_loot(mob.x + random.uniform(-14, 14) * mob.pet.ui,
-                                      mob.pet.stand_feet(), kind)
+                    mob.pet.drop_loot(
+                        mob.x + random.uniform(-14.0, 14.0) * mob.pet.k,
+                        mob.pet.stand_feet(), kind)
                 except Exception:
                     pass
 
@@ -277,30 +279,41 @@ class Gore(Behavior):
         pick = cells[:max(6, min(len(cells), 10))]
 
         pet = mob.pet
+        zoom = getattr(pet, "zoom", pet.k)
         top = mob.feet_y - mob.h
+        # 原版 Gore.NewGore：初速继承尸体速度后加 X ±2.0、Y -1.0~-3.0 px/tick；
+        # 重力 0.2 px/tick²（Gore.Update）。全部按世界缩放 zoom 换算。
         for box, piece in pick:
             w = max(2, int(round(piece.width * mob.k)))
             h = max(2, int(round(piece.height * mob.k)))
             img = piece.resize((w, h), Image.NEAREST)
             px = mob.x - W * mob.k / 2 + (box[0] + cw / 2) * mob.k
             py = top + (box[1] + ch / 2) * mob.k
-            ang = random.uniform(0, math.tau)
-            spd = random.uniform(64, 139) * pet.k
-            mob.particles.image(px - mob.stage.vl, py - mob.stage.vt, img,
-                                ("gore", sp.sprite.path, box, round(mob.k, 3)),
-                                math.cos(ang) * spd,
-                                math.sin(ang) * spd - 53.3 * pet.k,
-                                random.uniform(0.7, 1.2))
+            vx_tick = random.uniform(-og.GORE_SPAWN_VX_TICK, og.GORE_SPAWN_VX_TICK)
+            vy_tick = -random.uniform(og.GORE_SPAWN_VY_MIN_TICK,
+                                      og.GORE_SPAWN_VY_MAX_TICK)
+            mob.particles.image(
+                px - mob.stage.vl, py - mob.stage.vt, img,
+                ("gore", sp.sprite.path, box, round(mob.k, 3)),
+                og.v(vx_tick, zoom), og.v(vy_tick, zoom),
+                random.uniform(0.7, 1.2),
+                grav=og.acc(og.GORE_GRAVITY, zoom),
+                stop_vy=40.0 * pet.k)
         if sp.gore_blood:
+            # 血点按原版 Dust.NewDust：每轴 ±2 px/tick 抖动，重力 0.1，水平 0.99/tick 摩擦。
             for _ in range(10):
                 r = blood_debris_radius(pet)
                 px = mob.x - mob.stage.vl + random.uniform(-2.1, 2.1) * pet.k
                 py = top - mob.stage.vt + random.uniform(6, H * mob.k * 0.8)
-                mob.particles.block(px, py, r,
-                                    random.choice(("#a3232b", "#7d1a20", "#c23a3f")),
-                                    random.uniform(-18.7, 18.7) * pet.k,
-                                    random.uniform(-24.0, -5.3) * pet.k,
-                                    random.uniform(0.5, 1.0))
+                vx_tick = random.uniform(-og.DUST_JITTER_TICK, og.DUST_JITTER_TICK)
+                vy_tick = -1.0 + random.uniform(-og.DUST_JITTER_TICK, og.DUST_JITTER_TICK)
+                mob.particles.block(
+                    px, py, r, random.choice(("#a3232b", "#7d1a20", "#c23a3f")),
+                    og.v(vx_tick, zoom), og.v(vy_tick, zoom),
+                    random.uniform(0.5, 1.0),
+                    grav=og.acc(og.DUST_GRAVITY, zoom),
+                    friction=og.DUST_FRICTION_TICK,
+                    stop_vy=40.0 * pet.k)
 
 
 # 名字 -> 类。加一种行为就在这里加一行，并在 MobSpec.behaviors 里点名

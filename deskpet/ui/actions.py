@@ -178,8 +178,13 @@ def roll(pet):
 
 def sleep(pet, announce=True):
     """睡一觉。以前不设时长、只有点击/拖动才醒，勾着跟随就等于永久罢工；
-    现在给个自然醒的窗口，被怪刷出来还会提前叫醒（见 scenes 里的 start）。"""
+    现在给个自然醒的窗口，被怪刷出来还会提前叫醒（见 scenes 里的 start）。
+    原版床会同时设出生点：这里记下这次睡觉的位置当复活点。"""
     pet.set_mode("sleep", random.uniform(SLEEP_TIME[0], SLEEP_TIME[1]))
+    try:
+        pet.record_sleep_spot()
+    except Exception:
+        pass
 
 
 def wake(pet, reason=""):

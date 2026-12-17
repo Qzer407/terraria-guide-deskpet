@@ -92,6 +92,10 @@ def main():
     # ---------- 4. 自定义面板：+ / − 点完不退出 ----------
     panel = p.open_scale_panel(400, 300)
     panel.update_idletasks()
+    panel_size0 = (panel.winfo_reqwidth(), panel.winfo_reqheight())
+    title0 = next(w for w in _walk(panel) if w.winfo_class() == "Label"
+                  and w.cget("text") == "自定义大小")
+    title_font0 = title0.cget("font")
     check_true("打开自定义面板会进入「自定义」档",
                p.scale_name == "自定义" and p.size_var.get() == "自定义")
     check_true("首次自定义系数从当前小档 1.0 起步",
@@ -124,6 +128,14 @@ def main():
                panel.winfo_exists() and p.scale_panel is panel)
     check_true("面板读数刷新为 1.10", _value_label() == "系数 1.10",
                _value_label())
+    panel.update_idletasks()
+    check_true("自定义面板自身不随系数缩放",
+               (panel.winfo_reqwidth(), panel.winfo_reqheight()) == panel_size0
+               and title0.cget("font") == title_font0,
+               "初始 %s → 调大后 %s %s" % (
+                   panel_size0,
+                   (panel.winfo_reqwidth(), panel.winfo_reqheight()),
+                   title0.cget("font")))
     check_true("全局缩放接口 factor 同步自定义系数",
                abs(scaling.of(p).factor - 1.1) < 1e-9,
                "%.3f" % scaling.of(p).factor)

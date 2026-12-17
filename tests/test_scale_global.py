@@ -200,29 +200,27 @@ def main():
                blood_ratio > 3.5,
                "avg %.2f -> %.2f (x%.2f)" % (blood_small, blood_big, blood_ratio))
 
-    check_true("老板键面板尺寸/字体跟随档位",
-               hk_big[0] > hk_small[0] * 3.5
-               and hk_big[1] > hk_small[1] * 3.0
-               and hk_big[2] >= int(hk_small[2] * 4.0),
-               "%s -> %s" % (hk_small, hk_big))
-    check_true("随机生成面板尺寸跟随档位",
-               spawn_big[0] > spawn_small[0] * 3.5
-               and spawn_big[1] > spawn_small[1] * 3.0,
-               "%s -> %s" % (spawn_small, spawn_big))
+    check_true("老板键面板尺寸/字体固定，不跟大小档位变化",
+               hk_big == hk_small,
+               "小 %s / 大 %s" % (hk_small, hk_big))
+    check_true("随机生成面板尺寸固定，不跟大小档位变化",
+               spawn_big == spawn_small,
+               "小 %s / 大 %s" % (spawn_small, spawn_big))
 
-    # 换档广播：已打开的老板键面板经全局接口通知自动收起
+    # 弹出面板尺寸固定（只跟系统 DPI）：换档既不收面板，也不改面板尺寸/字体
     p.popup_hotkey_panel()
     win = p.hotkey_panel
     check_true("老板键面板已打开", p.hotkey_panel is win)
     actions.set_scale(p, "中")
-    check_true("换档通知会收起旧缩放面板", p.hotkey_panel is None)
-    p.popup_hotkey_panel()
-    mid_w = p.hotkey_panel.winfo_reqwidth()
+    check_true("换档不收起已打开的老板键面板", p.hotkey_panel is win)
+    win.update_idletasks()
+    first = win.winfo_children()[0]
+    mid_font = int(tkfont.Font(root=p.root, font=first.cget("font")).cget("size"))
+    mid_m = (win.winfo_reqwidth(), win.winfo_reqheight(), mid_font)
     p._close_hotkey_panel()
-    check_true("重新打开按新档位排版",
-               hk_small[0] < mid_w < hk_big[0],
-               "小 %d / 中 %d / 大 %d" % (
-                   hk_small[0], mid_w, hk_big[0]))
+    check_true("重新打开仍按固定尺寸排版",
+               mid_m == hk_small,
+               "小 %s / 中 %s / 大 %s" % (hk_small, mid_m, hk_big))
 
     close(p)
     return finish()

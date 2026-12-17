@@ -13,6 +13,7 @@ sys.path.insert(0, ROOT)
 
 import main  # noqa: E402
 from deskpet import app as petapp  # noqa: E402
+from deskpet import config as og  # noqa: E402
 from deskpet import input_hook  # noqa: E402
 
 
@@ -22,17 +23,18 @@ def main_():
     pump(p, 0.3)
     w = p._win_size()[0]
     cx = p.x + w / 2
-    reach = max(w * petapp.PICKUP_REACH, 38.0 * p.ui)
-    info("窗口", "%d px，吸附半径 %.1f px（%.2f 身位）" % (w, reach, reach / w))
+    # 原版拾取框：玩家 hitbox 半宽 10 + defaultItemGrabRange 42 = 52 游戏 px，乘世界缩放
+    reach = (og.PLAYER_HITBOX_W / 2.0 + og.ITEM_GRAB_RANGE) * p.k
+    info("窗口", "%d px，吸附半宽 %.1f px（%.2f 身位）" % (w, reach, reach / w))
 
     # 别让它自己走过去捡，这里只测「什么时候吸」
     p.next_loot_at = time.time() + 1e9
 
-    # --- 远处（2.6 个身位）不该吸 ---
-    far = p.drop_loot(cx + 200, p.ground, "coin")
+    # --- 远处（3 倍拾取半宽）不该吸 ---
+    far = p.drop_loot(cx + reach * 3.0, p.ground, "coin")
     pump(p, 0.6)
     check_true("远处不吸", not getattr(far, "in_flight", False),
-               "距离 %.0f px，上限 %.0f" % (200, reach))
+               "距离 %.0f px，上限 %.0f" % (reach * 3.0, reach))
     check_true("远处也没消失", far in p.loot)
 
     # --- 挪进吸附半径就该吸 ---

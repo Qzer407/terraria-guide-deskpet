@@ -164,8 +164,8 @@ class NymphEvent:
 
         cx = pet.x + w / 2.0
         side = random.choice((-1, 1))
-        self.x = cx + side * random.uniform(420, 700) * pet.ui
-        pad = 40 * pet.ui
+        self.x = cx + side * og.dist(random.uniform(420.0, 700.0), pet.zoom)
+        pad = og.dist(40.0, pet.zoom)
         self.x = max(lo + pad, min(self.x, hi - pad))
         self.dir = 1 if self.x < cx else -1
 
@@ -282,7 +282,8 @@ class NymphEvent:
         near = gap < self._girl_trigger()
         # 「同一条线」才算过来看她：站平台上时，人也在这块平台上（stand_feet 对齐）
         same_line = (pet.perch is None
-                     or abs(pet.stand_feet() - self.ground) < 60 * pet.ui)
+                     or abs(pet.stand_feet() - self.ground)
+                     < og.dist(60.0, pet.zoom))
         on_ground = (pet.mode in ("idle", "walk", "run", "land", "attack", "pet")
                      and same_line)
         # 原版变身三条件任一：
@@ -348,7 +349,7 @@ class NymphEvent:
         # **离场时不夹**：以前这里每帧都把 x 夹回平台范围，向导一死、她往边外走
         # 一步就被拽回来，于是永远走不出屏幕 —— 这条就是「怪不出去」的直接原因。
         if not getattr(mob, "leaving", False):
-            pad = 30 * pet.ui
+            pad = og.dist(30.0, pet.zoom)
             lo, hi = (self.bounds if self.bounds else
                       (self.stage.vl, self.stage.vl + self.stage.vw))
             if hi - lo > pad * 2:

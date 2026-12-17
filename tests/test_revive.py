@@ -39,8 +39,9 @@ def main():
     check_true("死亡后事件收场 active=False", not p.event.active,
                "state=%s" % p.event.state)
 
-    # 复活后应能重新刷出
+    # 复活后应能重新刷出；新复活规则是屏幕正中掉落/睡觉点落地，先等落地
     p._revive()
+    pump(p, 1.6)
     ok2 = p.event.start()
     check_true("复活后重新刷出迷失女孩", ok2 and p.event.active,
                "active=%s state=%s" % (p.event.active, p.event.state))

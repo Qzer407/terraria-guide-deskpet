@@ -70,7 +70,7 @@ class MobSpec:
 
     # 远程（behaviors 里挂了 "ranged" 才生效）
     shot_gap: float = 2.0             # 几秒一发
-    shot_range: float = 420.0         # 多近才开始射（**屏幕像素**，乘 ui；这是玩法射程，不跟世界缩放走）
+    shot_range: float = 420.0         # 多近才开始射（游戏像素，乘世界缩放 zoom）
     shot_dy: float = 0.0              # 从身体多高处射出（相对脚底往上，0 = aim_dy）
 
     # 死亡
