@@ -408,7 +408,11 @@ class ChopTree:
 
         el = t - self.t0
         if self.phase == "chop":
-            total = CHOPS * SWING
+            # Well Fed：原版 meleeSpeed +5% → 挥斧周期 ÷1.05（Player.cs L12619）
+            mods = pet.buffs.stats() if getattr(pet, "buffs", None) else {}
+            swing = SWING / (1.0 + mods.get("melee_speed", 0.0))
+            hit_at = HIT_AT * swing / SWING
+            total = CHOPS * swing
             if el >= total:
                 # 砍断：原版是树当场消失 + 一蓬木屑尘，没有倒下、也没有碎块
                 self.phase = "burst"
@@ -417,9 +421,9 @@ class ChopTree:
                 pet.set_mode("chop")          # 收势继续定格，人别在木屑飘时走开
                 return
             # 每一斧子的命中时刻
-            done = int(el // SWING)
-            into = el - done * SWING
-            if into >= HIT_AT and self.hits <= done:
+            done = int(el // swing)
+            into = el - done * swing
+            if into >= hit_at and self.hits <= done:
                 self.hits = done + 1
                 self.dmg = self.hits
                 # 树上叠一层裂纹：每砍一斧都换一张「受伤」的树

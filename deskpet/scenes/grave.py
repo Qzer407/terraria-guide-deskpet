@@ -714,10 +714,12 @@ class Tombstone:
             if not self._ensure_tip():
                 return
             self._sync_tip_image()
+            first_show = not self._tip_shown
             self._tip_shown = True
             self._tip_mx, self._tip_my = mx, my
             try:
-                self._tip.update_idletasks()
+                if first_show:
+                    self._tip.update_idletasks()
                 tw, th = self._tip_size
                 vl, vt, vr, vb = virtual_screen()
                 # 原版 1x：文字原点 = 鼠标 + (24,18)，框左上 = 鼠标 + (14,13)。
@@ -727,19 +729,25 @@ class Tombstone:
                 y = int(round(my + sc.pxf(13)))
                 x = max(vl + edge, min(x, vr - tw - edge))
                 y = max(vt + edge, min(y, vb - th - edge))
-                self._tip.geometry("%dx%d+%d+%d" % (tw, th, x, y))
-                self._tip.deiconify()
-                try:
-                    self._tip.attributes(
-                        "-topmost",
-                        bool(int(self.pet.root.attributes("-topmost") or 0)))
-                except Exception:
-                    pass
-                self._tip.lift()
+                geom = "%dx%d+%d+%d" % (tw, th, x, y)
+                if geom != getattr(self, "_tip_geom", None):
+                    self._tip.geometry(geom)
+                    self._tip_geom = geom
+                top = bool(int(self.pet.root.attributes("-topmost") or 0))
+                # 只在首次显示 / topmost 变化时改 Z 序；悬停移动时仅挪位置，
+                # 避免每帧 lift 造成闪烁和同屏窗口层级抖动。
+                if first_show or self._tip.state() == "withdrawn":
+                    self._tip.deiconify()
+                if first_show or getattr(self, "_tip_top", None) != top:
+                    self._tip.attributes("-topmost", top)
+                    self._tip.lift()
+                    self._tip_top = top
             except Exception:
                 pass
         elif self._tip_shown and self._tip is not None:
             self._tip_shown = False
+            self._tip_top = None
+            self._tip_geom = None
             try:
                 self._tip.withdraw()
             except Exception:

@@ -42,6 +42,7 @@ THROTTLE = {
     "hurt": 0.18,
     "jump": 0.15,
     "splash": 0.12,
+    "eat": 0.12,
     "voice_hurt": 0.08,
     "voice_death": 0.5,
 }

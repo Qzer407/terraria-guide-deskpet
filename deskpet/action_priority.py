@@ -9,7 +9,7 @@ from deskpet import timebase
 | 0 player | 玩家选择的动作 | 菜单点的砍树 / 钓鱼 / 挖矿 / 摸头 / 投喂 / 散步 / 跳跃 / 上窗 / 睡觉 |
 | 1 combat | 和怪物相关的 AI | 射箭、走位、被扑退、清场 |
 | 2 grave  | 挖掘墓碑 | 复活后走过去、连挥三镐 |
-| 3 pickup | 拾取 | 捡钱、捡掉落物、走过去捡 |
+| 3 loot_walk | 走向掉落物 | 捡钱、捡掉落物、走过去捡（实际抓取走原版 GrabItems） |
 | 4 idle   | AI 自发（兜底） | 发呆、瞎逛、上窗、犯困 |
 
 实现用「租约」而不是锁：谁在动就 `hold` 一小会儿（默认 0.4 秒，每帧续期），
@@ -24,13 +24,13 @@ from deskpet import timebase
 """
 import time
 
-PLAYER, COMBAT, GRAVE, PICKUP, IDLE = 0, 1, 2, 3, 4
+PLAYER, COMBAT, GRAVE, LOOT_WALK, IDLE = 0, 1, 2, 3, 4
 
 RANK = {"player": PLAYER, "combat": COMBAT, "grave": GRAVE,
-        "pickup": PICKUP, "idle": IDLE}
+        "loot_walk": LOOT_WALK, "idle": IDLE}
 
 LABEL = {PLAYER: "玩家动作", COMBAT: "打怪", GRAVE: "挖墓碑",
-         PICKUP: "拾取", IDLE: "自发动作"}
+         LOOT_WALK: "走向掉落物", IDLE: "自发动作"}
 
 
 class Gate:

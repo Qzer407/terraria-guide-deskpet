@@ -36,6 +36,7 @@ from functools import lru_cache
 from PIL import Image, ImageDraw, ImageFont
 
 from deskpet import paths, visibility
+from deskpet import inventory as inv_mod
 from deskpet.ui import terraria_theme as theme
 from deskpet.ui.terraria_dialogs import _clamp_center
 
@@ -301,12 +302,14 @@ def _draw_items_into(base, rects, entries, scale, ui, text_entries, drawn,
         drawn.append(info)
 
 
-def compose_inventory(ui, items=None, coin_items=None, ammo_items=None):
+def compose_inventory(ui, items=None, coin_items=None, ammo_items=None,
+                      trash_item=None):
     """按原版主背包合成底图（不含底部状态条/关闭按钮）。
 
     items: 主背包 10×5 的物品 `[(贴图路径, 数量), ...]`；数量 <= 0 的槽位留空，
     数量为 1 不显示堆叠数字（同原版 ItemSlot.Draw）。
     coin_items / ammo_items: 4 个钱币/弹药槽的 `[(贴图路径, 数量), ...]`。
+    trash_item: 垃圾桶槽内的物品 `(贴图路径, 数量)` 或 None。
     """
     dpi = max(1.0, float(ui or 1.0))
     sc = lambda v: theme.sc(dpi, v)
@@ -451,6 +454,10 @@ def compose_inventory(ui, items=None, coin_items=None, ammo_items=None):
     ammo_drawn = []
     _draw_items_into(img, ammo_rects, ammo_items, COIN_SCALE, dpi,
                      text_entries, ammo_drawn, texts, coin_px)
+    trash_drawn = []
+    if trash_item:
+        _draw_items_into(img, [trash], [trash_item], INVENTORY_SCALE, dpi,
+                         text_entries, trash_drawn, texts, slot_px)
 
     _draw_texts(img, text_entries)
 
@@ -464,6 +471,7 @@ def compose_inventory(ui, items=None, coin_items=None, ammo_items=None):
         "items": main_drawn,
         "coin_items": coin_drawn,
         "ammo_items": ammo_drawn,
+        "trash_items": trash_drawn,
         "texts": texts,
         "W": W,
         "H": H,
@@ -479,7 +487,7 @@ def theme_path(name):
     return os.path.join(paths.UI_DIR, name)
 
 
-def _draw_footer(img, ui, stats, footer, hover):
+def _draw_footer(img, ui, stats, footer, hover, notice=""):
     """在背包下方绘制状态摘要 + 统一 60×28 关闭按钮。"""
     dpi = max(1.0, float(ui or 1.0))
     sc = lambda v: theme.sc(dpi, v)
@@ -491,7 +499,8 @@ def _draw_footer(img, ui, stats, footer, hover):
     btn = theme.button_bg(btn_w, btn_h, hover, dpi)
     _paste(img, btn, btn_x, btn_y)
 
-    info = "  ·  ".join([p for p in (str(stats or ""), str(footer or "")) if p])
+    info = "  ·  ".join([p for p in (str(stats or ""), str(footer or ""),
+                                   str(notice or "")) if p])
     # Droid Sans Fallback 缺 U+00B7 中点（会变豆腐块），用同字体的「・」代替
     info = info.replace("·", "・")
     cjk_font = _font(paths.FONT_MOUSE_TEXT, 14.0 * PT_TO_PX * dpi)
@@ -514,26 +523,63 @@ def _draw_footer(img, ui, stats, footer, hover):
     return (btn_x, btn_y, btn_w, btn_h)
 
 
+def _inventory_entries(inv):
+    """背包模型 → compose_inventory 需要的贴图条目；空槽返回 None 占位。"""
+    def entry(slot):
+        if not slot:
+            return None
+        d = inv_mod.ITEMS.get(slot.get("id"))
+        if d is None:
+            return None
+        return (d.texture, int(slot.get("count", 0)))
+
+    main = [entry(s) for s in inv.main[:inv_mod.MAIN_SIZE]]
+    main.extend([None] * (inv_mod.MAIN_SIZE - len(main)))
+    coins = [entry(s) for s in inv.coins[:inv_mod.COIN_SIZE]]
+    coins.extend([None] * (inv_mod.COIN_SIZE - len(coins)))
+    ammo = [entry(s) for s in inv.ammo[:inv_mod.AMMO_SIZE]]
+    ammo.extend([None] * (inv_mod.AMMO_SIZE - len(ammo)))
+    return main, coins, ammo, entry(inv.trash)
+
+
+def _make_tooltip(text, ui):
+    """原版鼠标悬停物品名样式：深蓝底 + MouseText 白字 + 黑描边。"""
+    dpi = max(1.0, float(ui or 1.0))
+    font = _font(paths.FONT_MOUSE_TEXT, 13.0 * PT_TO_PX * dpi)
+    tw = int(round(font.getlength(str(text))))
+    th = _line_h(font)
+    pad_x, pad_y = max(6, int(round(8 * dpi))), max(3, int(round(4 * dpi)))
+    w, h = tw + pad_x * 2, th + pad_y * 2
+    im = Image.new("RGBA", (w, h), (25, 27, 77, 245))
+    d = ImageDraw.Draw(im)
+    d.rectangle((0, 0, w - 1, h - 1), outline=(36, 42, 110, 255))
+    spread = max(1.0, dpi)
+    for dx, dy in ((-spread, 0), (spread, 0), (0, -spread), (0, spread)):
+        d.text((pad_x + dx, pad_y + dy), str(text), font=font,
+               fill=(0, 0, 0, 220))
+    d.text((pad_x, pad_y), str(text), font=font, fill=(245, 245, 245, 255))
+    return im
+
+
 def show_inventory(pet=None, items=None, coin_items=None, ammo_items=None,
-                   stats="", footer="", *, root=None):
-    """打开原版主背包样式窗口；返回 Toplevel。"""
+                   stats="", footer="", *, root=None, inventory=None,
+                   on_change=None):
+    """打开可交互的原版主背包窗口；返回 Toplevel。
+
+    inventory=None 时保持旧的只读展示模式（items/coin_items/ammo_items 直接画）。
+    传入 Inventory 后：左键选中再点另一格交换；右键/Shift+左键进垃圾桶；
+    整理/快速堆叠按钮直接改背包；关闭时清空垃圾桶并自动存档。
+    """
     if root is None:
         root = getattr(pet, "root", None)
     if root is None:
         root = tk.Tk()
     ui = max(1.0, float(getattr(pet, "ui", 1.0) or 1.0)) if pet is not None else 1.0
+    inv = inventory
+    if inv is None and pet is not None and items is None:
+        inv = getattr(pet, "inventory", None)
 
-    geom = compose_inventory(ui, items=items, coin_items=coin_items,
-                             ammo_items=ammo_items)
-    base = geom["image"]
-    W, H = base.size
-
-    img_normal = base.copy()
-    btn_rect = _draw_footer(img_normal, ui, stats, footer, False)
-    img_hover = base.copy()
-    _draw_footer(img_hover, ui, stats, footer, True)
-    btn_x, btn_y, btn_w, btn_h = btn_rect
-
+    W, H = theme.sc(ui, WIN_W), theme.sc(ui, WIN_H)
     x, y = _clamp_center(root, W, H, pet)
 
     win = tk.Toplevel(root)
@@ -553,26 +599,176 @@ def show_inventory(pet=None, items=None, coin_items=None, ammo_items=None,
                        highlightthickness=0, bd=0)
     canvas.pack(fill="both", expand=True)
 
-    state = {"hover": False, "closed": False, "photo": None,
-             "registered": False, "normal": img_normal, "hover_img": img_hover}
+    state = {
+        "hover": False, "closed": False, "photo": None,
+        "registered": False, "normal": None, "hover_img": None,
+        "selected": None, "hover_ref": None, "hover_btn": None,
+        "notice": "", "mouse": (0, 0), "tip_photo": None,
+        "slot_rects": [], "btn_rect": (0, 0, 0, 0), "geom": None,
+        "in_local": False, "listener": None,
+    }
+
+    api = getattr(pet, "boss_api", None)
+
+    def rebuild():
+        if inv is not None:
+            m_items, c_items, a_items, t_item = _inventory_entries(inv)
+        else:
+            m_items, c_items, a_items, t_item = items, coin_items, ammo_items, None
+        geom = compose_inventory(ui, m_items, c_items, a_items,
+                                 trash_item=t_item)
+        state["geom"] = geom
+        base = geom["image"]
+        normal = base.copy()
+        btn_rect = _draw_footer(normal, ui, stats, footer, False,
+                                state["notice"])
+        hover_img = base.copy()
+        _draw_footer(hover_img, ui, stats, footer, True, state["notice"])
+        state["normal"] = normal
+        state["hover_img"] = hover_img
+        state["btn_rect"] = btn_rect
+        slots = []
+        for i, (rx, ry, rw, rh) in enumerate(geom["rects"]):
+            slots.append(((rx, ry, rx + rw, ry + rh), ("main", i)))
+        for i, (rx, ry, rw, rh) in enumerate(geom["coin_rects"]):
+            slots.append(((rx, ry, rx + rw, ry + rh), ("coin", i)))
+        for i, (rx, ry, rw, rh) in enumerate(geom["ammo_rects"]):
+            slots.append(((rx, ry, rx + rw, ry + rh), ("ammo", i)))
+        tx, ty, tw_, th_ = geom["trash_rect"]
+        slots.append(((tx, ty, tx + tw_, ty + th_), ("trash", 0)))
+        state["slot_rects"] = slots
+        win._inventory_texts = list(geom["texts"]) + [
+            str(stats or ""), str(footer or ""), str(state["notice"] or ""),
+            "关闭"]
+        win._inventory_state = state
+
+    def hit_slot(mx, my):
+        for (x0, y0, x1, y1), ref in state["slot_rects"]:
+            if x0 <= mx < x1 and y0 <= my < y1:
+                return ref
+        return None
+
+    def hit_button(mx, my):
+        bx, by, bw, bh = state["btn_rect"]
+        if bx <= mx < bx + bw and by <= my < by + bh:
+            return "close"
+        geom = state["geom"]
+        if geom is not None:
+            for key in ("quickstack", "sort", "bestiary", "emotes"):
+                rx, ry, rw, rh = geom["small_buttons"][key]
+                if rx <= mx < rx + rw and ry <= my < ry + rh:
+                    return key
+        return None
+
+    def _slot_rect(ref):
+        for rect, r in state["slot_rects"]:
+            if r == ref:
+                return rect
+        return None
+
+    def _tip_text(mx, my):
+        ref = hit_slot(mx, my)
+        if ref is not None:
+            slot = inv.get_slot(ref) if inv is not None else None
+            if slot:
+                d = inv_mod.ITEMS.get(slot.get("id"))
+                if d:
+                    return d.name
+            if ref[0] == "trash":
+                return "垃圾桶"
+            return ""
+        btn = hit_button(mx, my)
+        return {
+            "close": "关闭",
+            "quickstack": "快速堆叠",
+            "sort": "整理",
+            "bestiary": "怪物图鉴",
+            "emotes": "表情",
+        }.get(btn, "")
 
     def redraw():
-        if state["closed"]:
+        if state["closed"] or state["normal"] is None:
             return
         img = state["hover_img"] if state["hover"] else state["normal"]
         state["photo"] = theme.photo(win, img)
         try:
             canvas.delete("all")
             canvas.create_image(0, 0, anchor="nw", image=state["photo"])
+            # 选中槽位：原版亮色描边
+            sel = state["selected"]
+            if sel is not None and inv is not None:
+                rect = _slot_rect(sel)
+                if rect:
+                    x0, y0, x1, y1 = rect
+                    canvas.create_rectangle(
+                        x0 + 1, y0 + 1, x1 - 1, y1 - 1,
+                        outline="#ffffff", width=max(2, int(round(2 * ui))))
+            # 悬停按钮描边（关闭按钮仍走原版 hover 底图）
+            hb = state["hover_btn"]
+            if hb and hb != "close" and state["geom"] is not None:
+                rect = state["geom"]["small_buttons"].get(hb)
+                if rect:
+                    rx, ry, rw, rh = rect
+                    canvas.create_rectangle(
+                        rx, ry, rx + rw - 1, ry + rh - 1,
+                        outline="#ffffff", width=max(1, int(round(1 * ui))))
+            # 悬停提示：物品名 / 按钮名
+            mx, my = state["mouse"]
+            tip = _tip_text(mx, my)
+            if tip:
+                tip_img = _make_tooltip(tip, ui)
+                state["tip_photo"] = theme.photo(win, tip_img)
+                tx = mx + int(round(14 * ui))
+                ty = my + int(round(16 * ui))
+                if tx + tip_img.width > W:
+                    tx = mx - tip_img.width - int(round(8 * ui))
+                if ty + tip_img.height > H:
+                    ty = my - tip_img.height - int(round(8 * ui))
+                tx = max(0, min(tx, W - tip_img.width))
+                ty = max(0, min(ty, H - tip_img.height))
+                canvas.create_image(tx, ty, anchor="nw",
+                                    image=state["tip_photo"])
         except Exception:
             return
 
-    api = getattr(pet, "boss_api", None)
+    def _safe_save():
+        if pet is None:
+            return
+        fn = getattr(pet, "save", None)
+        if callable(fn):
+            try:
+                fn()
+            except Exception:
+                pass
+
+    def refresh():
+        rebuild()
+        redraw()
+        if callable(on_change):
+            try:
+                on_change()
+            except Exception:
+                pass
+
+    def _on_inv_change():
+        if state["closed"] or state["in_local"]:
+            return
+        refresh()
 
     def close(_event=None):
         if state["closed"]:
             return
         state["closed"] = True
+        if inv is not None:
+            try:
+                inv.remove_listener(_on_inv_change)
+            except Exception:
+                pass
+            # 原版关闭背包会销毁垃圾桶里的物品
+            old = inv.clear_trash()
+            if old is not None:
+                _safe_save()
+        _safe_save()
         if api is not None and state["registered"]:
             try:
                 api.unregister_window(win)
@@ -588,29 +784,135 @@ def show_inventory(pet=None, items=None, coin_items=None, ammo_items=None,
             pass
 
     def on_motion(e):
-        over = btn_x <= e.x <= btn_x + btn_w and btn_y <= e.y <= btn_y + btn_h
-        if over != state["hover"]:
-            state["hover"] = over
-            redraw()
-
-    def on_click(e):
-        if btn_x <= e.x <= btn_x + btn_w and btn_y <= e.y <= btn_y + btn_h:
-            close()
+        state["mouse"] = (e.x, e.y)
+        bx, by, bw, bh = state["btn_rect"]
+        over = bx <= e.x <= bx + bw and by <= e.y <= by + bh
+        state["hover"] = over
+        state["hover_ref"] = hit_slot(e.x, e.y)
+        state["hover_btn"] = hit_button(e.x, e.y)
+        redraw()
 
     def on_leave(_e):
-        if state["hover"]:
-            state["hover"] = False
-            redraw()
+        state["hover"] = False
+        state["hover_ref"] = None
+        state["hover_btn"] = None
+        state["tip_photo"] = None
+        redraw()
+
+    def _do_trash(ref):
+        state["in_local"] = True
+        try:
+            ok = inv.move_to_trash(ref)
+            state["notice"] = "已放入垃圾桶" if ok else ""
+        finally:
+            state["in_local"] = False
+        if ok:
+            state["selected"] = None
+            refresh()
+            _safe_save()
+
+    def on_click(e):
+        mx, my = e.x, e.y
+        state["mouse"] = (mx, my)
+        btn = hit_button(mx, my)
+        if btn is not None:
+            if btn == "close":
+                close()
+                return
+            if inv is None:
+                return
+            state["in_local"] = True
+            try:
+                if btn == "sort":
+                    changed = inv.sort()
+                    state["notice"] = "已整理" if changed else "已经是整理好的"
+                elif btn == "quickstack":
+                    n = inv.quick_stack()
+                    state["notice"] = ("合并了 %d 件堆叠" % n if n
+                                       else "没有可合并的堆叠")
+                elif btn == "bestiary":
+                    book = getattr(pet, "bestiary", None)
+                    if book is None:
+                        state["notice"] = "怪物图鉴：还没有记录"
+                    else:
+                        state["notice"] = "怪物图鉴（%d 种）：%s" % (
+                            book.discovered(), book.summary())
+                elif btn == "emotes":
+                    state["notice"] = "表情：桌宠尚未开放"
+            finally:
+                state["in_local"] = False
+            refresh()
+            _safe_save()
+            return
+        ref = hit_slot(mx, my)
+        if ref is None or inv is None:
+            return
+        # Shift+左键：原版快速移到垃圾桶
+        if getattr(e, "state", 0) & 0x0001:
+            _do_trash(ref)
+            return
+        sel = state["selected"]
+        if sel is None:
+            if inv.get_slot(ref) is not None:
+                state["selected"] = ref
+                state["notice"] = ""
+                refresh()
+            return
+        if sel == ref:
+            state["selected"] = None
+            state["notice"] = ""
+            refresh()
+            return
+        state["in_local"] = True
+        try:
+            ok = inv.swap(sel, ref)
+            if ok:
+                state["selected"] = None
+                state["notice"] = ""
+            else:
+                state["notice"] = "这个槽位不能放该物品"
+        finally:
+            state["in_local"] = False
+        refresh()
+        if ok:
+            _safe_save()
+
+    def on_right_click(e):
+        if inv is None:
+            return
+        ref = hit_slot(e.x, e.y)
+        if ref is not None and ref[0] != "trash":
+            state["mouse"] = (e.x, e.y)
+            _do_trash(ref)
+
+    def on_destroy(evt):
+        if evt.widget is win and not state["closed"]:
+            state["closed"] = True
+            if inv is not None:
+                inv.remove_listener(_on_inv_change)
 
     canvas.bind("<Motion>", on_motion)
     canvas.bind("<Leave>", on_leave)
     canvas.bind("<Button-1>", on_click)
+    canvas.bind("<Button-3>", on_right_click)
     win.bind("<Escape>", close)
     win.bind("<Return>", close)
     win.bind("<space>", close)
+    win.bind("<Destroy>", on_destroy)
 
-    win._inventory_texts = list(geom["texts"]) + [str(stats or ""),
-                                                 str(footer or ""), "关闭"]
+    win._inventory_api = {
+        "click": on_click,
+        "right_click": on_right_click,
+        "motion": on_motion,
+        "close": close,
+        "state": state,
+    }
+
+    if inv is not None:
+        state["listener"] = _on_inv_change
+        inv.add_listener(_on_inv_change)
+
+    rebuild()
 
     redraw()
     win.update_idletasks()

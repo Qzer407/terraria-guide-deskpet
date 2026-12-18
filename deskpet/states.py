@@ -105,9 +105,9 @@ def state_idle(pet, t, dt, ground_y):
     # 不然勾着跟随就永远不收钱，看着像捡东西又坏了。
     if (pet.loot and not pet.dragging and not fighting
             and not pet.takeover
-            and (gate is None or gate.allows("pickup"))):
+            and (gate is None or gate.allows("loot_walk"))):
         if gate is not None:
-            gate.hold("pickup", 0.8)
+            gate.hold("loot_walk", 0.8)
         pet.loot_sys.go()
     # 隔一阵子跳到前台窗口的标题栏上站一会儿（AUTO_PERCH 关着就只剩菜单手动触发）
     elif (not busy and AUTO_PERCH and timebase.now() > pet.next_perch
@@ -206,6 +206,18 @@ def state_timed(pet, t, dt, ground_y):
     """带播放窗口的一次性动作：睡 / 吃 / 摸头 / 换色 / 打滚 / 蜷缩 / 射箭。"""
     m = pet.mode
     if m == "eat":
+        # 原版 ItemCheck_EmitFoodParticles：动画期间每 tick 50% 喷 Dust 284。
+        # state_timed 按 GUI 帧间隔跑，这里按已过 tick 补齐每个 tick 的判定，
+        # 保证 30Hz 渲染下粒子总量和原版 60Hz 一致。
+        elapsed_ticks = int(max(0.0, t - pet.mode_t0) / og.TICK)
+        last = int(getattr(pet, "_eat_dust_ticks", 0))
+        upto = min(elapsed_ticks, og.EAT_TICKS)
+        if upto > last:
+            import deskpet.fx as fx
+            for _k in range(last, upto):
+                if random.random() < og.FOOD_DUST_CHANCE:
+                    fx.food_dust(pet, 1)
+            pet._eat_dust_ticks = upto
         # 原版苹果 useAnimation=17 tick：动画播完才结算效果并回到待机
         if not getattr(pet, "_eat_done", False) and t - pet.mode_t0 >= og.EAT_TIME - 1e-4:
             pet._apply_food() if hasattr(pet, "_apply_food") else None

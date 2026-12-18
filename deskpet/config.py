@@ -38,6 +38,12 @@ TICK = 1.0 / 60.0
 # 吃东西动画全程 17/60 ≈ 0.2833 秒（useStyle==2 EatFood）。
 EAT_TICKS = 17
 EAT_TIME = EAT_TICKS * TICK
+# [代码] Player.ItemCheck_EmitFoodParticles：Dust 284；每 tick 50% 概率喷一粒
+FOOD_DUST_TYPE = 284
+FOOD_DUST_CHANCE = 0.5
+# [代码] Item.cs L48256 DefaultToFood(22,22,26,18000)：Well Fed 26 号 buff 18000 tick
+WELL_FED_BUFF = 26
+WELL_FED_TICKS = 18000
 TILE = 16.0             # [wiki] 1 格 = 16 游戏像素（原版物块原生 16×16）
 FRAME_H = 56.0          # [wiki] 玩家帧高 56 游戏像素（玩家帧盒 40×56）
 FRAME_W = 40.0          # [wiki] 玩家帧宽 40 游戏像素（Terraria 论坛 / 问答站一致）

@@ -345,6 +345,4 @@ class SpriteView:
         pet = self.pet
         if self.food_item:
             pet.canvas.tag_raise(self.food_item)
-        if pet.loot_sys.hand_item:
-            pet.canvas.tag_raise(pet.loot_sys.hand_item)
 

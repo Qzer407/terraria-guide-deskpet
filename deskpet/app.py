@@ -30,8 +30,10 @@ import deskpet.art as pet_art
 import deskpet.appearances as appearances
 import deskpet.character as character
 import deskpet.win32 as win32
-from deskpet import (action_priority, boss_hotkey, crash, death_text, fx, loot,
-                     perch, scaling, scenes, sfx, sprite, states, state_schema,
+from deskpet import (action_priority, bestiary as bestiary_mod, boss_hotkey,
+                     buffs as buffs_mod, crash,
+                     death_text, fx, inventory as inventory_mod, loot, perch,
+                     scaling, scenes, sfx, simclock, sprite, states, state_schema,
                      store, timebase, visibility, world)
 from deskpet.eye_helper import PlayerEyeHelper
 from deskpet.body import jump_takeoff
@@ -279,6 +281,7 @@ class DeskPet:
         self.target_x = self.x
         # 原版 PlayerEyeHelper：每 tick 驱动眼皮帧（眨眼由它决定，不再随机计时）
         self.eye_helper = PlayerEyeHelper()
+        self.sim_clock = simclock.SimClock()
         self._eye_accum = 0.0
         self.next_guard = 0.0          # 下一次「显示自愈」检查的时刻
         self.next_wander = timebase.now() + random.uniform(9, 18)
@@ -328,16 +331,16 @@ class DeskPet:
         # （账本和拾取动画都在 deskpet/loot.py）；史莱姆凝胶等缺现成贴图的掉落未实现
         self.loot_sys = loot.LootSystem(self)
         self.perch_sys = perch.PerchSystem(self)
-        self.coins = state_schema.safe_int(state.get("coins", 0), 0, lo=0)
-        self.apples = state_schema.safe_int(state.get("apples", 0), 0, lo=0)
+        # 背包：10×5 主背包 + 钱币/弹药/垃圾桶；旧整数字段由 from_state 迁移。
+        # pet.coins/apples/... 变成转发到背包的 property，底下一份数据源。
+        self.inventory = inventory_mod.Inventory.from_state(
+            state, legacy=state)
+        # 增益/减益计时（原版 buffType/buffTime，60Hz tick）：目前接入 Well Fed 26
+        self.buffs = buffs_mod.Buffs(state.get("buffs"))
+        self.bestiary = bestiary_mod.Bestiary(state.get("bestiary"))
         # 音效：Windows 自带 winsound 放原版 wav，关掉就彻底不出声
         self.sound_on = state_schema.safe_bool(state.get("sound_on", True), True)
         sfx.set_enabled(self.sound_on)
-        self.fish = state_schema.safe_int(state.get("fish", 0), 0, lo=0)
-        self.crates = state_schema.safe_int(state.get("crates", 0), 0, lo=0)
-        self.stones = state_schema.safe_int(state.get("stones", 0), 0, lo=0)
-        self.ores = state_schema.safe_int(state.get("ores", 0), 0, lo=0)
-        self.tombstones = state_schema.safe_int(state.get("tombstones", 0), 0, lo=0)
 
         # 站到窗口标题栏上：perch 是当前站着的窗口，_hop 是一次跳跃的插值
         self.perch = None
@@ -467,6 +470,85 @@ class DeskPet:
     # ------------------------------------------------------------------ #
     # 基础几何
     # ------------------------------------------------------------------ #
+    # 旧整数字段门面：实际数据全部存进 self.inventory，赋值按物品扣除/补齐。
+    # 这样老代码（喂食、场景、测试）继续用 pet.apples/pet.coins 也不会出现两份账。
+    def _inv_count(self, item_id):
+        inv = getattr(self, "inventory", None)
+        return inv.count_main(item_id) if inv is not None else 0
+
+    def _inv_set_count(self, item_id, value):
+        inv = getattr(self, "inventory", None)
+        if inv is None:
+            return
+        try:
+            n = max(0, int(value))
+        except (TypeError, ValueError, OverflowError):
+            n = 0
+        cur = inv.count_main(item_id)
+        if n > cur:
+            inv.add(item_id, n - cur)
+        elif n < cur:
+            inv.remove(item_id, cur - n)
+
+    @property
+    def coins(self) -> int:
+        inv = getattr(self, "inventory", None)
+        return inv.coin_value() if inv is not None else 0
+
+    @coins.setter
+    def coins(self, value):
+        inv = getattr(self, "inventory", None)
+        if inv is not None:
+            inv.set_coin_value(value)
+
+    @property
+    def apples(self) -> int:
+        return self._inv_count("apple")
+
+    @apples.setter
+    def apples(self, value):
+        self._inv_set_count("apple", value)
+
+    @property
+    def fish(self) -> int:
+        return self._inv_count("bass")
+
+    @fish.setter
+    def fish(self, value):
+        self._inv_set_count("bass", value)
+
+    @property
+    def crates(self) -> int:
+        return self._inv_count("crate")
+
+    @crates.setter
+    def crates(self, value):
+        self._inv_set_count("crate", value)
+
+    @property
+    def stones(self) -> int:
+        return self._inv_count("stone")
+
+    @stones.setter
+    def stones(self, value):
+        self._inv_set_count("stone", value)
+
+    @property
+    def ores(self) -> int:
+        return self._inv_count("copper_ore")
+
+    @ores.setter
+    def ores(self, value):
+        self._inv_set_count("copper_ore", value)
+
+    @property
+    def tombstones(self) -> int:
+        return self._inv_count("tombstone")
+
+    @tombstones.setter
+    def tombstones(self, value):
+        self._inv_set_count("tombstone", value)
+
     @property
     def k(self) -> float:
         """1 游戏像素等于多少桌面像素（含 DPI）。长度换算一律走这里，
@@ -723,8 +805,10 @@ class DeskPet:
         return self.event if self.event.active else self.battle
 
     def _speed(self):
-        """像素/秒。玩家基础走速 3.0 px/tick（11.36 格/s = 15 mph，[wiki] Movement speed）。"""
-        return og.v(og.TOWN_VMAX, self.zoom)
+        """像素/秒。玩家基础走速 3.0 px/tick（11.36 格/s = 15 mph，[wiki] Movement speed）。
+        Well Fed 原版 moveSpeed +20%（Player.cs L12626）。"""
+        boost = 1.0 + self.buffs.stats().get("move_speed", 0.0)
+        return og.v(og.TOWN_VMAX, self.zoom) * boost
 
     # ---------------- 战斗相关 ---------------- #
     def face_to(self, x):
@@ -768,7 +852,8 @@ class DeskPet:
         if now < self.invuln_until:
             return False              # 无敌帧里的后续伤害直接吞掉
         attack = og.GUIDE_CONTACT_DMG if damage is None else damage
-        net = og.reduce_incoming(attack, og.GUIDE_DEFENSE)
+        defense = og.GUIDE_DEFENSE + self.buffs.stats().get("defense", 0.0)
+        net = og.reduce_incoming(attack, defense)
         self._last_killer = killer
         self._last_hit_dir = -1 if dx >= 0 else 1
         # 原版：默认 40 tick(0.667s)；只擦到保底 1 点的伤害，无敌帧减半为 20 tick(0.33s)。
@@ -834,7 +919,7 @@ class DeskPet:
             self.grave = self.graveyard.spawn(
                 self.death_x, self.death_y, misc_text=msg,
                 hit_direction=self._last_hit_dir,
-                coins_owned=int(self.coins) * 100)
+                coins_owned=int(self.coins))   # 背包 coins 已是原版铜币口径
         except Exception as exc:            # 立碑失败不能连带复活流程一起废掉
             crash.log_error("立墓碑", exc)
         self._last_killer = None
@@ -996,10 +1081,6 @@ class DeskPet:
     @property
     def _flying(self):
         return self.loot_sys.flying
-
-    @property
-    def _hand_item(self):
-        return self.loot_sys.hand_item
 
     def drop_loot(self, sx, sy, kind="coin"):
         """在 (sx, sy) 掉一件掉落物（怪死时由 mobs/abilities.py 调）。"""
@@ -1512,7 +1593,6 @@ class DeskPet:
         if self.food_item:
             self.canvas.delete(self.food_item)
             self.food_item = None
-        self.loot_sys.abort()            # 手上那件直接进兜
         self.attack_until = 0.0
         if want:
             self.next_wander = timebase.now() + 86400
@@ -1599,12 +1679,13 @@ class DeskPet:
             # 隐藏期间暂停模拟，恢复后不要用巨大的 dt 一次性补算，也避免绝对时间
             # 计时器把动画瞬间跳到结尾。冻结的持续时间由各个到点计时器自然承担。
             self._last_t = timebase.now()
+            if getattr(self, "sim_clock", None) is not None:
+                self.sim_clock.reset()
+            loot_sys = getattr(self, "loot_sys", None)
+            if loot_sys is not None:
+                loot_sys.pause_resume()
             return
         self._hidden_since = timebase.now()
-        # 手上那件先收进兜
-        loot_sys = getattr(self, "loot_sys", None)
-        if loot_sys is not None:
-            loot_sys.abort()
         if getattr(self, "food_item", None):
             try:
                 self.canvas.delete(self.food_item)
@@ -1826,9 +1907,7 @@ class DeskPet:
         self.gate.hold("player", 2.0)
         actions.mine(self)
 
-    def _sync_food(self, t):
-        actions.sync_food(self, t)
-
+    
     def _apply_food(self):
         actions.apply_food(self)
 
@@ -2154,19 +2233,20 @@ class DeskPet:
             except Exception:
                 pass
 
-        # ---- 眨眼 / 眼皮：原版 PlayerEyeHelper 60Hz 状态机 ----
+        # ---- 统一 60Hz 模拟 tick：眨眼/眼皮、buffTime 与掉落物物理共用一条时钟 ----
+        tick_steps = self.sim_clock.advance(dt)
         self._eye_accum += dt
-        eye_steps = min(6, int(self._eye_accum * 60.0))
-        if eye_steps > 0:
-            self._eye_accum -= eye_steps / 60.0
+        if tick_steps > 0:
             sleeping = self.mode == "sleep"
             time_sleeping = (int((timebase.now() - self.mode_t0) * 60.0)
                              if sleeping else 0)
             damaged = self.hp <= self.max_hp * 0.25
-            for _ in range(eye_steps):
+            for _ in range(tick_steps):
                 self.eye_helper.update(
                     sleeping=sleeping, time_sleeping=time_sleeping,
                     moderately_damaged=damaged)
+            # 原版 buffTime 同为 60Hz 递减；老板键隐藏时模拟暂停，buff 也停
+            self.buffs.tick(tick_steps)
 
         # ---- 复活：死亡计时到点后把人叫回来 ----
         if not self.alive and timebase.now() >= self.revive_at:
@@ -2308,9 +2388,9 @@ class DeskPet:
         else:
             self._follow_walk = False
 
-        # ---- 掉落物：浮动、超时清理、原版 GrabItems 逐 tick 抓取 ----
+        # ---- 掉落物：浮动、超时清理、原版 GrabItems 逐 tick 抓取（用统一时钟）----
         self.loot_sys.tick_bob(t)
-        self.loot_sys.tick_pickups(t)
+        self.loot_sys.tick_pickups(t, steps=tick_steps)
 
         # ---- 数值衰减 ----
         if timebase.now() - self.last_decay > 20:

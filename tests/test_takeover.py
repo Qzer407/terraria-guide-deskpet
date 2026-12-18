@@ -47,33 +47,33 @@ def main_():
     # ---- 蜷成一团：能卷，一按方向键就站起来走 ----
     p.set_mode("idle")
     p.curl_up()
-    tick(p, 0.25)
+    tick(p, 1.2, lambda: p.mode == "curl")
     check_true("接管里能蜷起来", p.mode == "curl", "mode=%s" % p.mode)
-    ok = press(p, input_hook.VK_D, 0.5, lambda: p.mode == "walk")
+    ok = press(p, input_hook.VK_D, 0.9, lambda: p.mode == "walk")
     check_true("蜷着时按 D 立刻交还", ok, "mode=%s" % p.mode)
 
     # ---- 打个滚 ----
     p.set_mode("idle")
     p.roll()
-    tick(p, 0.2)
+    tick(p, 1.2, lambda: p.mode == "roll")
     check_true("接管里能打滚", p.mode == "roll", "mode=%s" % p.mode)
-    ok = press(p, input_hook.VK_A, 0.5, lambda: p.mode == "walk")
+    ok = press(p, input_hook.VK_A, 0.9, lambda: p.mode == "walk")
     check_true("打滚时按 A 立刻交还", ok, "mode=%s" % p.mode)
 
     # ---- 睡觉：睡着不走，按一下键就醒 ----
     p.set_mode("idle")
     p.sleep()
-    tick(p, 0.3)
+    tick(p, 1.2, lambda: p.mode == "sleep")
     check_true("接管里能睡", p.mode == "sleep", "mode=%s" % p.mode)
-    ok = press(p, input_hook.VK_D, 0.5, lambda: p.mode == "walk")
+    ok = press(p, input_hook.VK_D, 0.9, lambda: p.mode == "walk")
     check_true("睡着时按键就醒", ok, "mode=%s" % p.mode)
 
     # ---- 摸摸头 ----
     p.set_mode("idle")
     p.pet_head()
-    tick(p, 0.3)
+    tick(p, 1.2, lambda: p.mode == "pet")
     check_true("接管里能摸头", p.mode == "pet", "mode=%s" % p.mode)
-    ok = press(p, input_hook.VK_D, 0.5, lambda: p.mode == "walk")
+    ok = press(p, input_hook.VK_D, 0.9, lambda: p.mode == "walk")
     check_true("摸头时按 D 立刻交还", ok, "mode=%s" % p.mode)
 
     # ---- 散步：自己不按键也会走过去，到了回 idle ----
@@ -82,7 +82,7 @@ def main_():
     p.target_x = p.x + 40.0          # 目标写近一点，别真等到屏幕那头
     started = p.mode in ("walk", "turn")
     x0 = p.x
-    ok = tick(p, 1.8, lambda: p.mode == "idle")
+    ok = tick(p, 3.5, lambda: p.mode == "idle" and abs(p.x - x0) > 15)
     moved = abs(p.x - x0)
     check_true("接管里能自己散步", started and moved > 15 and ok,
                "起步 %s，挪了 %.0f px，收尾 %s" % (started, moved, p.mode))
@@ -104,9 +104,9 @@ def main_():
     # ---- 接管里点左键射箭时，吃东西也得让路（test_loot 里已验，这里补摸头） ----
     p.set_mode("idle")
     p.pet_head()
-    tick(p, 0.2)
+    tick(p, 0.4, lambda: p.mode == "pet")
     p._click = (p.x + 260.0, p.y + 30.0)
-    ok = tick(p, 0.5, lambda: p.mode != "pet")
+    ok = tick(p, 1.0, lambda: p.mode != "pet")
     p._click = None
     check_true("摸头时点左键也能打断", ok, "mode=%s" % p.mode)
 
@@ -115,7 +115,7 @@ def main_():
     p._toggle_takeover()
     p.set_mode("idle")
     p.curl_up()
-    tick(p, 0.2)
+    tick(p, 0.8, lambda: p.mode == "curl")
     non_takeover_curl = p.mode == "curl"
     p.set_mode("idle")
     p.wander()

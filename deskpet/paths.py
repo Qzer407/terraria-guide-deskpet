@@ -116,6 +116,9 @@ SFX = {
     "pickup": os.path.join(AUDIO, "pickup.wav"),
     "jump": os.path.join(AUDIO, "jump.wav"),
     "splash": os.path.join(AUDIO, "splash.wav"),
+    # [代码] 苹果 DefaultToFood 默认 useGulpSound=false → UseSound=SoundID.Item2
+    # 原版文件 Content/Sounds/Item_2.xnb，解出 wav 后放这里；缺文件时 sfx.play 静默跳过
+    "eat": os.path.join(AUDIO, "eat.wav"),
 }
 # 原版玩家语音（Content/Sounds）：男声/女声受伤 0..2、死亡；素材来自原版 wav。
 VOICE = os.path.join(AUDIO, "voice")

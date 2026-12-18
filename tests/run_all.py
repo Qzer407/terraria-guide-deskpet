@@ -53,6 +53,12 @@ CASES = [
     ("复活点与出生下落", "test_respawn.py"),
     ("原版风格菜单与弹窗", "test_terraria_ui.py"),
     ("审计修复回归", "test_audit_fixes.py"),
+    ("背包数据模型", "test_inventory.py"),
+    ("背包交互面板", "test_inventory_ui.py"),
+    ("投喂原版细节/Well Fed", "test_buffs.py"),
+    ("掉落物物理/平台碰撞", "test_loot_physics.py"),
+    ("统一 60Hz 模拟时钟", "test_simclock.py"),
+    ("怪物图鉴记录", "test_bestiary.py"),
 ]
 
 

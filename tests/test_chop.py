@@ -135,7 +135,7 @@ def main():
     check("掉了三个苹果", dropped == chop.APPLES,
           "地上 %d 件，已经捡 %d 个" % (len(p.loot_sys.dots), p.apples - a_before))
     kinds = {d.kind for d in p.loot_sys.dots}
-    check("掉的是苹果", kinds == {"apple"}, str(kinds))
+    check("掉的是苹果（可能已按原版直接进兜）", (not kinds) or kinds == {"apple"}, str(kinds))
 
     # ---- 3 自己走过去捡 ----
     pump(p, 4.0)

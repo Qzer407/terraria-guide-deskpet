@@ -339,7 +339,7 @@ def main():
     g_first = p.grave
     first_x = g_first.cx
     # 强制在同一个 x 再死一次：新碑落点被占，必须抛出去滚开直到不重叠
-    p.coins = 2000  # 20 金 > 10 金 → 逼出金色墓碑 style 6~10
+    p.coins = 2_000_000  # 背包铜币口径：2,000,000 铜 = 20 金 > 10 金 → 金色墓碑
     p.invuln_until = 0.0
     p.hp = 1
     p.x = g_first.cx - p._win_size()[0] / 2.0

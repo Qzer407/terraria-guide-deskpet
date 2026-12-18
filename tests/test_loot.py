@@ -71,8 +71,8 @@ def main_():
         time.sleep(0.004)
     check_true("hitbox 相交立即进兜", direct not in p.loot and p.coins == c0 + 1,
                "coins %d -> %d, 还在=%s" % (c0, p.coins, direct in p.loot))
-    check_true("拾取不切 pickup 动作/不占手", p.mode != "pickup" and p._hand_item is None,
-               "mode=%s hand=%s" % (p.mode, p._hand_item))
+    check_true("拾取不切 pickup 动作/不占手", p.mode != "pickup" and not hasattr(p.loot_sys, "hand_item"),
+               "mode=%s" % p.mode)
     p.set_mode("idle")
 
     # ---------- 3. 外扩 42k 内：PullItem_Common 首 tick 数值 ----------

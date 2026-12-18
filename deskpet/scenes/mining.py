@@ -78,11 +78,14 @@ class Mining:
             self.stop(drop=False)
             return
         el = t - self.t0
-        if el >= HITS * SWING:
+        # Well Fed：原版 pickSpeed -5% → 每镐耗时 ×(1-0.05)，总时长同比缩短
+        mods = pet.buffs.stats() if getattr(pet, "buffs", None) else {}
+        swing = SWING * max(0.2, 1.0 - mods.get("pick_speed", 0.0))
+        if el >= HITS * swing:
             self.stop(drop=True)
             return
-        done = int(el // SWING)
-        into = el - done * SWING
+        done = int(el // swing)
+        into = el - done * swing
         if into >= HIT_AT and self.hits <= done:
             self.hits = done + 1
             fx.stone(pet, 7 if self.hits < HITS else 11)

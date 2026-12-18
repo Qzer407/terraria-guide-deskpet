@@ -72,6 +72,86 @@ def dust(pet, n=5):
         })
 
 
+# 原版食物粒子（Player.ItemCheck_EmitFoodParticles，Player.cs L48389）：
+# * 每 tick 在 itemAnimation > 0 时调用，50% 概率喷一粒；
+# * 嘴部位置 MouthPosition + RandomVector2Square(-4,4)（游戏像素）；
+# * 速度 1.3 px/tick，方向 = (direction, -0.8) 旋转 ±π/5 随机量；
+# * Dust 类型固定 284，缩放 0.8~1.0，颜色取该食物的 FoodParticleColors。
+# 苹果 4009 的粒子颜色源码集在未反编译的 ItemID.Sets 里，这里直接取苹果贴图
+# 主色（红/亮红/浅红）做染色，与贴图调色板一致。
+_FOOD_COLORS_APPLE = ((234, 54, 62, 255), (247, 116, 107, 255),
+                      (185, 27, 42, 255))
+_FOOD_DUST_TEX: dict[int, Image.Image] = {}
+
+
+def _tinted_dust_284(k: float, color) -> Image.Image:
+    key = int(round(k * 1000))
+    base = _FOOD_DUST_TEX.get(key)
+    if base is None:
+        base = pet_art.dust_sprite(284, k).convert("RGBA")
+        _FOOD_DUST_TEX[key] = base
+    r, g, b, _a = color
+    im = base.copy()
+    px = im.load()
+    for yy in range(im.height):
+        for xx in range(im.width):
+            pr, pg, pb, pa = px[xx, yy]
+            if pa:
+                # 乘法染色 + 保留原 alpha（原版 Dust.color 与贴图相乘）
+                px[xx, yy] = (pr * r // 255, pg * g // 255,
+                              pb * b // 255, pa)
+    return im
+
+
+def mouth_position(pet):
+    """玩家嘴部在窗口画布里的坐标（px）。
+
+    锚点用 art.mouth_point 的归一化坐标（按立绘正方形算，约定朝左），
+    再按窗口宽度/高度和当前朝向镜像回画布坐标。
+    """
+    w, h = pet._win_size()
+    s = float(getattr(pet, "art_size", lambda: min(w, h))())
+    nx, ny = pet_art.mouth_point(getattr(pet, "form", "ash"))
+    if int(getattr(pet, "dir", -1) or -1) > 0:
+        nx = 1.0 - nx
+    x = w * 0.5 + (float(nx) - 0.5) * s
+    y = (h - s) + float(ny) * s
+    return x, y
+
+
+def food_dust(pet, n=1, direction=None):
+    """在嘴边喷原版 Dust 284 食物碎屑（每粒对应一次 50% 判定成功的 tick）。"""
+    k = float(pet.k)
+    mx, my = mouth_position(pet)
+    side = int(direction if direction is not None else getattr(pet, "dir", -1))
+    if side == 0:
+        side = -1
+    tick_to_frame = 60.0 / 25.0   # 1.3 px/tick → fx 每 40ms 速度单位
+    for _ in range(max(1, int(n))):
+        color = random.choice(_FOOD_COLORS_APPLE)
+        scale = random.uniform(0.8, 1.0)
+        im = _tinted_dust_284(k * scale, color)
+        photo = ImageTk.PhotoImage(pet._to_photo(im))
+        # RandomVector2Square(-4, 4) 游戏像素
+        x = mx + random.uniform(-4.0, 4.0) * k
+        y = my + random.uniform(-4.0, 4.0) * k
+        # spinningpoint=(direction, -0.8) 旋转 ±π/5 * RandomFloatDirection()
+        base = math.atan2(-0.8, float(side))
+        ang = base + random.uniform(-1.0, 1.0) * (math.pi / 5.0)
+        speed = 1.3 * tick_to_frame
+        vx = math.cos(ang) * speed
+        vy = math.sin(ang) * speed
+        item = pet.canvas.create_image(x, y, image=photo, anchor="center")
+        pet.particles.append({
+            "item": item, "photo": photo, "x": x, "y": y,
+            "vx": vx, "vy": vy,
+            "g": 0.055 * k,
+            "life": random.uniform(0.35, 0.55),
+            "decay": 0.9,
+            "food_dust": True,
+        })
+
+
 def hit_spark(pet, dx=0.0, n=7):
     """挨打那一下：身上崩出几粒白/红的小碎点，朝被打的反方向飞。
 

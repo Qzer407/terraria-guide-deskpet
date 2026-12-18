@@ -26,7 +26,7 @@ def main():
     info("空场最高级", ap.LABEL[g.top()[0]])
     check_true("没人动手时是自发级", g.top()[0] == ap.IDLE)
     check_true("空场谁都能动", g.allows("player") and g.allows("combat")
-               and g.allows("grave") and g.allows("pickup"))
+               and g.allows("grave") and g.allows("loot_walk"))
 
     g.hold("player", 5.0)
     check_true("玩家动作压住打怪", not g.allows("combat"),
@@ -37,20 +37,20 @@ def main():
     g.release("player")
     g.hold("combat", 5.0)
     check_true("打怪压住挖碑", not g.allows("grave"))
-    check_true("打怪压住拾取", not g.allows("pickup"))
+    check_true("打怪压住拾取", not g.allows("loot_walk"))
 
     g.release("combat")
     g.hold("grave", 5.0)
-    check_true("挖碑压住拾取", not g.allows("pickup"))
+    check_true("挖碑压住拾取", not g.allows("loot_walk"))
     check_true("挖碑自己能动", g.allows("grave"))
 
     g.release("grave")
-    g.hold("pickup", 5.0)
+    g.hold("loot_walk", 5.0)
     check_true("拾取压住自发动作", not g.allows("idle"))
-    check_true("拾取自己能动", g.allows("pickup"))
+    check_true("拾取自己能动", g.allows("loot_walk"))
 
     # ---- 2. 租约到期会自己松开（中途被打断也不会把闸门卡死）----
-    g.release("pickup")
+    g.release("loot_walk")
     g.hold("combat", 0.3)
     t0 = timebase.now()
     while timebase.now() - t0 < 0.5:

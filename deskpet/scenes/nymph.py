@@ -79,8 +79,10 @@ class GirlTarget:
         # 挨一箭就血不满 → 原版条件①直接触发变身。
         # 结算顺序与怪物一致：先减防，暴击再翻倍。
         attack = og.ARROW_DMG if damage is None else damage
+        mods = ev.pet.buffs.stats() if getattr(ev.pet, "buffs", None) else {}
+        attack = attack * (1.0 + mods.get("damage", 0.0))
         net = og.reduce_outgoing(attack, og.LOST_GIRL_DEFENSE)
-        if random.random() < og.CRIT_CHANCE:
+        if random.random() < og.CRIT_CHANCE + mods.get("crit", 0.0):
             net *= og.CRIT_MULT
         ev.girl_hp -= net
         ev.flash = 1.0

@@ -64,14 +64,7 @@ def feed(pet):
     # 不再另起画布图层 food_item，也不再播自创 10 帧咀嚼序列。
     pet.set_mode("eat", og.EAT_TIME)
     pet._eat_done = False
-    pet._food_photo = None
-    if pet.food_item:
-        pet.canvas.delete(pet.food_item)
-        pet.food_item = None
-
-
-def sync_food(pet, t):
-    """兼容旧接口：苹果已画进原版玩家层（art.render eat_row），无独立画布图层。"""
+    pet._eat_dust_ticks = 0
     if pet.food_item:
         pet.canvas.delete(pet.food_item)
         pet.food_item = None
@@ -89,9 +82,17 @@ def apply_food(pet):
     pet.hunger = min(100.0, pet.hunger + 26)
     pet.mood = min(100.0, pet.mood + 8)
     pet.intimacy += 1
-    # 手边有砍树攒下的苹果就先吃存货；一个都没有也照样喂（他兜里总有，
-    # 只是不计数）—— 投喂是核心互动，不能因为「没苹果」被挡掉
-    if pet.apples > 0:
+    # 原版苹果吃下：SoundID.Item2 + buffType=26 Well Fed / 18000 tick
+    from deskpet import sfx
+    sfx.play("eat")
+    buffs = getattr(pet, "buffs", None)
+    if buffs is not None:
+        buffs.apply(og.WELL_FED_BUFF, og.WELL_FED_TICKS)
+    # 有苹果就扣背包里的一个；一个都没有也照样喂（投喂是核心互动）。
+    inv = getattr(pet, "inventory", None)
+    if inv is not None:
+        inv.remove("apple", 1)
+    elif pet.apples > 0:
         pet.apples -= 1
 
 
@@ -472,6 +473,10 @@ def show_status(pet):
     stats = (f"饱食 {int(pet.hunger)} · 心情 {int(pet.mood)} · "
              f"亲密 {int(pet.intimacy)}")
     footer = f"现在 {world.phase()} · 天气{sky}"
+    inv = getattr(pet, "inventory", None)
+    if inv is not None:
+        # 背包模型直接驱动 UI：槽位可交换 / 进垃圾桶 / 整理 / 快速堆叠
+        return show_inventory(pet, inventory=inv, stats=stats, footer=footer)
     return show_inventory(pet, items=items, coin_items=coin_items,
                           ammo_items=[], stats=stats, footer=footer)
 

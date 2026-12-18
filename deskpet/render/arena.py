@@ -54,6 +54,8 @@ class Stage:
         self.vw = 1920
         self.vh = 1080
         self._photos: dict = {}
+        self._shown = False
+        self._applied_topmost = None
 
     # ---------------- 窗口 ---------------- #
     def ensure(self) -> bool:
@@ -98,17 +100,26 @@ class Stage:
         if not self.ensure():
             return False
         # 老板键藏起来期间，场景 tick 别把这层又亮回桌面
-        if visibility.of(self.pet).hidden:
+        vis = visibility.of(self.pet)
+        if vis.hidden:
             return False
         try:
-            if self.win.state() == "withdrawn":
-                self.win.deiconify()
-            self.win.attributes("-topmost", visibility.of(self.pet).topmost)
+            top = vis.topmost
+            # 每帧都 deiconify/attributes("-topmost") 会让 Windows 反复重排 Z 序、
+            # 把刚浮出的墓碑提示/菜单压下去。只在状态变化时下发。
+            if not self._shown or self.win.state() == "withdrawn":
+                if self.win.state() == "withdrawn":
+                    self.win.deiconify()
+                self._shown = True
+            if self._applied_topmost != top:
+                self.win.attributes("-topmost", top)
+                self._applied_topmost = top
         except tk.TclError:
             return False
         return True
 
     def hide(self):
+        self._shown = False
         if self.win is None:
             return
         try:
@@ -130,6 +141,8 @@ class Stage:
                 pass
         self.win = None
         self.canvas = None
+        self._shown = False
+        self._applied_topmost = None
         self._photos.clear()
 
     def exists(self) -> bool:

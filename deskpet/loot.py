@@ -30,7 +30,12 @@ from PIL import Image, ImageTk
 
 import deskpet.art as pet_art
 import deskpet.config as og
+import deskpet.inventory as inv_mod
 import deskpet.scaling as scaling
+
+ITEM_FRICTION_X = 0.95        # WorldItem.Update L1025 velocity.X *= 0.95f
+ITEM_FRICTION_STOP = 0.1      # L1026 |vx| < 0.1 → vx = 0
+ITEM_WALL_FRICTION_X = 0.8    # L1032 撞墙后 velocity.X *= 0.8f（桌宠撞屏幕边时用）
 from deskpet import visibility as visibility_mod
 from deskpet import sfx
 from deskpet import win32
@@ -183,11 +188,11 @@ class LootSystem:
         self.target = None          # 正走过去要捡的那件（桌宠 AI 寻路）
         self.next_at = 0.0          # 下次允许「出发去捡」的时间
         self.tick_t = 0.0
-        self.hand_item = None       # 原版拾取不经手；保留门面恒为 None
-        self.hand_photo = None
         self._acc = 0.0             # 60Hz 物理 tick 累积器
         self._tick_t0 = None
         self._prev_cx = None
+        # 测试/宿主可注入平台表面表：fn(cx, from_bottom) -> [(top, left, right), ...]
+        self.surface_provider = None
         self._vis = visibility_mod.of(pet)
         scaling.of(pet).register(self)
         # 掉落物种类 → 到手后的结算。加新掉落物：这里加一行 + pet_art.loot_image 加图标。
@@ -206,12 +211,114 @@ class LootSystem:
             if _k == "tombstone" or _k.startswith("tombstone_"):
                 self.take[_k] = self.take_tombstone
 
+    # ---------------- 平台 / 窗口顶面 / 任务栏碰撞 ---------------- #
+    def _detect_platform(self, sx, sy):
+        """掉落点正好在某窗口顶面 / 任务栏顶面时，记录平台横向范围。
+
+        返回 (left, right, top) 或 None；None 表示普通地面线（整条横线都接住）。
+        """
+        pet = self.pet
+        perch = getattr(pet, "perch", None)
+        if perch is not None:
+            try:
+                rect = win32.window_rect(perch["hwnd"])
+            except Exception:
+                rect = None
+            if rect is not None and abs(rect[1] - sy) <= max(1.5, 1.0 * pet.k):
+                return (float(rect[0]), float(rect[2]), float(rect[1]))
+        return None
+
+    def _default_surfaces_below(self, cx, from_bottom):
+        """真实桌面上位于物品脚下方的顶面：窗口顶边 + 任务栏/工作区底边。"""
+        out = []
+        try:
+            wr = win32.work_area_at(cx, from_bottom)
+        except Exception:
+            return out
+        task_top = float(wr[3])
+        if task_top >= from_bottom - 0.5:
+            out.append((task_top, float(wr[0]), float(wr[2])))
+        y = from_bottom + 2.0
+        for _ in range(8):
+            if y >= task_top:
+                break
+            try:
+                hwnd = win32.top_window_at(int(cx), int(y))
+            except Exception:
+                break
+            if not hwnd:
+                break
+            try:
+                rect = win32.window_rect(hwnd)
+            except Exception:
+                rect = None
+            if rect is None:
+                break
+            cls = ""
+            try:
+                cls = win32.window_class(hwnd)
+            except Exception:
+                pass
+            try:
+                own = win32.owns_window(hwnd)
+            except Exception:
+                own = True
+            if cls in ("Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd") or own:
+                y = max(y + 2.0, float(rect[3]) + 2.0)
+                continue
+            if rect[0] <= cx <= rect[2] and rect[1] >= from_bottom - 1.0:
+                out.append((float(rect[1]), float(rect[0]), float(rect[2])))
+            y = max(y + 2.0, float(rect[3]) + 2.0)
+        return out
+
+    def _surfaces(self, cx, from_bottom):
+        fn = self.surface_provider
+        if callable(fn):
+            try:
+                raw = fn(cx, from_bottom)
+            except Exception:
+                raw = []
+            out = []
+            for s in raw or []:
+                if isinstance(s, dict):
+                    out.append((float(s["top"]), float(s["left"]),
+                                float(s["right"])))
+                elif isinstance(s, (list, tuple)) and len(s) >= 3:
+                    out.append((float(s[0]), float(s[1]), float(s[2])))
+            return out
+        return self._default_surfaces_below(cx, from_bottom)
+
+    def _resolve_floor(self, dot, cx, bottom):
+        """返回 (floor_bottom, platform_rect) ；滚动越过平台边会自动落到下一层。"""
+        fn = self.surface_provider
+        if dot.platform_rect is not None:
+            left, right, top = dot.platform_rect
+            if left <= cx <= right:
+                return top, dot.platform_rect
+            # 滚出平台：从旧平台面往下找最近一层（窗口顶 / 任务栏）
+            cands = [s for s in self._surfaces(cx, top + 0.5)
+                     if s[0] > top + 0.5]
+            if cands:
+                ntop, nl, nr = min(cands, key=lambda s: s[0])
+                return ntop, (nl, nr, ntop)
+            return float(dot.floor_bottom), None
+        if callable(fn):
+            cands = [s for s in self._surfaces(cx, bottom)
+                     if s[0] >= bottom - 0.5]
+            if cands:
+                ntop, nl, nr = min(cands, key=lambda s: s[0])
+                return ntop, (nl, nr, ntop)
+        return float(dot.floor_bottom), None
+
     # ---------------- 掉在地上 ---------------- #
-    def drop(self, sx, sy, kind="coin"):
+    def drop(self, sx, sy, kind="coin", *, vx=0.0, vy=0.0,
+             platform_rect=None, floor_bottom=None):
         """在 (sx, sy) 掉一件原版掉落物，等向导自己走过去捡。
 
         kind 就是 pet_art.LOOT_PATHS 里的键：coin / coin_silver / coin_gold。
         新种类要同时补 pet_art.LOOT_PATHS 的图标和 self.take 的结算。
+        vx/vy 单位是游戏 px/tick；默认 0 表示原地落到 sy 这一层。
+        platform_rect=(left,right,top) 可显式指定窗口/平台顶面（测试与场景用）。
         """
         pet = self.pet
         if kind not in pet_art.LOOT_PATHS:
@@ -221,10 +328,37 @@ class LootSystem:
         photo = ImageTk.PhotoImage(pet_art.loot_image(kind, size))
         vl, vt, vr, vb = virtual_screen()
         x = max(vl + 6, min(sx - size / 2, vr - size - 6))
-        # 掉在「怪脚下那条线」上：人在窗口 / 任务栏上打怪时，钱别掉回屏幕底部
-        y = (sy if sy else pet.stand_feet()) - size
-        dot = LootDot(pet.root, kind, x, y, size, photo,
+        # 掉落点 sy 是场景给的地面线（树根/怪脚/墓碑底）；没有显式平台时
+        # 普通地面线保持整条线都接住，兼容原版掉落落点。
+        if platform_rect is None and floor_bottom is None:
+            platform_rect = self._detect_platform(sx, sy)
+        if floor_bottom is None:
+            if platform_rect is not None:
+                floor = float(platform_rect[2])
+            else:
+                floor = float(sy)
+            if self.surface_provider is not None:
+                cands = [s for s in self._surfaces(x + size / 2.0, sy)
+                         if s[0] >= sy - 0.5]
+                if cands:
+                    ntop, nl, nr = min(cands, key=lambda s: s[0])
+                    floor = ntop
+                    platform_rect = (nl, nr, ntop)
+        else:
+            floor = float(floor_bottom)
+        y_top = (sy if floor_bottom is None else floor) - size
+        # 若显式给了高于当前点的下落起点，保持从 sy 落下
+        if sy < floor:
+            y_top = sy - size
+        dot = LootDot(pet.root, kind, x, y_top, size, photo,
                       visibility_api=self._vis)
+        dot.floor_bottom = floor
+        dot.base_y = floor - size
+        dot.platform_rect = platform_rect
+        dot.vx = float(vx)
+        dot.vy = float(vy)
+        dot.in_flight = abs(dot.vx) > 1e-6 or abs(dot.vy) > 1e-6
+        dot.move_to(x, y_top)
         self.dots.append(dot)
         # 掉太多就收走最早那件，别把桌面铺满（桌宠清理，非原版）
         while len(self.dots) > LOOT_MAX:
@@ -342,21 +476,37 @@ class LootSystem:
             if dot.vy > 0.0:
                 dot.vy -= ITEM_GRAB_SPEED * ITEM_PULL_SPEED_X
 
-    def tick_pickups(self, t):
-        """主循环每帧调用：按 60Hz 固定步长跑原版 GrabItems + WorldItem.Update。"""
+    def tick_pickups(self, t, steps=None):
+        """主循环每帧调用：按固定 60Hz tick 跑 GrabItems + WorldItem.Update。
+
+        steps 由统一 SimClock 给出时直接消费（不重复累积）；独立调用/测试不传
+        steps 时退回自身累积器，保持兼容。
+        """
+        if steps is not None:
+            self._tick_t0 = t
+            self._acc = 0.0
+            self.advance_steps(int(steps))
+            return
         if self._tick_t0 is None:
             self._tick_t0 = t
             return
         dt = max(0.0, min(0.1, t - self._tick_t0))
         self._tick_t0 = t
         self._acc += dt
-        steps = 0
-        while self._acc >= og.TICK and steps < 6:
-            self._acc -= og.TICK
-            self._step_tick()
-            steps += 1
+        self.advance_steps(int(self._acc / og.TICK))
+        self._acc -= int(self._acc / og.TICK) * og.TICK
         if self._acc >= og.TICK:
             self._acc = 0.0
+
+    def advance_steps(self, steps):
+        """执行 n 个固定模拟 tick（上限 6，避免卡顿猛补）。"""
+        for _ in range(max(0, min(6, int(steps)))):
+            self._step_tick()
+
+    def pause_resume(self):
+        """老板键隐藏/恢复：清掉累积器，恢复首帧不补算。"""
+        self._tick_t0 = None
+        self._acc = 0.0
 
     def _step_tick(self):
         """一个 60Hz 原版 tick：先 Player.GrabItems，再 WorldItem.Update。"""
@@ -394,7 +544,8 @@ class LootSystem:
             self.flying = []
             return
 
-        # ---- 2) WorldItem.Update：beingGrabbed → position += velocity；否则重力/落地 ----
+        # ---- 2) WorldItem.Update：beingGrabbed → position += velocity；否则重力/摩擦/碰撞 ----
+        vl, _vt, vr, _vb = virtual_screen()
         for dot in list(self.dots):
             pulled = dot.being_grabbed
             if pulled:
@@ -403,28 +554,42 @@ class LootSystem:
                 dot.y += dot.vy * k
                 dot.bob = 0.0
                 dot.move_to(dot.x, dot.y)
+                # 牵引时也要保持在屏幕范围内，后面回落由碰撞处理
             else:
-                floor_bottom = dot.floor_bottom
-                bottom = dot.y + dot.size
-                at_floor = bottom >= floor_bottom - 1e-6 and dot.vy >= 0.0
-                if not at_floor:
-                    dot.vy = min(ITEM_MAX_FALL, dot.vy + ITEM_GRAVITY)
-                    dot.x += dot.vx * k
-                    dot.y += dot.vy * k
-                    new_bottom = dot.y + dot.size
-                    if new_bottom >= floor_bottom:
-                        dot.y = floor_bottom - dot.size
-                        dot.vy = 0.0
-                        dot.vx = 0.0
-                    dot.bob = 0.0
-                    dot.move_to(dot.x, dot.y)
-                else:
-                    # 已落地静止：原版由瓦片碰撞吸收速度；桌宠在此清零
+                # 原版 WorldItem.Update L1020~1029：重力/上限、X 摩擦 0.95、<0.1 归零
+                dot.vy = min(ITEM_MAX_FALL, dot.vy + ITEM_GRAVITY)
+                dot.vx *= ITEM_FRICTION_X
+                if abs(dot.vx) < ITEM_FRICTION_STOP:
                     dot.vx = 0.0
+                old_x = dot.x
+                dot.x += dot.vx * k
+                # 屏幕左右边界当作墙：贴上就停住水平速度（原版撞墙 X*=0.8 后停下）
+                min_x = vl + 2.0
+                max_x = vr - dot.size - 2.0
+                if dot.x < min_x:
+                    dot.x = min_x
+                    dot.vx *= ITEM_WALL_FRICTION_X
+                elif dot.x > max_x:
+                    dot.x = max_x
+                    dot.vx *= ITEM_WALL_FRICTION_X
+                # 找到当前位置脚下的平台面（窗口顶 / 任务栏 / 整条地面线）
+                cx = dot.x + dot.size / 2.0
+                bottom = dot.y + dot.size
+                floor, plat = self._resolve_floor(dot, cx, bottom)
+                dot.floor_bottom = floor
+                if plat != getattr(dot, "platform_rect", None):
+                    dot.platform_rect = plat
+                new_bottom = bottom + dot.vy * k
+                if new_bottom >= floor and dot.vy >= 0.0:
+                    dot.y = floor - dot.size
                     dot.vy = 0.0
-                    if abs(dot.y - dot.base_y) > 1e-6:
-                        dot.y = dot.base_y
-                        dot.move_to(dot.x, dot.y)
+                    dot.base_y = floor - dot.size
+                    # 落地后水平速度继续按 0.95/tick 衰减（滚动而不是瞬停）
+                else:
+                    dot.y += dot.vy * k
+                    dot.base_y = floor - dot.size
+                dot.bob = 0.0
+                dot.move_to(dot.x, dot.y)
             moving = (pulled
                       or abs(dot.vx) > 1e-6 or abs(dot.vy) > 1e-6
                       or abs(dot.y - dot.base_y) > 0.5)
@@ -432,7 +597,9 @@ class LootSystem:
         self.flying = [d for d in self.dots if d.in_flight]
 
     def _finish(self, dot):
-        """PickupItem：收掉图标，按种类结算并播放原版拾取音。"""
+        """PickupItem：背包收得下才消失并播原版拾取音；满包时留在原地。"""
+        if not self.can_collect(dot.kind):
+            return False
         sfx.play("pickup")
         if dot in self.dots:
             self.dots.remove(dot)
@@ -440,85 +607,84 @@ class LootSystem:
         if dot is self.target:
             self.target = None
         self.collect(dot)
+        return True
 
     def finish(self, dot):
         """兼容旧接口名。"""
-        self._finish(dot)
+        return self._finish(dot)
+
+    def can_collect(self, kind: str) -> bool:
+        """背包是否还有位置收下这件掉落物（满包不销毁、不吞物品）。"""
+        entry = inv_mod.LOOT_ITEM.get(kind)
+        if entry is None:
+            return True
+        inv = getattr(self.pet, "inventory", None)
+        if inv is None:
+            return True
+        item_id, n = entry
+        return inv.can_add(item_id, n)
 
     def collect(self, dot):
         take = self.take.get(dot.kind)
         if take:
             take(dot)
 
-    def drop_hand_item(self):
-        """原版拾取不经手：兼容旧接口，清掉遗留画布图层（若有）。"""
-        if self.hand_item is not None:
-            try:
-                self.pet.canvas.delete(self.hand_item)
-            except Exception:
-                pass
-            self.hand_item = None
-        self.hand_photo = None
-
-    def abort(self):
-        """原版没有独立拾取动作可打断：只收遗留手部画布图层，不动地上物品。"""
-        self.drop_hand_item()
+    def _add_item(self, item_id: str, n: int = 1) -> bool:
+        inv = getattr(self.pet, "inventory", None)
+        if inv is None:
+            return True
+        return inv.add(item_id, n) > 0
 
     # ---------------- 结算 ---------------- #
     def take_coin(self, dot):
         pet = self.pet
-        # 原版铜币是最小货币单位；桌宠把三种钱币折成单一整数 coins 记账。
-        pet.coins += 1
-        pet.mood = min(100.0, pet.mood + 0.8)
+        if self._add_item("copper_coin"):
+            pet.mood = min(100.0, pet.mood + 0.8)
 
     def take_silver(self, dot):
         pet = self.pet
-        # 原版 1 银 = 100 铜（自动进位兑换，堆叠上限 100）；桌宠简化按 1:10 折成 coins，
-        # 非原版兑换比率，待分级钱币闭环拍板后再改。
-        pet.coins += 10
-        pet.mood = min(100.0, pet.mood + 2.0)
+        # 原版 1 银 = 100 铜；进钱币第 1 槽，pet.coins 门面自动按 100 进制折算。
+        if self._add_item("silver_coin"):
+            pet.mood = min(100.0, pet.mood + 2.0)
 
     def take_gold(self, dot):
         pet = self.pet
-        # 原版 1 金 = 100 银 = 10000 铜；桌宠简化按 1:100 折成 coins，待拍板。
-        pet.coins += 100
-        pet.mood = min(100.0, pet.mood + 4.0)
+        # 原版 1 金 = 100 银 = 10000 铜。
+        if self._add_item("gold_coin"):
+            pet.mood = min(100.0, pet.mood + 4.0)
 
     def take_apple(self, dot):
-        """砍树掉下来的苹果：进苹果仓，喂它的时候吃一个。"""
+        """砍树掉下来的苹果：进主背包，喂它的时候吃一个。"""
         pet = self.pet
-        pet.apples += 1
-        pet.mood = min(100.0, pet.mood + 1.2)
-        pet.hunger = min(100.0, pet.hunger + 4.0)
+        if self._add_item("apple"):
+            pet.mood = min(100.0, pet.mood + 1.2)
+            pet.hunger = min(100.0, pet.hunger + 4.0)
 
     def take_fish(self, dot):
-        """钓上来的鲈鱼：进鱼仓（和苹果一样是个存货计数，不做菜谱）。"""
+        """钓上来的鲈鱼：进主背包。"""
         pet = self.pet
-        pet.fish += 1
-        pet.mood = min(100.0, pet.mood + 1.6)
-        pet.hunger = min(100.0, pet.hunger + 3.0)
+        if self._add_item("bass"):
+            pet.mood = min(100.0, pet.mood + 1.6)
+            pet.hunger = min(100.0, pet.hunger + 3.0)
 
     def take_crate(self, dot):
-        """木匣：原版是开出来一堆杂货，桌面上简化成「一枚银币 + 一点心情」。"""
+        """木匣：进主背包；原版开匣杂货不展开，保留一点心情反馈。"""
         pet = self.pet
-        pet.crates += 1
-        pet.coins += 10
-        pet.mood = min(100.0, pet.mood + 3.0)
+        if self._add_item("crate"):
+            pet.mood = min(100.0, pet.mood + 3.0)
 
     def take_stone(self, dot):
-        pet = self.pet
-        pet.stones += 1
+        self._add_item("stone")
 
     def take_tombstone(self, dot):
         """挖掉的墓碑掉对应样式的墓碑物品（WorldGen 掉物表 style 0~10）。"""
-        pet = self.pet
-        pet.tombstones = int(getattr(pet, "tombstones", 0)) + 1
+        self._add_item("tombstone")
 
     def take_ore(self, dot):
-        """铜矿：原版是拿去熔成铜锭的原料，这里先记账。"""
+        """铜矿：进主背包。"""
         pet = self.pet
-        pet.ores += 1
-        pet.mood = min(100.0, pet.mood + 0.6)
+        if self._add_item("copper_ore"):
+            pet.mood = min(100.0, pet.mood + 0.6)
 
     # ---------------- 去哪捡（桌宠 AI 寻路） ---------------- #
     def in_grab_box(self, dot) -> bool:
@@ -553,10 +719,6 @@ class LootSystem:
     def in_reach(self) -> bool:
         """脚边是不是已有落进原版抓取框的物品（优先级阶梯用）。"""
         return any(self.in_grab_box(d) for d in self.dots)
-
-    def check_pickup(self):
-        """兼容旧接口：拾取已在 tick_pickups 中每 tick 自动执行。"""
-        return self.in_reach()
 
     def go(self):
         """桌宠 AI 寻路：挑最近的一件同层掉落物走过去；抓取交给原版 tick。"""

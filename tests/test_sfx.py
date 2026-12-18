@@ -24,8 +24,9 @@ EXPECT = {
     "pickup": (0.10, 0.45),
     "jump": (0.02, 0.45),
     "splash": (0.10, 0.45),
+    "eat": (0.25, 0.60),       # 原版 Item_2.wav 完整时长 0.557s（45% 增益）
 }
-check_true("SFX 表七个键", set(paths.SFX) == set(EXPECT), str(sorted(paths.SFX)))
+check_true("SFX 表八个键", set(paths.SFX) == set(EXPECT), str(sorted(paths.SFX)))
 for name, (lo, hi) in EXPECT.items():
     p = paths.SFX[name]
     check_true("素材存在 %s" % name, os.path.exists(p), p)

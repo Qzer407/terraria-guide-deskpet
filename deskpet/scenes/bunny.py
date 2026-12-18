@@ -269,8 +269,10 @@ class Bunny:
         if not self.active or self.dying:
             return
         attack = og.ARROW_DMG if damage is None else damage
+        mods = self.pet.buffs.stats() if getattr(self.pet, "buffs", None) else {}
+        attack = attack * (1.0 + mods.get("damage", 0.0))
         net = og.reduce_outgoing(attack, og.BUNNY_DEFENSE)
-        if random.random() < og.CRIT_CHANCE:
+        if random.random() < og.CRIT_CHANCE + mods.get("crit", 0.0):
             net *= og.CRIT_MULT
         self.hp -= net
         self.flash_until = timebase.now() + HIT_FLASH

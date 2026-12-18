@@ -102,6 +102,25 @@ def save(pet):
         # 复活点（上次睡觉位置）；None = 没睡过，复活时屏幕正中掉落
         "sleep_spawn": getattr(pet, "sleep_spawn", None),
     }
+    # 背包完整槽位（10×5 + 钱币/弹药/垃圾桶）；旧计数仍写一份给旧版回退读
+    inv = getattr(pet, "inventory", None)
+    if inv is not None:
+        try:
+            data["inventory"] = inv.to_state()
+        except Exception:
+            pass
+    buffs = getattr(pet, "buffs", None)
+    if buffs is not None:
+        try:
+            data["buffs"] = buffs.to_state()
+        except Exception:
+            pass
+    bestiary = getattr(pet, "bestiary", None)
+    if bestiary is not None:
+        try:
+            data["bestiary"] = bestiary.to_state()
+        except Exception:
+            pass
     # 多外观档案（皮肤 → 我的外观）：characters 列表 + 当前激活 / 下一个 id
     store_app = getattr(pet, "appearances", None)
     if store_app is not None:
