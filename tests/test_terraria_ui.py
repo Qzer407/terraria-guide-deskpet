@@ -13,6 +13,7 @@ from PIL import Image  # noqa: E402
 from deskpet import paths, win32  # noqa: E402
 from deskpet.ui import actions  # noqa: E402
 from deskpet.ui import terraria_dialogs as dialogs  # noqa: E402
+from deskpet.ui import terraria_inventory as inventory  # noqa: E402
 from deskpet.ui import terraria_theme as theme  # noqa: E402
 from deskpet.ui import terraria_widgets as widgets  # noqa: E402
 from deskpet.ui.terraria_menu import TerrariaMenu  # noqa: E402
@@ -27,6 +28,8 @@ def main():
         "settings_inputs_border.png": (66, 32),
         "settings_toggle.png": (30, 14),
         "settings_panel.png": (8, 30),
+        "inventory_back.png": (52, 52),
+        "inventory_back9.png": (52, 52),
     }
     ok_files, ok_size = True, True
     for name, size in expected.items():
@@ -271,29 +274,61 @@ def main():
                    "spawn=%d scale=%d hotkey=%d" % (sp.W, scp.W, hk.W))
         p._close_hotkey_panel()
 
-        # 弹窗
+        # 弹窗（状态面板：原版主背包 10×5 槽位）
+        rects = inventory.slot_rects(1.0)
+        check_true("背包槽位是原版 10×5 布局（0.85 缩放、步长 56、起点 20）",
+                   len(rects) == 50
+                   and rects[0] == (20, 20, 44, 44)
+                   and rects[9] == (448, 20, 44, 44)
+                   and rects[10] == (20, 67, 44, 44)
+                   and rects[49] == (448, 210, 44, 44),
+                   str((rects[0], rects[9], rects[10], rects[49])))
+        status_items = [
+            (paths.COPPER_COIN, 12), (paths.APPLE, 3), (paths.BASS, 2),
+            (paths.WOODEN_CRATE, 1), (paths.STONE_BLOCK, 0),
+            (paths.COPPER_ORE, 5), (paths.TOMBSTONE_ITEM, 2),
+        ]
+        geom = inventory.compose_inventory(1.0, status_items)
+        sizes = {e["path"]: e["icon_size"] for e in geom["items"]}
+        check_true("背包物品按原版 0.85 缩放 + 32px 上限绘制",
+                   len(geom["items"]) == 7
+                   and sizes[paths.COPPER_COIN] == (10, 10)
+                   and sizes[paths.APPLE] == (20, 22)
+                   and sizes[paths.BASS] == (27, 27)
+                   and sizes[paths.STONE_BLOCK] == (14, 14)
+                   and sizes[paths.TOMBSTONE_ITEM] == (22, 26),
+                   str(sizes))
+        bg_img = geom["image"]
+        check_true("首行用 Inventory_Back9、其余行用 Inventory_Back 原版槽底",
+                   bg_img.getpixel((470, 42))[:3] == (63, 82, 151)
+                   and bg_img.getpixel((42, 89))[:3] == (63, 65, 151)
+                   and bg_img.getpixel((20, 20))[3] == 0,
+                   "%s / %s" % (bg_img.getpixel((470, 42)),
+                                bg_img.getpixel((42, 89))))
+        check_true("背包窗口按原版网格尺寸 + 底部按钮栏",
+                   (geom["W"], geom["H"]) == (512, 304)
+                   and inventory.BTN_W == 60 and inventory.BTN_H == 28,
+                   "%dx%d" % (geom["W"], geom["H"]))
+        check_true("7 种状态物资贴图都能按原版规则加载",
+                   all(inventory._load_item_icon(path, 1.0) is not None
+                       for path, _n in status_items))
+
         d = actions.show_status(p)
         pump(p, 0.08)
-        texts = [d._canvas.itemcget(i, "text")
-                 for i in d._canvas.find_all()
-                 if d._canvas.type(i) == "text"] if hasattr(d, "_canvas") else []
-        check_true("状态弹窗返回原版风格窗口",
-                   d is not None and bool(d.winfo_exists()))
+        check_true("状态弹窗是原版背包风格窗口且老板键隐藏态下不显示",
+                   d is not None and bool(d.winfo_exists())
+                   and d.state() == "withdrawn")
         st_texts = []
         if d is not None and d.winfo_exists():
             scv = d.winfo_children()[0]
             st_texts = [scv.itemcget(i, "text") for i in scv.find_all()
                         if scv.type(i) == "text"]
-        check_true("状态弹窗用物品图标代替物品名称文字",
-                   bool(st_texts) and
-                   not any(w in " ".join(st_texts)
-                           for w in ("金币", "苹果", "鱼", "石块", "铜矿",
-                                     "墓碑", "木匣", "枚", "个", "条", "块"))
-                   and all(actions._status_icon(path, 1.0) is not None
-                           for path in (
-                               paths.COPPER_COIN, paths.APPLE, paths.BASS,
-                               paths.WOODEN_CRATE, paths.STONE_BLOCK,
-                               paths.COPPER_ORE, paths.TOMBSTONE_ITEM)),
+        check_true("状态背包用物品图标+堆叠数字代替物品名称文字",
+                   bool(st_texts)
+                   and "物品栏" in st_texts and "关闭" in st_texts
+                   and not any(w in " ".join(st_texts)
+                               for w in ("金币", "苹果", "鱼", "石块", "铜矿",
+                                         "墓碑", "木匣", "枚", "个", "条", "块")),
                    str(st_texts))
         has_esc = bool(d is not None and d.bind("<Escape>"))
         if d is not None:

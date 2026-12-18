@@ -22,6 +22,7 @@ import deskpet.world as world
 from deskpet import scaling, store
 from deskpet.paths import APP_NAME, AUTOSTART_VBS, CONFIG_PATH
 from deskpet.ui.terraria_dialogs import show_dialog
+from deskpet.ui.terraria_inventory import show_inventory
 from deskpet.win32 import virtual_screen
 
 # 睡觉的时长窗（秒）：自然醒。菜单点的和随机犯困的都用这一个
@@ -400,43 +401,26 @@ def toggle_autostart(pet):
 # --------------------------------------------------------------------------- #
 # 对话框
 # --------------------------------------------------------------------------- #
-def _status_icon(path, ui, max_h=28):
-    """状态面板物品图标：保留原版像素比例，只把超过 max_h 的大图缩到统一行高。"""
-    try:
-        img = _about_icon(path)
-        if img is None:
-            return None
-        limit = max(1, int(round(max_h * max(1.0, float(ui or 1.0)))))
-        if img.height > limit:
-            w = max(1, int(round(img.width * limit / float(img.height))))
-            img = img.resize((w, limit), Image.NEAREST)
-        return img
-    except Exception:
-        return None
-
-
 def show_status(pet):
     left = pet.rain_left() if hasattr(pet, "rain_left") else 0.0
     if left > 0:
         sky = "下雨（手动，还剩 %d 秒）" % int(round(left))
     else:
         sky = world.weather()
-    ui = max(1.0, float(getattr(pet, "ui", 1.0) or 1.0))
-    chips = [
-        [(_status_icon(paths.COPPER_COIN, ui), str(int(pet.coins))),
-         (_status_icon(paths.APPLE, ui), str(int(pet.apples))),
-         (_status_icon(paths.BASS, ui), str(int(pet.fish))),
-         (_status_icon(paths.WOODEN_CRATE, ui), str(int(pet.crates)))],
-        [(_status_icon(paths.STONE_BLOCK, ui), str(int(pet.stones))),
-         (_status_icon(paths.COPPER_ORE, ui), str(int(pet.ores))),
-         (_status_icon(paths.TOMBSTONE_ITEM, ui),
-          str(int(getattr(pet, "tombstones", 0))))],
+    items = [
+        (paths.COPPER_COIN, int(pet.coins)),
+        (paths.APPLE, int(pet.apples)),
+        (paths.BASS, int(pet.fish)),
+        (paths.WOODEN_CRATE, int(pet.crates)),
+        (paths.STONE_BLOCK, int(pet.stones)),
+        (paths.COPPER_ORE, int(pet.ores)),
+        (paths.TOMBSTONE_ITEM, int(getattr(pet, "tombstones", 0))),
     ]
-    return show_dialog(
-        pet, "状态",
-        f"饱食 {int(pet.hunger)} · 心情 {int(pet.mood)} · 亲密 {int(pet.intimacy)}",
-        chips=chips,
-        footer=f"现在 {world.phase()} · 天气{sky}")
+    stats = (f"饱食 {int(pet.hunger)} · 心情 {int(pet.mood)} · "
+             f"亲密 {int(pet.intimacy)}")
+    footer = f"现在 {world.phase()} · 天气{sky}"
+    return show_inventory(pet, items=items, title="物品栏",
+                          stats=stats, footer=footer)
 
 
 def _about_icon(path, box=None):
