@@ -11,6 +11,12 @@ from __future__ import annotations
 
 WELL_FED = 26
 WELL_FED_TICKS = 18000
+# 原版 BuffID 216「雀宝宝 / BabyBird」（Lang BuffName.BabyBird），
+# 由雀杖（ItemID 4281）施加：只要 Buff 生效且有雀杖，原版 Player.UpdateBuffs
+# 会给没有雀宝宝的玩家补召一只，并把 buffTime 续到 18000 tick。
+FINCH_BABY = 216
+FINCH_BUFF_TICKS = 3600       # 原版使用物品/自动召唤 AddBuff 的初始时长
+FINCH_BUFF_REFRESH = 18000    # Player.cs BuffID 216 分支每 tick 刷新的时长
 MAX_TICKS = 24 * 3600 * 60  # 防坏档的硬上限（1 天）
 
 # 原版 Player.cs L12613-12627（经典难度 Well Fed / buffType 26）逐项数值：
@@ -113,8 +119,8 @@ class Buffs:
 
         原版 Player.cs L61625-61629：只有召唤武器（sItem.summon）才把
         `KnockBack += minionKB`；Well Fed 的 minion_kb = +0.5，非召唤武器
-        不受影响。桌宠没有召唤武器系统，这里提供同口径接口给召唤/小兵类
-        调用方消费，避免 minion_kb 只是死数据。
+        不受影响。雀杖（ItemID 4281）召唤雀宝宝弹幕命中时通过这里取
+        实际击退，保证 minion_kb 不是死数据。
         """
         try:
             kb = float(base)

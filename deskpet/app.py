@@ -41,6 +41,7 @@ from deskpet.loot import (ITEM_GRAB_RANGE, ITEM_GRAB_SPEED,
                           ITEM_GRAB_SPEED_MAX, ITEM_PULL_SPEED_X,
                           LOOT_LIFE, LOOT_MAX)
 from deskpet.scenes import bunny as bunny_scene
+from deskpet.combat import minion as minion_mod
 from deskpet.scenes import fishing as fishing_scene
 from deskpet.scenes import grave as grave_scene
 from deskpet.scenes import mining as mining_scene
@@ -407,6 +408,19 @@ class DeskPet:
         # 并按表上的 first 时间窗给出「第一次什么时候来」
         self.battle = battle.BattleScene(self)
         self.event = nymph.NymphEvent(self)
+        # 雀杖 / 雀宝宝（原版 ItemID 4281、ProjectileID 759、BuffID 216）：
+        # 老档第一次升级时补发一把雀杖并记位，之后和原版一样：只要背包里有雀杖，
+        # 启动 / 复活就 AutoFinchStaff 自动召出；死了随主人一起消失。
+        self._finch_granted = state_schema.safe_bool(
+            state.get("finch_staff_granted", False), False)
+        if not self._finch_granted:
+            if self.inventory.count_main("finch_staff") > 0:
+                self._finch_granted = True
+            elif self.inventory.add("finch_staff", 1) > 0:
+                self._finch_granted = True
+            # 背包 50 格全满时不记位，下次腾出空位再补发
+        self.minion = minion_mod.FinchMinion(self)
+        self.minion.auto_finch_staff()
         # 砍树：菜单点的一次性动作，不进 RULES（它不是敌人，是「他在干活」）
         self.chop = chop_scene.ChopTree(self)
         # 兔子：桌面上的原版小动物，不打架，纯溜达
@@ -504,6 +518,17 @@ class DeskPet:
     @property
     def apples(self) -> int:
         return self._inv_count("apple")
+
+    def use_inventory_item(self, item_id: str) -> bool:
+        """使用背包物品（桌宠的「手持使用」入口）。
+
+        目前可主动使用的是雀杖（ItemID 4281）：施加 Buff 216 并召出雀宝宝；
+        实际召唤逻辑在 combat.minion.FinchMinion（每次 36 tick 冷却）。
+        """
+        if item_id == "finch_staff":
+            mn = getattr(self, "minion", None)
+            return bool(mn.use_finch_staff() if mn is not None else False)
+        return False
 
     @apples.setter
     def apples(self, value):
@@ -924,6 +949,12 @@ class DeskPet:
             crash.log_error("立墓碑", exc)
         self._last_killer = None
         self._last_hit_dir = 0
+        # 原版人死 → 雀宝宝随 Buff 216 一起消失；复活时 AutoFinchStaff 再补召
+        try:
+            self.minion.despawn()
+            self.buffs.remove(buffs_mod.FINCH_BABY)
+        except Exception:
+            pass
         self._mobs_leave()
         self.revive_at = timebase.now() + og.GUIDE_REVIVE_SECONDS
         sfx.play_voice_death()
@@ -1007,6 +1038,11 @@ class DeskPet:
         self._place()
         if stone is not None and stone.alive():
             self.grave_dig.assign(stone)
+        # 原版重生流程同样会调用 AutoFinchStaff：有雀杖就重新召出雀宝宝
+        try:
+            self.minion.auto_finch_staff()
+        except Exception as exc:
+            crash.log_error("雀宝宝复活召唤", exc)
 
     def _tick_knock(self, dt):
         """把剩下的击退距离走完。只挪 x，不改状态、不碰 y。"""
@@ -2245,6 +2281,10 @@ class DeskPet:
                 self.eye_helper.update(
                     sleeping=sleeping, time_sleeping=time_sleeping,
                     moderately_damaged=damaged)
+                # Buff 216 续时 / 补召，以及雀宝宝 AI 都走同一条 60Hz 时钟
+                self.minion.tick_buff()
+                if self.minion.active:
+                    self.minion.step_tick()
             # 原版 buffTime 同为 60Hz 递减；老板键隐藏时模拟暂停，buff 也停
             self.buffs.tick(tick_steps)
 
@@ -2414,6 +2454,11 @@ class DeskPet:
         else:
             self._set_pad(0, 0)
         self.sprite.draw(t)
+        # 雀宝宝画在当前最上层的画布（战斗舞台 / 事件舞台 / 主画布）
+        try:
+            self.minion.draw()
+        except Exception as exc:
+            crash.log_error("雀宝宝绘制", exc)
 
         # ---- 天气：下雨时在窗口顶上飘几条雨丝 ----
         # 只有雨、没有全屏叠加窗：为了天气给桌面铺一层透明全屏窗，每秒要重绘

@@ -26,6 +26,14 @@ def main():
     pump(p, 0.3)
 
     ev = p.event
+    # 本组只量「向导木箭」的射击/减伤节奏：默认桌宠现在会带雀宝宝，
+    # 它的 15 tick 命中会插进 HP 变化里，测得的间隔就不是箭的间隔了。
+    # 雀宝宝对宁芙的伤害/击退在 test_minion.py 单独覆盖。
+    try:
+        p.minion.despawn()
+        p.buffs.remove(216)
+    except Exception:
+        pass
     states = []
     orig_set = ev._set_state
 

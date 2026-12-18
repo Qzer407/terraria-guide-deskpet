@@ -264,49 +264,65 @@ def _sleep_image(width: int) -> Image.Image:
 # ---------------- 原版表情气泡（EmoteBubble） ---------------- #
 # 原版 MakeLocalPlayerEmote(emoteId) → NewBubble(..., 360)，即 360 tick = 6 秒；
 # 气泡画在玩家头顶，比例 1 游戏像素 = k 桌面像素。
-# 气泡底框来自 151 个原版界面图标逐像素多数投票还原的「空白原版气泡」
-# （bubble_template.png，32×26）；表情内容用 Wiki 原版 Emote_*.gif 的两个
-# 原版帧，位置与原版截图裁出的 icon 首帧逐像素一致（居中 x, y-2）。
-# 原版 EmoteBubble.Update 每 8 tick 切一帧、lifeTime 360 tick；此处照搬。
+# 素材统一取自原版 Images/Extra_48.png（8 列 × 39 行，34×28/格）：
+#   row 0 col 1 = 正常气泡底框；row 0 col 0 = 首尾 6 tick 的空白小气泡；
+#   row 1 + eid/4，col = eid%4*2 + frame = 两帧表情。
+# 原版 EmoteBubble.Draw：生命 <6 tick 或已过 <6 tick 时只画 col0 空白气泡且不画表情；
+# Update 每 8 tick 切换表情帧；lifeTime 360 tick；此处逐条照搬。
 _EMOTE_BUBBLE_LIFE = 360.0 / 60.0
 _EMOTE_FRAME_SEC = 8.0 / 60.0
+_EMOTE_FADE_TICKS = 6
 _EMOTE_IMG: dict = {}
 
 
-def _emote_frames(eid: int, k: float):
-    """返回该表情按原版气泡框合成后的全部帧（按 k 最近邻放大）。"""
-    key = (int(eid), round(float(k), 3))
-    frames = _EMOTE_IMG.get(key)
-    if frames is not None:
-        return frames
+def _emote_cell(eid: int, frame: int, fade: bool, k: float):
+    """原版 Extra_48 单元格按 k 最近邻放大（返回独立副本，不保留透明边）。"""
+    key = (int(eid), int(frame), bool(fade), round(float(k), 3))
+    im = _EMOTE_IMG.get(key)
+    if im is not None:
+        return im
     base_dir = os.path.join(pet_paths.UI_DIR, "emotes")
-    tpl = Image.open(os.path.join(base_dir, "bubble_template.png")).convert("RGBA")
-    gif = Image.open(os.path.join(base_dir, "%03d.gif" % int(eid)))
-    out = []
-    try:
-        n = max(1, int(getattr(gif, "n_frames", 1)))
-    except Exception:
-        n = 1
-    for i in range(n):
-        try:
-            gif.seek(i)
-        except Exception:
-            pass
-        fr = gif.convert("RGBA")
-        comp = tpl.copy()
-        ox = (tpl.width - fr.width) // 2
-        oy = (tpl.height - fr.height) // 2 - 2
-        if 0 <= ox and 0 <= oy and ox + fr.width <= tpl.width and oy + fr.height <= tpl.height:
-            comp.alpha_composite(fr, (ox, oy))
-        if abs(float(k) - 1.0) > 1e-6:
-            w = max(1, int(round(comp.width * float(k))))
-            h = max(1, int(round(comp.height * float(k))))
-            comp = comp.resize((w, h), Image.NEAREST)
-        out.append(comp)
-    if not out:
-        out = [tpl]
-    _EMOTE_IMG[key] = out
-    return out
+    atlas = Image.open(os.path.join(base_dir, "extra_48.png")).convert("RGBA")
+    cw = atlas.width // 8
+    ch = atlas.height // 39
+    if fade:
+        comp = atlas.crop((0, 0, cw, ch))
+    else:
+        eid = int(eid)
+        col = eid % 4 * 2 + (1 if int(frame) else 0)
+        row = 1 + eid // 4
+        comp = atlas.crop((cw, 0, cw * 2, ch)).copy()
+        comp.alpha_composite(atlas.crop((col * cw, row * ch,
+                                         (col + 1) * cw, (row + 1) * ch)))
+    kk = float(k)
+    if abs(kk - 1.0) > 1e-6:
+        w = max(1, int(round(comp.width * kk)))
+        h = max(1, int(round(comp.height * kk)))
+        comp = comp.resize((w, h), Image.NEAREST)
+    _EMOTE_IMG[key] = comp
+    return comp
+
+
+def _emote_frames(eid: int, k: float):
+    """原版两帧表情（含正常气泡底框，34×28 单元格）。"""
+    return [_emote_cell(eid, 0, False, k), _emote_cell(eid, 1, False, k)]
+
+
+def _emote_fade(k: float):
+    """首尾 6 tick 的空白气泡（Extra_48 row0 col0，34×28 单元格）。"""
+    return _emote_cell(0, 0, True, k)
+
+
+def _bubble_anchor(pet):
+    """气泡底边中点（原版 origin=(frame.Width/2, frame.Height)）。
+
+    Extra_48 单元格 34×28，可见气泡占左上 32×26；为了保持与原有可见气泡
+    「底边中心对齐玩家头顶」的位置一致，画布锚点需补 (k, 2k)。
+    """
+    w, h = pet._win_size()
+    art = pet.art_size()
+    k = pet.k
+    return w / 2.0 + k, h - art + 5.0 * k
 
 
 def clear_emote_bubble(pet):
@@ -325,12 +341,13 @@ def emote_bubble(pet, eid: int):
     now = timebase.now()
     frames = _emote_frames(eid, pet.k)
     photos = [ImageTk.PhotoImage(pet._to_photo(im)) for im in frames]
-    w, _h = pet._win_size()
-    art = pet.art_size()
-    y = pet._win_size()[1] - art + 3.0 * pet.k
-    item = pet.canvas.create_image(w / 2.0, y, image=photos[0], anchor="s")
+    fade_photo = ImageTk.PhotoImage(pet._to_photo(_emote_fade(pet.k)))
+    cx, cy = _bubble_anchor(pet)
+    # 原版 lifeTimeStart - lifeTime = 0 < 6：起始前 6 tick 显示空白小气泡
+    item = pet.canvas.create_image(cx, cy, image=fade_photo, anchor="s")
     pet.emote_bubble_state = {
-        "item": item, "photo": photos[0], "photos": photos,
+        "item": item, "photo": fade_photo, "photos": photos,
+        "fade_photo": fade_photo, "fade": True,
         "frame_idx": 0, "start": now, "eid": int(eid),
         "until": now + _EMOTE_BUBBLE_LIFE,
     }
@@ -349,20 +366,33 @@ def _step_emote_bubble(pet):
     if now >= st["until"]:
         clear_emote_bubble(pet)
         return
+    start = st.get("start", now)
+    until = st.get("until", now)
+    elapsed_ticks = int(max(0.0, now - start) * 60.0 + 1e-9)
+    remain_ticks = int(max(0.0, until - now) * 60.0 + 1e-9)
+    fade = elapsed_ticks < _EMOTE_FADE_TICKS or remain_ticks < _EMOTE_FADE_TICKS
     photos = st.get("photos") or [st.get("photo")]
-    if len(photos) > 1:
-        idx = int(max(0.0, now - st.get("start", now)) / _EMOTE_FRAME_SEC) % len(photos)
-        if idx != st.get("frame_idx"):
+    if fade:
+        if not st.get("fade"):
+            st["fade"] = True
+            st["photo"] = st.get("fade_photo") or photos[0]
+            try:
+                pet.canvas.itemconfigure(st["item"], image=st["photo"])
+            except Exception:
+                pass
+    else:
+        idx = int(elapsed_ticks // 8) % len(photos)
+        if st.get("fade") or idx != st.get("frame_idx"):
+            st["fade"] = False
             st["frame_idx"] = idx
+            st["photo"] = photos[idx]
             try:
                 pet.canvas.itemconfigure(st["item"], image=photos[idx])
             except Exception:
                 pass
-    w, _h = pet._win_size()
-    art = pet.art_size()
-    y = pet._win_size()[1] - art + 3.0 * pet.k
+    cx, cy = _bubble_anchor(pet)
     try:
-        pet.canvas.coords(st["item"], w / 2.0, y)
+        pet.canvas.coords(st["item"], cx, cy)
         pet.canvas.tag_raise(st["item"])
     except Exception:
         pass

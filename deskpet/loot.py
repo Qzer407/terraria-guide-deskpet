@@ -97,6 +97,7 @@ class LootDot:
         self.vy = 0.0
         self.being_grabbed = False  # 本 tick 被 GrabItems 标记
         self.in_flight = False      # 正被牵引 / 回落中：位置由 tick_pickups 管
+        self.implicit_floor = None  # 无真实平台时的整条地面线（普通地面/显式 floor_bottom）
         self.bob = 0.0
         self.born = timebase.now()
         self._vis = visibility_api
@@ -344,55 +345,135 @@ class LootSystem:
             out.append((top, left, right, bot))
         return out
 
-    def _resolve_side_collision(self, dot, old_x):
-        """水平移动后撞到窗口侧壁：贴边并把 vx 归零（TileCollision 同轴归零）。"""
-        rects = self._solid_rects_near(dot)
-        if not rects:
-            return
-        size = dot.size
-        top_y, bot_y = dot.y, dot.y + size
-        for top, left, right, bottom in rects:
-            # 站在顶面上（或已高于顶面）不算侧壁；只有与窗口竖直范围相交才算
-            if bot_y <= top + 0.5 or top_y >= bottom - 0.5:
-                continue
-            x0, x1 = dot.x, dot.x + size
-            if x1 <= left + 0.01 or x0 >= right - 0.01:
-                continue
-            # 用移动前的水平位置判断从哪一侧撞入
-            old_x1 = old_x + size
-            if old_x1 <= left + 0.5:
-                dot.x = left - size
-            elif old_x >= right - 0.5:
-                dot.x = right
-            elif (x0 + x1) * 0.5 < (left + right) * 0.5:
-                dot.x = left - size
-            else:
-                dot.x = right
-            dot.vx = 0.0
+    def _surfaces_near(self, dot):
+        """掉落物 hitbox 周围所有表面，归一化为 (top, left, right, bottom)。
 
-    def _resolve_floor(self, dot, cx, bottom):
-        """返回 (floor_bottom, platform_rect) ；滚动越过平台边会自动落到下一层。"""
-        fn = self.surface_provider
-        if dot.platform_rect is not None:
-            left, right, top = dot.platform_rect[:3]
-            if left <= cx <= right:
-                return top, dot.platform_rect
-            # 滚出平台：从旧平台面往下找最近一层（窗口顶 / 任务栏）
-            cands = [s for s in self._surfaces(cx, top + 0.5)
-                     if s[0] > top + 0.5
-                     and s[1] - 0.5 <= cx <= s[2] + 0.5]
-            if cands:
-                ntop, nl, nr = min(cands, key=lambda s: s[0])[:3]
-                return ntop, (nl, nr, ntop)
+        bottom 有限 => 实心盒（窗口，原版实心瓦片：顶/侧/底都碰撞）；
+        bottom = inf => 只有顶面的平台（任务栏/地面线/3 元组平台）。
+        原版 Collision.TileCollision 按 item hitbox 完整 AABB 检查，而不是只看中心点。
+        """
+        hb = WORLD_ITEM_HITBOX * float(self.pet.k)
+        cx = dot.x + dot.size / 2.0
+        bl = cx - hb / 2.0
+        br = cx + hb / 2.0
+        bottom = dot.y + dot.size
+        probes = (bl + 0.5, cx, br - 0.5)
+        out = []
+        seen = set()
+
+        def add(s):
+            if isinstance(s, dict):
+                top = float(s["top"])
+                left = float(s["left"])
+                right = float(s["right"])
+                bot = float(s.get("bottom", math.inf))
+            elif isinstance(s, (list, tuple)) and len(s) >= 3:
+                top = float(s[0])
+                left = float(s[1])
+                right = float(s[2])
+                bot = float(s[3]) if len(s) >= 4 else math.inf
+            else:
+                return
+            if right <= left:
+                return
+            key = (round(top, 3), round(left, 3), round(right, 3),
+                   None if not math.isfinite(bot) else round(bot, 3))
+            if key in seen:
+                return
+            seen.add(key)
+            out.append((top, left, right, bot))
+
+        if callable(self.surface_provider):
+            for xq in probes:
+                try:
+                    raw = self.surface_provider(xq, bottom) or []
+                except Exception:
+                    raw = []
+                for s in raw:
+                    add(s)
+        else:
+            # 真实桌面：脚下三个探针的工作区/窗口顶面 + 当前高度附近的实心窗口
+            for xq in probes:
+                for s in self._default_surfaces_below(xq, bottom):
+                    add(s)
+            for s in self._solid_rects_near(dot):
+                add(s)
+        imp = getattr(dot, "implicit_floor", None)
+        if imp is not None:
+            add((float(imp), -1e12, 1e12, math.inf))
+        return out
+
+    @staticmethod
+    def _tile_collision(old_body, dx, dy, surfaces, k):
+        """原版 Collision.TileCollision 的桌面矩形版（分轴 AABB）。
+
+        返回 (res_dx, res_dy, land_top, ceil_bottom):
+        * 目标 AABB（old + vel）与表面相交时，按移动前位置相对表面的方位选轴：
+          脚在顶面之上 -> 落顶（Y 轴）；右侧贴左壁 -> 挡 X；左侧贴右壁 -> 挡 X；
+          头在底面之下 -> 顶住（Y 轴）。这就是原版角落不卡死的分轴判定；
+        * 每轴取最近障碍；平台（bottom=inf）只有顶面，不挡侧壁/底面；
+        * 已重叠（旧位置就在盒内）不挤出，与原版一致。
+        """
+        left, top, right, bottom = old_body
+        t_l, t_r = left + dx, right + dx
+        t_t, t_b = top + dy, bottom + dy
+        eps = 1e-6
+        res_x, res_y = dx, dy
+        land_tops = []
+        ceil_bottoms = []
+        x_hits = []
+        for st, sl, sr, sb in surfaces:
+            solid = math.isfinite(sb) and sb > st + 0.5
+            horiz = (t_r > sl and t_l < sr)
+            # 1) 从上方落到顶面（平台与实心盒都有）
+            if horiz and bottom <= st + eps and t_b > st + eps:
+                if not solid or t_t < sb:
+                    land_tops.append(st)
+                    continue
+            if not solid:
+                continue
+            # 2) 实心盒完整 AABB 相交判定
+            if not (t_r > sl + eps and t_l < sr - eps
+                    and t_b > st + eps and t_t < sb - eps):
+                continue
+            if right <= sl + eps:
+                # 向右撞左壁（overlap 保证 dx>0）
+                x_hits.append(sl - right)
+            elif left >= sr - eps:
+                # 向左撞右壁
+                x_hits.append(sr - left)
+            elif top >= sb - eps:
+                # 从下方顶到底面（原版 +0.01 px 防粘）
+                ceil_bottoms.append(sb - top + 0.01 * k)
+        land_top = None
+        if land_tops:
+            land_top = min(land_tops)
+            res_y = land_top - bottom
+        elif ceil_bottoms:
+            res_y = max(ceil_bottoms)
+        if x_hits:
+            if dx > 0:
+                res_x = min(x_hits)
+            elif dx < 0:
+                res_x = max(x_hits)
+            else:
+                res_x = 0.0
+        return res_x, res_y, land_top, (max(ceil_bottoms) if ceil_bottoms else None)
+
+    def _support_below(self, dot, surfaces):
+        """当前 hitbox 水平覆盖范围内、脚下最近的可站立顶面。"""
+        bl, _bt, br, bb = self._dot_hitbox(dot)
+        cands = [s for s in surfaces
+                 if s[1] < br - 1e-6 and s[2] > bl + 1e-6
+                 and s[0] >= bb - 0.5]
+        if not cands:
             return float(dot.floor_bottom), None
-        if callable(fn):
-            cands = [s for s in self._surfaces(cx, bottom)
-                     if s[0] >= bottom - 0.5
-                     and s[1] - 0.5 <= cx <= s[2] + 0.5]
-            if cands:
-                ntop, nl, nr = min(cands, key=lambda s: s[0])[:3]
-                return ntop, (nl, nr, ntop)
-        return float(dot.floor_bottom), None
+        top, left, right, _bot = min(cands, key=lambda s: s[0])
+        imp = getattr(dot, "implicit_floor", None)
+        if imp is not None and left <= -1e11:
+            return top, None
+        return top, (left, right, top)
+
 
     # ---------------- 掉在地上 ---------------- #
     def drop(self, sx, sy, kind="coin", *, vx=0.0, vy=0.0,
@@ -422,10 +503,18 @@ class LootSystem:
             else:
                 floor = float(sy)
             if self.surface_provider is not None:
+                hb = WORLD_ITEM_HITBOX * float(pet.k)
                 dcx = x + size / 2.0
-                cands = [s for s in self._surfaces(dcx, sy)
-                         if s[0] >= sy - 0.5
-                         and s[1] - 0.5 <= dcx <= s[2] + 0.5]
+                bl, br = dcx - hb / 2.0, dcx + hb / 2.0
+                cands = []
+                seen_s = set()
+                for xq in (bl + 0.5, dcx, br - 0.5):
+                    for s in self._surfaces(xq, sy):
+                        if s in seen_s:
+                            continue
+                        seen_s.add(s)
+                        if s[0] >= sy - 0.5 and s[1] < br and s[2] > bl:
+                            cands.append(s)
                 if cands:
                     ntop, nl, nr = min(cands, key=lambda s: s[0])[:3]
                     floor = ntop
@@ -441,6 +530,8 @@ class LootSystem:
         dot.floor_bottom = floor
         dot.base_y = floor - size
         dot.platform_rect = platform_rect
+        dot.implicit_floor = (float(floor)
+                              if platform_rect is None else None)
         dot.vx = float(vx)
         dot.vy = float(vy)
         dot.in_flight = abs(dot.vx) > 1e-6 or abs(dot.vy) > 1e-6
@@ -635,21 +726,34 @@ class LootSystem:
         for dot in list(self.dots):
             pulled = dot.being_grabbed
             if pulled:
+                # 原版 beingGrabbed：只 ApplyMovement(position += velocity)，不做碰撞
                 dot.being_grabbed = False
                 dot.x += dot.vx * k
                 dot.y += dot.vy * k
                 dot.bob = 0.0
                 dot.move_to(dot.x, dot.y)
-                # 牵引时也要保持在屏幕范围内，后面回落由碰撞处理
             else:
-                # 原版 WorldItem.Update L1020~1029：重力/上限、X 摩擦 0.95、<0.1 归零
+                # 原版 WorldItem.Update：重力/上限、X 摩擦 0.95、<0.1 归零
                 dot.vy = min(ITEM_MAX_FALL, dot.vy + ITEM_GRAVITY)
                 dot.vx *= ITEM_FRICTION_X
                 if abs(dot.vx) < ITEM_FRICTION_STOP:
                     dot.vx = 0.0
-                old_x = dot.x
-                dot.x += dot.vx * k
-                # 屏幕边界与窗口侧壁（原版实心格；被挡轴速度立即归零）
+                surfaces = self._surfaces_near(dot)
+                old_body = self._dot_hitbox(dot)
+                dx = dot.vx * k
+                dy = dot.vy * k
+                res_dx, res_dy, land_top, _ceil = self._tile_collision(
+                    old_body, dx, dy, surfaces, k)
+                hb = WORLD_ITEM_HITBOX * k
+                new_left = old_body[0] + res_dx
+                new_bottom = (land_top if land_top is not None
+                              else old_body[3] + res_dy)
+                dot.x = new_left - (dot.size - hb) / 2.0
+                dot.y = new_bottom - dot.size
+                # 原版 TileCollision 返回的是修正后的位移，直接成为新 velocity
+                dot.vx = 0.0 if abs(res_dx) < 1e-9 else res_dx / k
+                dot.vy = 0.0 if abs(res_dy) < 1e-9 else res_dy / k
+                # 桌面屏幕边界（原版世界边界，不让掉落物滚出屏幕）
                 min_x = vl + 2.0
                 max_x = vr - dot.size - 2.0
                 if dot.x < min_x:
@@ -658,24 +762,11 @@ class LootSystem:
                 elif dot.x > max_x:
                     dot.x = max_x
                     dot.vx = 0.0
-                else:
-                    self._resolve_side_collision(dot, old_x)
-                # 找到当前位置脚下的平台面（窗口顶 / 任务栏 / 整条地面线）
-                cx = dot.x + dot.size / 2.0
-                bottom = dot.y + dot.size
-                floor, plat = self._resolve_floor(dot, cx, bottom)
+                floor, plat = self._support_below(dot, surfaces)
                 dot.floor_bottom = floor
+                dot.base_y = floor - dot.size
                 if plat != getattr(dot, "platform_rect", None):
                     dot.platform_rect = plat
-                new_bottom = bottom + dot.vy * k
-                if new_bottom >= floor and dot.vy >= 0.0:
-                    dot.y = floor - dot.size
-                    dot.vy = 0.0
-                    dot.base_y = floor - dot.size
-                    # 落地后水平速度继续按 0.95/tick 衰减（滚动而不是瞬停）
-                else:
-                    dot.y += dot.vy * k
-                    dot.base_y = floor - dot.size
                 dot.bob = 0.0
                 dot.move_to(dot.x, dot.y)
             moving = (pulled

@@ -247,11 +247,15 @@ class Mob:
                 friction=og.DUST_FRICTION_TICK,
                 stop_vy=40.0 * pet.k)
 
-    def on_hit(self, x, y, damage=None):
-        """挨了一箭。震退半步、闪白、按防御减伤掉血，血空了就死。
+    def on_hit(self, x, y, damage=None, knockback=None):
+        """挨了一下（向导的箭或小兵）。震退、闪白、按防御减伤掉血，血空了就死。
 
-        已经在离场的怪不再吃箭：向导死了之后，之前射出去的箭还会飞一会儿，
-        打中就闪红 + 被震退，看着像「一直受伤走不出去」。原版人一死就没人射了。
+        已经在离场的怪不再挨打：向导死了之后，之前射出去的箭 / 小兵还会飞一会儿，
+        打中就闪红 + 被震退，看着像「一直受伤走不出去」。原版人一死就没人打了。
+
+        knockback：攻击方自带的原版击退值。传 None 时沿用箭的 0.18 身位常量；
+        传数值时按 `0.045 * knockback` 折算（雀杖基础 4.0 恰好也是 0.18，
+        Well Fed 的 minion_kb +0.5 让它变成 4.5 → 0.2025，多出原版的 12.5%）。
         """
         if self.dead or self.leaving:
             return
@@ -274,7 +278,14 @@ class Mob:
         # 而且下一步又走回来，整体像在原地抽搐。位移按原版击退抗性折减：
         # 高抗性怪（僵尸 50% / 宁芙 60%）只被推相应比例，低抗性的史莱姆吃满。
         resist = float(getattr(self.spec, "kb_resist", 0.0) or 0.0)
-        self.x += away * self.w * 0.18 * (1.0 - resist)
+        if knockback is None:
+            push = self.w * 0.18
+        else:
+            try:
+                push = self.w * 0.045 * max(0.0, float(knockback))
+            except (TypeError, ValueError):
+                push = self.w * 0.18
+        self.x += away * push * (1.0 - resist)
         self.particles.flash(x - self.stage.vl, y - self.stage.vt,
                              max(4.0, self.w * 0.24))
         self.burst(x - self.stage.vl, y - self.stage.vt, 0.6)

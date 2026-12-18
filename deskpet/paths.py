@@ -95,6 +95,10 @@ SLEEP_ICON = os.path.join(ITEMS, "bed", "sleeping_icon.png")
 # ---------------- 道具：武器 ---------------- #
 WOODEN_BOW = os.path.join(ITEMS, "weapons", "wooden_bow", "wooden_bow.png")
 WOODEN_ARROW = os.path.join(ITEMS, "weapons", "wooden_arrow", "wooden_arrow.png")
+# 雀杖：原版 ItemID 4281 / Item_4281.png（sullerandras/terraria-hd-textures）
+FINCH_STAFF = os.path.join(ITEMS, "weapons", "finch_staff", "finch_staff.png")
+# 雀宝宝弹幕：原版 ProjectileID 759 / Projectile_759.png（30x120，5 帧 30x24）
+FINCH_MINION = os.path.join(ASSETS, "minions", "finch", "projectile_759.png")
 
 # ---------------- 道具：工具 ---------------- #
 # 铜斧：原版物品图 32x28，斧刃在右上、柄往左下伸；砍树时按手柄尾端挂在拳头上

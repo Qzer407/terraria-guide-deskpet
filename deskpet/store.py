@@ -99,6 +99,8 @@ def save(pet):
         "tombstones": int(getattr(pet, "tombstones", 0)),
         "sound_on": bool(getattr(pet, "sound_on", True)),
         "hotkey": hotkey.normalize(getattr(pet, "hotkey", hotkey.DEFAULT_HOTKEY)),
+        # 雀杖一次性补发标记；雀宝宝本体不存档（原版重进也是按 Buff 重新召）
+        "finch_staff_granted": bool(getattr(pet, "_finch_granted", False)),
         # 复活点（上次睡觉位置）；None = 没睡过，复活时屏幕正中掉落
         "sleep_spawn": getattr(pet, "sleep_spawn", None),
     }

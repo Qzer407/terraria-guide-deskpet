@@ -105,14 +105,113 @@ def main_():
     hit_wall = False
     for _ in range(200):
         sysm._step_tick()
-        if d.vx == 0.0 and abs(d.x - 400.0) < 0.01:
+        if d.vx == 0.0 and abs(sysm._dot_hitbox(d)[0] - 400.0) < 0.01:
             hit_wall = True
-    check_true("侧壁挡住掉落物（左边贴在窗口右侧 x=400）", hit_wall,
-               "x=%.2f vx=%.3f" % (d.x, d.vx))
-    check_true("侧壁不穿入窗口内部", d.x >= 400.0 - 1e-6, "x=%.2f" % d.x)
+    # 原版 WorldItem 碰撞体是固定 16×16 游戏 px hitbox（图标 12px 居中贴底）
+    check_true("侧壁挡住掉落物 hitbox 左边贴窗口右侧 x=400", hit_wall,
+               "x=%.2f body_left=%.2f vx=%.3f" % (
+                   d.x, sysm._dot_hitbox(d)[0], d.vx))
+    check_true("侧壁不穿入窗口内部", sysm._dot_hitbox(d)[0] >= 400.0 - 1e-6,
+               "body_left=%.2f" % sysm._dot_hitbox(d)[0])
     check_true("贴墙后继续落到地面并停稳",
                abs(d.y + d.size - 600.0) < 1e-6 and d.vy == 0.0,
                "bottom=%.2f vy=%.2f" % (d.y + d.size, d.vy))
+    _clear(p)
+
+    # ---- 4.6) 原版分轴 AABB：角落落顶 / 墙侧贴边 / 平台仅顶面 / 底面 ----
+    box = [(300.0, 100.0, 400.0, 520.0)]
+    # 旧 body (82,274,98,290)，dx=4 dy=20：目标 (86,294,102,310) 同时
+    # 水平越过左壁、竖直落过顶面；原版先判「脚在顶面之上」→ 落顶且保留 x 滑行
+    rx, ry, land, _ceil = loot.LootSystem._tile_collision(
+        (82.0, 274.0, 98.0, 290.0), 4.0, 20.0, box, 1.0)
+    check_true("角落斜落：落顶轴优先且不挡 X", land == 300.0 and abs(rx - 4.0) < 1e-6
+               and abs(ry - 10.0) < 1e-6, "rx=%.2f ry=%.2f land=%s" % (rx, ry, land))
+    # 侧面：旧 body 已在顶面之下，向右撞左壁 → X 贴边 2px，Y 照常下落
+    rx, ry, land, _ceil = loot.LootSystem._tile_collision(
+        (82.0, 304.0, 98.0, 320.0), 4.0, 2.0, box, 1.0)
+    check_true("左壁侧撞：X 贴边且 Y 继续", land is None and abs(rx - 2.0) < 1e-6
+               and abs(ry - 2.0) < 1e-6, "rx=%.2f ry=%.2f" % (rx, ry))
+    # 从右侧向左撞右壁 → X 贴边 -2px，Y 继续
+    rx, ry, land, _ceil = loot.LootSystem._tile_collision(
+        (402.0, 304.0, 418.0, 320.0), -4.0, 2.0, box, 1.0)
+    check_true("右壁侧撞：X 贴边且 Y 继续", land is None and abs(rx + 2.0) < 1e-6
+               and abs(ry - 2.0) < 1e-6, "rx=%.2f ry=%.2f" % (rx, ry))
+    # 只有顶面的平台（bottom=inf）：不挡侧面，横向穿过
+    rx, ry, land, _ceil = loot.LootSystem._tile_collision(
+        (402.0, 304.0, 418.0, 320.0), -4.0, 2.0,
+        [(300.0, 100.0, 400.0, loot.math.inf)], 1.0)
+    check_true("顶面平台不挡侧壁", land is None and abs(rx + 4.0) < 1e-6
+               and abs(ry - 2.0) < 1e-6, "rx=%.2f ry=%.2f" % (rx, ry))
+    # 从下方顶到底面：向上被挡（原版 +0.01 px 防粘）
+    rx, ry, land, ceil = loot.LootSystem._tile_collision(
+        (150.0, 526.0, 166.0, 542.0), 0.0, -12.0, box, 1.0)
+    check_true("底面顶头：向上位移被夹到 underside+0.01",
+               land is None and abs(ry - (-5.99)) < 1e-6,
+               "ry=%.4f" % ry)
+
+    # ---- 4.7) 完整 AABB 支撑：中心在平台外但 hitbox 压边也能站住 ----
+    sysm.surface_provider = lambda cx, bottom: [
+        (win_top, win_left, win_right), (ground, 0.0, 2000.0)]
+    d = sysm.drop(96, 250, "coin")
+    for _ in range(240):
+        sysm._step_tick()
+        if d.y + d.size == win_top and d.vy == 0.0:
+            break
+    center_x = d.x + d.size / 2.0
+    check_true("平台边缘 4px 悬挑仍接住（旧逻辑看中心点会漏）",
+               center_x < win_left and abs(d.y + d.size - win_top) < 1e-6
+               and d.platform_rect is not None and d.platform_rect[2] == win_top,
+               "center=%.1f bottom=%.1f" % (center_x, d.y + d.size))
+    _clear(p)
+
+    # ---- 4.8) 多平台 + 缝隙：hitbox 任意水平重叠才接住，落进缝隙穿到下一层 ----
+    sysm.surface_provider = lambda cx, bottom: [
+        (300.0, 100.0, 200.0), (350.0, 220.0, 300.0), (600.0, 0.0, 2000.0)]
+    d1 = sysm.drop(195, 100, "coin")
+    for _ in range(240):
+        sysm._step_tick()
+        if d1.y + d1.size == 300.0 and d1.vy == 0.0:
+            break
+    check_true("第一条平台压边 3px 接住", abs(d1.y + d1.size - 300.0) < 1e-6,
+               "bottom=%.2f" % (d1.y + d1.size))
+    _clear(p)
+    d2 = sysm.drop(260, 100, "coin")
+    for _ in range(240):
+        sysm._step_tick()
+        if d2.y + d2.size == 350.0 and d2.vy == 0.0:
+            break
+    check_true("第二条平台接住", abs(d2.y + d2.size - 350.0) < 1e-6,
+               "bottom=%.2f" % (d2.y + d2.size))
+    _clear(p)
+    d3 = sysm.drop(210, 100, "coin")
+    for _ in range(240):
+        sysm._step_tick()
+        if d3.y + d3.size == 600.0 and d3.vy == 0.0:
+            break
+    check_true("缝隙中的物品穿过两平台落到地面",
+               abs(d3.y + d3.size - 600.0) < 1e-6,
+               "bottom=%.2f" % (d3.y + d3.size))
+    _clear(p)
+
+    # ---- 4.9) 移动窗口：平台从脚下移走，物品开始下落并落到下一层 ----
+    win = {"l": 100.0, "r": 400.0}
+    sysm.surface_provider = lambda cx, bottom: [
+        (300.0, win["l"], win["r"]), (600.0, 0.0, 2000.0)]
+    d = sysm.drop(250, 250, "coin")
+    for _ in range(240):
+        sysm._step_tick()
+        if d.y + d.size == 300.0 and d.vy == 0.0:
+            break
+    check_true("移动窗口测试：先站在窗口顶面", abs(d.y + d.size - 300.0) < 1e-6)
+    win["l"], win["r"] = 320.0, 620.0  # 窗口右移，完全离开 hitbox
+    landed = False
+    for _ in range(240):
+        sysm._step_tick()
+        if abs(d.y + d.size - 600.0) < 1e-6 and d.vy == 0.0:
+            landed = True
+            break
+    check_true("窗口移走后掉到下一层地面", landed,
+               "bottom=%.2f rect=%s" % (d.y + d.size, d.platform_rect))
     _clear(p)
 
     # ---- 5) 重力上限 7 px/tick ----

@@ -673,6 +673,9 @@ def show_inventory(pet=None, items=None, coin_items=None, ammo_items=None,
             if slot:
                 d = inv_mod.ITEMS.get(slot.get("id"))
                 if d:
+                    # 桌宠没有原版「手持栏」，召唤武器改为双击槽位使用
+                    if slot.get("id") == "finch_staff":
+                        return d.name + "（双击使用）"
                     return d.name
             if ref[0] == "trash":
                 return "垃圾桶"
@@ -888,6 +891,28 @@ def show_inventory(pet=None, items=None, coin_items=None, ammo_items=None,
         if ok:
             _safe_save()
 
+    def on_double(e):
+        """双击背包槽位 = 使用该物品（目前：雀杖召唤雀宝宝）。"""
+        if inv is None:
+            return
+        ref = hit_slot(e.x, e.y)
+        if ref is None or ref[0] != "main":
+            return
+        slot = inv.get_slot(ref)
+        if not slot:
+            return
+        use = getattr(pet, "use_inventory_item", None)
+        if not callable(use):
+            return
+        state["in_local"] = True
+        try:
+            ok = bool(use(slot.get("id")))
+        finally:
+            state["in_local"] = False
+        if slot.get("id") == "finch_staff":
+            state["notice"] = ("已召唤雀宝宝" if ok else "雀杖还在挥舞中")
+            refresh()
+
     def on_right_click(e):
         if inv is None:
             return
@@ -905,6 +930,7 @@ def show_inventory(pet=None, items=None, coin_items=None, ammo_items=None,
     canvas.bind("<Motion>", on_motion)
     canvas.bind("<Leave>", on_leave)
     canvas.bind("<Button-1>", on_click)
+    canvas.bind("<Double-Button-1>", on_double)
     canvas.bind("<Button-3>", on_right_click)
     win.bind("<Escape>", close)
     win.bind("<Return>", close)
@@ -913,6 +939,7 @@ def show_inventory(pet=None, items=None, coin_items=None, ammo_items=None,
 
     win._inventory_api = {
         "click": on_click,
+        "double_click": on_double,
         "right_click": on_right_click,
         "motion": on_motion,
         "close": close,

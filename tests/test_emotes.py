@@ -30,6 +30,27 @@ def main():
                 missing.append(fn)
     check_true("302 个原版素材（151 GIF + 151 图标）全部存在",
                not missing, "missing=%s" % missing[:5])
+    atlas_p = os.path.join(paths.UI_DIR, "emotes", cat.EMOTE_ATLAS_FILENAME)
+    border_p = os.path.join(paths.UI_DIR, "emotes", cat.EMOTE_BORDER_FILENAME)
+    check_true("原版 Extra_48 图集 / EmoteBubbleBorder 已接入",
+               os.path.isfile(atlas_p) and os.path.isfile(border_p)
+               and te._atlas().size == (272, 1092)
+               and te._border_tex().size == (36, 30))
+    check_true("151 个表情全部有原版简体中文 EmojiName",
+               cat.EMOTE_COUNT == 151 and len(cat.EMOTE_ZH) == 151
+               and all(cat.EMOTE_ZH[i] for i in range(151))
+               and cat.emote_label(0) == "爱心"
+               and cat.emote_label(22) == "天空"
+               and cat.emote_label(150) == "独眼巨鹿",
+               "0=%s 22=%s 150=%s" % (cat.emote_label(0), cat.emote_label(22),
+                                      cat.emote_label(150)))
+    check_true("菜单两帧直接取自原版 Extra_48（非静态截图）",
+               te._menu_icon_cached(0, 0, False).size == (38, 32)
+               and te._menu_icon_cached(0, 0, False).tobytes()
+               != te._menu_icon_cached(0, 1, False).tobytes()
+               and te._menu_icon_cached(0, 0, False).tobytes()
+               != te._menu_icon_cached(0, 0, True).tobytes(),
+               "帧/悬停描边应为原版贴图合成")
 
     p = pet(hidden=True, boss=True)
     try:
@@ -72,6 +93,18 @@ def main():
         pan._on_leave(None)
         check_true("移出后 hover_id 清空", pan.hover_id is None)
 
+        # 原版 EmoteButton.UpdateFrame：前 10 tick 帧0，后 10 tick 帧1
+        t0 = pan._anim_start
+        check_true("菜单帧切换 20 tick 循环（10 tick 切帧）",
+                   pan._frame_at(t0 + 0.10) == 0
+                   and pan._frame_at(t0 + 0.20) == 1
+                   and pan._frame_at(t0 + 0.30) == 1
+                   and pan._frame_at(t0 + 0.35) == 0)
+        pan._anim_start = timebase.now() - 0.20
+        pan._anim_tick()
+        check_true("_anim_tick 按原版节奏把菜单切到第 1 帧",
+                   pan.frame == 1, "frame=%s" % pan.frame)
+
         # ---- 4) 选中：关闭窗口 + 头顶气泡 6 秒（360 tick） ----
         target = 12
         pan.choose(target)
@@ -86,19 +119,33 @@ def main():
         check_true("气泡寿命 360 tick = 6 秒", 5.7 <= life <= 6.05,
                    "life=%.3f" % life)
         coords = p.canvas.coords(st["item"])
-        expect_y = p._win_size()[1] - p.art_size() + 3.0 * p.k
-        check_true("气泡锚点在玩家头顶（底边中点）",
-                   abs(coords[0] - p._win_size()[0] / 2.0) < 0.6
-                   and abs(coords[1] - expect_y) < 0.6,
-                   "coords=%s expect_y=%.1f" % (coords, expect_y))
-        check_true("气泡使用原版 GIF 两帧 + 原版气泡边框",
-                   len(st.get("photos", [])) == 2 and st.get("frame_idx") == 0,
-                   "photos=%d" % len(st.get("photos", [])))
+        expect_x, expect_y = fx._bubble_anchor(p)
+        check_true("气泡锚点在玩家头顶（原版 34×28 单元格底边中点）",
+                   abs(coords[0] - expect_x) < 0.6
+                   and abs(coords[1] - expect_y) < 0.6
+                   and abs(coords[0] - (p._win_size()[0] / 2.0 + p.k)) < 0.6
+                   and abs(coords[1] - (p._win_size()[1] - p.art_size() + 5.0 * p.k)) < 0.6,
+                   "coords=%s expect=(%.1f,%.1f)" % (coords, expect_x, expect_y))
+        check_true("气泡使用原版 Extra_48 两帧 + 首尾空白气泡",
+                   len(st.get("photos", [])) == 2 and st.get("frame_idx") == 0
+                   and st.get("fade") is True and st.get("fade_photo") is not None,
+                   "photos=%d fade=%s" % (len(st.get("photos", [])), st.get("fade")))
+        # 起始 6 tick 内显示空白小气泡；6 tick 后显示表情帧
+        st["start"] = timebase.now() - 0.13   # ~7.8 tick，已过淡入且仍 <8 tick → 帧0
+        st["until"] = timebase.now() + 5.5
+        fx.step(p, 0.016)
+        check_true("淡入 6 tick 后切回表情帧 0",
+                   st.get("fade") is False and st.get("frame_idx") == 0,
+                   "fade=%s idx=%s" % (st.get("fade"), st.get("frame_idx")))
         st["frame_idx"] = 0
         st["start"] = timebase.now() - 0.2   # > 1 个 8-tick 帧周期 → 切到第 1 帧
         fx.step(p, 0.016)
         check_true("气泡每 8 tick（0.133s）切帧（原版 EmoteBubble.Update）",
                    st["frame_idx"] == 1, "idx=%s" % st["frame_idx"])
+        st["until"] = timebase.now() + 0.05  # 剩 <6 tick → 末尾空白气泡
+        fx.step(p, 0.016)
+        check_true("到期前 6 tick 回退为空白小气泡（原版 lifeTime<6）",
+                   st.get("fade") is True, "fade=%s" % st.get("fade"))
 
         # 重复发表情替换旧气泡
         old_item = st["item"]

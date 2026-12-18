@@ -74,7 +74,7 @@ class GirlTarget:
         return (abs(x - cx) <= LG_FW * ev.k * 0.5
                 and abs(y - cy) <= LG_FH * ev.k * 0.5)
 
-    def on_hit(self, x, y, damage=None):
+    def on_hit(self, x, y, damage=None, knockback=None):
         ev = self.ev
         # 挨一箭就血不满 → 原版条件①直接触发变身。
         # 结算顺序与怪物一致：先减防，暴击再翻倍。
@@ -93,7 +93,14 @@ class GirlTarget:
         cx = pet.x + w / 2.0
         away = 1.0 if ev.x >= cx else -1.0
         resist = og.LOST_GIRL_KB_RESIST
-        ev.x += away * LG_FW * ev.k * 0.18 * (1.0 - resist)
+        if knockback is None:
+            push = LG_FW * ev.k * 0.18
+        else:
+            try:
+                push = LG_FW * ev.k * 0.045 * max(0.0, float(knockback))
+            except (TypeError, ValueError):
+                push = LG_FW * ev.k * 0.18
+        ev.x += away * push * (1.0 - resist)
         if ev.girl_hp <= 0:
             ev._become_nymph()
             ev._set_state("fight")

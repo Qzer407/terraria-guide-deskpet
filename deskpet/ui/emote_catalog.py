@@ -1,10 +1,20 @@
 # -*- coding: utf-8 -*-
 """原版表情目录（素材取自 Terraria Wiki 151 个原版表情，1.4.5.8 UIEmotesMenu 分组）。
 
-分组顺序/组名与 UIEmotesMenu.InitializePage 一致；图标来自官方完全解锁界面截图裁切，
-保留原版表情气泡边框与像素。GIF 为 Wiki 提供的原版两帧动画原图。
+分组顺序/组名与 UIEmotesMenu.InitializePage 一致；菜单与头顶气泡的两帧动画现在
+统一读取原版 `Images/Extra_48.png` 图集（8 列 × 39 行，34×28 单元格），
+悬停名称直接取原版 1.4.5.8 简体中文 `EmojiName`（151 条），与原版按钮一致。
 """
 from __future__ import annotations
+
+from deskpet.ui.emote_zh import EMOTE_ZH
+
+EMOTE_ATLAS_FILENAME = "extra_48.png"
+EMOTE_BORDER_FILENAME = "emote_bubble_border.png"
+EMOTE_ATLAS_COLS = 8
+EMOTE_ATLAS_ROWS = 39
+EMOTE_CELL_W = 34
+EMOTE_CELL_H = 28
 
 
 GROUPS = [
@@ -185,8 +195,11 @@ def gif_filename(eid: int) -> str:
     return "%03d.gif" % int(eid)
 
 def emote_label(eid: int) -> str:
-    """悬停名称：原版 /EmojiCommand 风格，去掉 Wiki 的类别前缀。"""
-    _cat, name = EMOTE_BY_ID.get(int(eid), ("", str(eid)))
+    """悬停名称：原版 `/EmojiName` 简体中文（1.4.5.8 官方本地化）。"""
+    eid = int(eid)
+    if eid in EMOTE_ZH:
+        return EMOTE_ZH[eid]
+    _cat, name = EMOTE_BY_ID.get(eid, ("", str(eid)))
     for prefix in ("Emotion ", "Emote ", "Debuff ", "Biome ", "Event ", "Item ", "Misc ", "Town ", "Critter ", "Boss ", "Weather ", "RPS "):
         if name.startswith(prefix):
             return name[len(prefix):]

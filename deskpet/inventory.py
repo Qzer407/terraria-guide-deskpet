@@ -84,6 +84,9 @@ ITEMS: dict[str, ItemDef] = {
                          category="misc"),
     "wooden_arrow": ItemDef("wooden_arrow", "木箭", paths.WOODEN_ARROW,
                             group=GROUP_AMMO, category="ammo"),
+    # 原版 ItemID 4281 / Lang ItemName.BabyBirdStaff 简中「雀杖」
+    "finch_staff": ItemDef("finch_staff", "雀杖", paths.FINCH_STAFF,
+                           max_stack=1, category="weapon"),
     "copper_coin": ItemDef("copper_coin", "铜币", paths.COPPER_COIN,
                            max_stack=COIN_MAX_STACK, group=GROUP_COIN,
                            category="coin"),

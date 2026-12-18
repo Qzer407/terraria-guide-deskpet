@@ -230,6 +230,30 @@ def main():
               "共 %d 帧，差异 %d 例 %s" % (n2, len(bad2), bad2[:5]))
 
         # 3) 长外套 / 女性翻转 / 左右镜像
+        # 逐帧复核矩阵：10 体型 × 26 帧全部做左右镜像逐像素比对（右朝=原版原生，
+        # 左朝必须恰好是右朝的水平镜像），配合第 1) 项的 780 帧独立参考零差异，
+        # 覆盖男/女/长外套（3/7/8）/女性（4-7、9）在内的完整外观组合。
+        mirror_bad = []
+        mirror_n = 0
+        for v in range(10):
+            ch = character.Character(hair=1, skin_variant=v, male=v in MALE,
+                                     colors=dict(col), custom=True).sanitize()
+            character.set_current(ch)
+            art.invalidate_appearance()
+            for idx in range(26):
+                a = art.render("ash", idx, size=96, flip=True, eye_frame=0)
+                b = art.render("ash", idx, size=96, flip=False, eye_frame=0)
+                d = diff_pixels(a, b.transpose(Image.FLIP_LEFT_RIGHT))
+                mirror_n += 1
+                if d != 0:
+                    mirror_bad.append((v, idx, d))
+        check("10 体型×26 帧左右镜像零像素差", not mirror_bad,
+              "共 %d 帧，差异 %d 例 %s" % (mirror_n, len(mirror_bad),
+                                          mirror_bad[:5]))
+        check("逐帧矩阵覆盖：780 合成 + 90 工具 + 260 镜像 = 1130 帧",
+              total == 780 and n2 == 90 and mirror_n == 260,
+              "%d + %d + %d" % (total, n2, mirror_n))
+
         ch = character.Character(hair=1, skin_variant=7, male=False,
                                  colors=dict(col), custom=True).sanitize()
         character.set_current(ch)

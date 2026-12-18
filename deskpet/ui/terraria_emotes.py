@@ -22,7 +22,7 @@ from tkinter import font as tkfont
 
 from PIL import Image, ImageDraw, ImageFont
 
-from deskpet import paths, visibility
+from deskpet import paths, timebase, visibility
 from deskpet import fx
 from deskpet.ui import emote_catalog as cat
 from deskpet.ui import terraria_theme as theme
@@ -38,24 +38,89 @@ LIST_H = 630
 GROUP_GAP = 14
 GROUP_HEAD = 30
 CELL = 36
-ICON_W, ICON_H = 32, 26
+# 原版 EmoteButton 的 frame = Extra_48 单元格 34×28；悬停边框 36×30 画在 -2,-2
+ICON_W, ICON_H = cat.EMOTE_CELL_W, cat.EMOTE_CELL_H
+ICON_EXT_W, ICON_EXT_H = ICON_W + 4, ICON_H + 4
 COLS = 14
 CONTENT_TOP_PAD = 4
 SB_X, SB_Y, SB_W, SB_H = 566, 50, 20, 630
 BACK_X = (WIN_W - 285) // 2
 BACK_Y = 704
 BACK_W, BACK_H = 285, 50
+# 原版 EmoteButton.UpdateFrame：20 tick 一循环，前 10 tick 第 0 帧、后 10 tick 第 1 帧
+ANIM_PERIOD_TICKS = 20
+ANIM_FRAME_TICKS = 10
+HOVER_COLOR = (255, 231, 69)       # Main.OurFavoriteColor
+NORMAL_BORDER_COLOR = (0, 0, 0)    # Color.Black
+
+
+@lru_cache(maxsize=4)
+def _atlas() -> Image.Image:
+    """原版 Images/Extra_48.png：8 列 × 39 行，每格 34×28。"""
+    path = os.path.join(paths.UI_DIR, "emotes", cat.EMOTE_ATLAS_FILENAME)
+    return Image.open(path).convert("RGBA")
+
+
+@lru_cache(maxsize=4)
+def _border_tex() -> Image.Image:
+    path = os.path.join(paths.UI_DIR, "emotes", cat.EMOTE_BORDER_FILENAME)
+    return Image.open(path).convert("RGBA")
+
+
+def _cell(col: int, row: int) -> Image.Image:
+    """取 Extra_48 第 row 行第 col 列的 34×28 单元格。"""
+    cw, ch = cat.EMOTE_CELL_W, cat.EMOTE_CELL_H
+    return _atlas().crop((col * cw, row * ch, (col + 1) * cw, (row + 1) * ch))
+
+
+def emote_cell(eid: int, frame: int = 0) -> Image.Image:
+    """原版 EmoteButton.GetFrame / EmoteBubble.Draw 的表情帧（34×28）。"""
+    eid = int(eid)
+    f = 1 if int(frame) else 0
+    return _cell((eid % 4) * 2 + f, 1 + eid // 4)
+
+
+def bubble_cell(fade: bool = False) -> Image.Image:
+    """原版 Extra_48 第一行气泡底框：col 0 为淡入/淡出小气泡，col 1 为正常气泡。"""
+    return _cell(0 if fade else 1, 0)
+
+
+def _tinted_border(color) -> Image.Image:
+    """原版 EmoteBubbleBorder 是白色描边，绘制时乘以 Color.Black / OurFavoriteColor。"""
+    b = _border_tex()
+    out = Image.new("RGBA", b.size, (int(color[0]), int(color[1]), int(color[2]), 0))
+    out.putalpha(b.getchannel("A"))
+    return out
+
+
+@lru_cache(maxsize=32)
+def _menu_icon_cached(eid: int, frame: int, hovered: bool) -> Image.Image:
+    """原版 EmoteButton.DrawSelf 的 38×32 合成图（单元格 34×28 + 外围 2px 边框）。
+
+    绘制顺序与原版一致：气泡底框（Extra_48 row0 col1）→ 表情帧 → EmoteBubbleBorder
+    （未悬停乘黑色，悬停乘 Main.OurFavoriteColor 金色）。
+    """
+    out = Image.new("RGBA", (ICON_EXT_W, ICON_EXT_H), (0, 0, 0, 0))
+    out.alpha_composite(bubble_cell(False), (2, 2))
+    out.alpha_composite(emote_cell(eid, frame), (2, 2))
+    border = _tinted_border(HOVER_COLOR if hovered else NORMAL_BORDER_COLOR)
+    out.alpha_composite(border, (0, 0))
+    return out
 
 
 @lru_cache(maxsize=256)
-def _icon(eid: int, ui: float) -> Image.Image:
-    path = os.path.join(paths.UI_DIR, "emotes", cat.icon_filename(eid))
-    im = Image.open(path).convert("RGBA")
+def _menu_icon(eid: int, ui: float, frame: int, hovered: bool) -> Image.Image:
+    im = _menu_icon_cached(int(eid), int(frame), bool(hovered))
     s = max(1.0, float(ui or 1.0))
     if abs(s - 1.0) > 1e-6:
         im = im.resize((max(1, int(round(im.width * s))),
                         max(1, int(round(im.height * s)))), Image.NEAREST)
     return im
+
+
+def _icon(eid: int, ui: float, frame: int = 0) -> Image.Image:
+    """菜单内容缓存用：正常描边的 38×32 原版合成图。"""
+    return _menu_icon(int(eid), round(float(ui or 1.0), 3), int(frame), False)
 
 
 @lru_cache(maxsize=64)
@@ -129,9 +194,38 @@ class EmotePanel:
         self.closed = False
         self._base_photo = None
         self._content_cache = None
+        self._content_frame = None
         self._drag_sb = False
+        self.frame = 0
+        self._anim_start = timebase.now()
+        self._anim_job = None
         self._build_window()
         self.redraw()
+        self._schedule_anim()
+
+    def _schedule_anim(self):
+        if self.closed:
+            return
+        try:
+            self._anim_job = self.win.after(16, self._anim_tick)
+        except Exception:
+            self._anim_job = None
+
+    def _frame_at(self, now=None) -> int:
+        """按原版 EmoteButton.UpdateFrame 规则取当前帧（60 tick/秒）。"""
+        now = timebase.now() if now is None else float(now)
+        ticks = int(max(0.0, now - self._anim_start) * 60.0)
+        return 1 if (ticks % ANIM_PERIOD_TICKS) >= ANIM_FRAME_TICKS else 0
+
+    def _anim_tick(self):
+        self._anim_job = None
+        if self.closed:
+            return
+        idx = self._frame_at()
+        if idx != self.frame:
+            self.frame = idx
+            self.redraw()
+        self._schedule_anim()
 
     # ---------------- window ---------------- #
     def _build_window(self):
@@ -294,6 +388,12 @@ class EmotePanel:
         if self.closed:
             return
         self.closed = True
+        if self._anim_job is not None:
+            try:
+                self.win.after_cancel(self._anim_job)
+            except Exception:
+                pass
+            self._anim_job = None
         api = getattr(self.pet, "boss_api", None)
         try:
             if api is not None:
@@ -308,7 +408,7 @@ class EmotePanel:
     # ---------------- redraw ---------------- #
     def _content(self):
         """缓存滚动内容图（物理像素，宽度 = LIST_W - 左右边距）。"""
-        if self._content_cache is not None:
+        if self._content_cache is not None and self._content_frame == self.frame:
             return self._content_cache
         s = self.ui
         sc = self.sc
@@ -318,6 +418,7 @@ class EmotePanel:
         d = ImageDraw.Draw(img)
         fnt = _font(sc(16))
         y = sc(CONTENT_TOP_PAD)
+        pad = sc(2)   # 悬停/正常描边向单元格四周各外扩 2px（原版 -Vector2.One*2）
         for _key, title, items in cat.GROUPS:
             rows = max(1, (len(items) + COLS - 1) // COLS)
             # 标题居中 + 四向阴影（原版 UIText）
@@ -335,10 +436,12 @@ class EmotePanel:
                 r, c = divmod(i, COLS)
                 x = sc(16 + c * CELL)
                 iy = y + sc(32 + r * CELL)
-                ic = _icon(eid, self.ui)
-                img.alpha_composite(ic, (x, iy))
+                # 原版 Extra_48 表情帧 + 气泡底 + EmoteBubbleBorder（38×32，外扩 2px）
+                ic = _icon(eid, self.ui, self.frame)
+                img.alpha_composite(ic, (x - pad, iy - pad))
             y += sc(GROUP_HEAD + rows * CELL + GROUP_GAP)
         self._content_cache = img
+        self._content_frame = self.frame
         return img
 
     def redraw(self):
@@ -364,18 +467,16 @@ class EmotePanel:
             view.alpha_composite(crop, (0, 0))
             ui_img.alpha_composite(view, (sc(LIST_X), sc(LIST_TOP)))
 
-        # 悬停金色边框（原版 EmoteButton 用 Main.OurFavoriteColor 描边）
+        # 悬停金色边框：原版 EmoteButton 把 EmoteBubbleBorder 乘 Main.OurFavoriteColor
+        # 盖在「气泡底 + 表情帧」之上，位置同样外扩 2px；不画额外矩形框。
         if self.hover_id is not None:
             _h, hits = layout(s)
             for x0, y0, x1, y1, eid in hits:
                 if eid == self.hover_id:
-                    y0 -= off
-                    y1 -= off
-                    if y0 >= sc(LIST_TOP) and y1 <= sc(LIST_TOP + LIST_H):
-                        dd = ImageDraw.Draw(ui_img)
-                        dd.rectangle((x0 - 2, y0 - 2, x1 + 2, y1 + 2),
-                                     outline=(255, 231, 69, 255),
-                                     width=max(2, sc(2)))
+                    vy0, vy1 = y0 - off, y1 - off
+                    if vy0 >= sc(LIST_TOP) and vy1 <= sc(LIST_TOP + LIST_H):
+                        hov = _menu_icon(eid, round(float(s), 3), self.frame, True)
+                        ui_img.alpha_composite(hov, (x0 - sc(2), vy0 - sc(2)))
                     break
 
         # 滚动条
