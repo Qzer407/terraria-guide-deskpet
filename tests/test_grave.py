@@ -5,7 +5,7 @@
   * Player.cs DropTombstone：初速公式、金币阈值、miscText；
   * Projectile.cs AI_017 + 碰撞反弹 + timeLeft 3600；
   * WorldGen.cs style 85 掉物表；Tiles_85 / Item_* / Projectile_* 原版贴图。
-链：死亡抛出 → (平地直接 / 有阻挡时弹跳滚动) 放下 → 怪离场 → 30s 复活 →
+链：死亡抛出 → (平地直接 / 有阻挡时弹跳滚动) 放下 → 怪离场 → 10s 复活 →
 向导走过去挖掉 → 掉对应样式的墓碑物品；放下后只会在被挖或 60s 超时后消失。
 """
 import random
@@ -362,24 +362,61 @@ def main():
                any(abs(g.cx - first_x) < 1 for g in placed),
                "first_x=%.0f now=%s" % (first_x, [round(g.cx, 1) for g in placed]))
 
-    # 悬停阅读：文字数据 + 原版 2×2 图格热区（额外 6 游戏像素容差）+ 原版气泡
+    # 悬停阅读：文字数据 + 严格贴合墓碑实际显示的 UI 贴图（不外扩、不命中透明区）
     check_true("墓碑保存 miscText 供悬停阅读",
                "\n" in g_second.misc_text and "宁芙" in g_second.misc_text,
                g_second.misc_text)
-    _k = p.k
-    _mid_y = g_second.feet - g_second.h / 2.0
-    check_true("悬停热区含整块 2×2 图格的透明边",
-               g_second.hit_test(g_second.cx - g_second.w / 2.0 + 1,
-                                 g_second.feet - g_second.h + 1,
-                                 grave_scene.HOVER_SLACK_GAME * _k),
-               "w=%.1f h=%.1f" % (g_second.w, g_second.h))
-    check_true("悬停热区比图格大 6px 容差、再远不触发",
-               g_second.hit_test(g_second.cx + g_second.w / 2.0 + 5 * _k, _mid_y,
-                                 grave_scene.HOVER_SLACK_GAME * _k)
-               and not g_second.hit_test(g_second.cx + g_second.w / 2.0 + 10 * _k,
-                                         _mid_y,
-                                         grave_scene.HOVER_SLACK_GAME * _k),
-               "slack=%.1f" % (grave_scene.HOVER_SLACK_GAME * _k))
+    p.root.update_idletasks()
+    _ui = g_second.ui_rect()
+    _bb = g_second.canvas.bbox(g_second.item)
+    _abs_bb = (g_second._pos[0] + _bb[0], g_second._pos[1] + _bb[1],
+               g_second._pos[0] + _bb[2], g_second._pos[1] + _bb[3])
+    check_true("悬停区域与墓碑实际显示的贴图矩形一致",
+               _ui == _abs_bb,
+               "ui=%s bbox=%s" % (_ui, _abs_bb))
+    check("墓碑贴图水平居中于落点", g_second.cx,
+          (_abs_bb[0] + _abs_bb[2]) / 2.0, 1.0, "px")
+    _img_h = grave_scene.tombstone_image(g_second._k, 0, g_second.style)
+    _l, _t, _r, _b = _ui
+    _op = _tr = None
+    for _py in range(_img_h.height):
+        for _px in range(_img_h.width):
+            _a = _img_h.getpixel((_px, _py))[3]
+            if _a > 0 and _op is None:
+                _op = (_px, _py)
+            if _a == 0 and _tr is None:
+                _tr = (_px, _py)
+        if _op and _tr:
+            break
+    _fx = g_second.w / float(_img_h.width)
+    _fy = g_second.h / float(_img_h.height)
+    _op_pt = (_l + (_op[0] + 0.5) * _fx, _t + (_op[1] + 0.5) * _fy)
+    check_true("悬停在墓碑不透明像素上才触发", g_second.hit_test(*_op_pt),
+               "opaque=%s" % (_op,))
+    if _tr is not None:
+        _tr_pt = (_l + (_tr[0] + 0.5) * _fx, _t + (_tr[1] + 0.5) * _fy)
+        check_true("墓碑贴图透明像素不触发悬停",
+                   not g_second.hit_test(*_tr_pt), "transparent=%s" % (_tr,))
+    check_true("墓碑贴图矩形外（左/右/上/下）都不触发",
+               not g_second.hit_test(_l - 1, (_t + _b) / 2.0)
+               and not g_second.hit_test(_r + 1, (_t + _b) / 2.0)
+               and not g_second.hit_test((_l + _r) / 2.0, _t - 1)
+               and not g_second.hit_test((_l + _r) / 2.0, _b + 1),
+               "ui=%s" % (_ui,))
+    _old_cursor2 = grave_scene.win32.cursor_pos
+    try:
+        grave_scene.win32.cursor_pos = lambda: _op_pt
+        g_second._hover_at = 0.0
+        p.graveyard.tick(timebase.now() + 0.01)
+        check_true("鼠标在墓碑 UI 上才显示气泡", g_second._tip_shown,
+                   "tip_shown=%s" % g_second._tip_shown)
+        grave_scene.win32.cursor_pos = lambda: (_r + 2, (_t + _b) / 2.0)
+        g_second._hover_at = 0.0
+        p.graveyard.tick(timebase.now() + 0.05)
+        check_true("鼠标移到墓碑外气泡立即收起", not g_second._tip_shown,
+                   "tip_shown=%s" % g_second._tip_shown)
+    finally:
+        grave_scene.win32.cursor_pos = _old_cursor2
     _tip_im = grave_scene.tooltip_image(g_second.misc_text, 1.0)
     _nlines = len(grave_scene._wrap_tip(g_second.misc_text,
                                        grave_scene._tip_font(32),

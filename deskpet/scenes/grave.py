@@ -165,15 +165,14 @@ def tombstone_loot_kind(style: int) -> str:
 
 # ---------------- 悬停读墓碑（对齐原版 Main.cs 61154~61198 的气泡） ----------------
 # 原版行为（1.4.5.8）：
-#   * 光标所在图格落在墓碑 2×2 图格内（32x32 游戏像素）就显示；不要求点在
-#     石头不透明像素上。桌宠另给 6 游戏像素容差，免得桌面上箭头尖梢难以对准。
+#   * 光标落在墓碑上就显示；桌宠这里严格按墓碑实际显示的 UI 贴图区域命中，
+#     光标在贴图矩形外或透明像素上都不显示，不再向外放宽容差。
 #   * 气泡 = 文具盒式深蓝圆角框：底色 Color(23,25,81) 乘 0.925*0.85（约 #12143f，
 #     半透明；桌面配色键窗口做不了逐像素半透明，取合成后的不透明深蓝），
 #     文本用 MouseText 字体、白字黑描边、行高 30px、自动换行宽 460px、
 #     左/右留 10px、上留 5px、框高 = 30*行数 + 7。
 #   * 位置跟着鼠标：不透明框开启时文字原点 = 鼠标 + (24,18)，框左上 = 鼠标 + (14,13)，
 #     贴边时往屏幕内收。
-HOVER_SLACK_GAME = 6.0
 TIP_WRAP = 460.0
 TIP_LINE_H = 30.0
 TIP_PAD_X = 10.0
@@ -525,7 +524,8 @@ class Tombstone:
             except Exception:
                 pass
             self.item = self.canvas.create_image(
-                self._pad, self.h + self._pad // 3, image=photo, anchor="s")
+                self._pad + self.w / 2.0, self.h + self._pad // 3,
+                image=photo, anchor="s")
 
     def _plant(self):
         """落到合适平地：变成 2×2 的 Tile 85（Place + 声音 + 写告示牌文字）。"""
@@ -619,12 +619,28 @@ class Tombstone:
         self._tick_hover(t, hover=hover)
 
     # ---------------- 悬停读墓碑（原版 Sign.ReadSign 文本 + 原版气泡） ---------------- #
-    def hit_test(self, mx, my, slack_px: float = 0.0) -> bool:
-        """光标是否落在墓碑的 2×2 图格（32×32 游戏像素）内。"""
-        if self.state != "placed" or not self.alive():
+    def ui_rect(self):
+        """墓碑实际显示的贴图矩形（屏幕坐标 left, top, right, bottom）。"""
+        if self.state != "placed" or not self.alive() or self._pos is None:
+            return None
+        left = self._pos[0] + self._pad
+        top = self._pos[1] + self._pad // 3
+        return (left, top, left + self.w, top + self.h)
+
+    def hit_test(self, mx, my) -> bool:
+        """光标是否落在墓碑实际显示的 UI 上（贴图内且该像素不透明）。"""
+        rect = self.ui_rect()
+        if rect is None:
             return False
-        return (self.cx - self.w / 2.0 - slack_px <= mx <= self.cx + self.w / 2.0 + slack_px
-                and self.feet - self.h - slack_px <= my <= self.feet + slack_px)
+        left, top, right, bottom = rect
+        if not (left <= mx < right and top <= my < bottom):
+            return False
+        img = tombstone_image(self._k, 0, self.style)
+        px = int((mx - left) * img.width / max(1, self.w))
+        py = int((my - top) * img.height / max(1, self.h))
+        if not (0 <= px < img.width and 0 <= py < img.height):
+            return False
+        return img.getpixel((px, py))[3] > 0
 
     def _ensure_tip(self):
         if self._tip is not None:
@@ -691,9 +707,8 @@ class Tombstone:
         except Exception:
             mx, my = 0, 0
         sc = scaling.of(self.pet)
-        slack = sc.pxf(HOVER_SLACK_GAME)
         if hover is None:
-            hover = self.hit_test(mx, my, slack)
+            hover = self.hit_test(mx, my)
         want = bool(hover and self.alive() and self.misc_text and self.state == "placed")
         if want:
             if not self._ensure_tip():
@@ -894,10 +909,9 @@ class Graveyard:
             mx = my = None
         chosen = None
         if mx is not None:
-            slack = HOVER_SLACK_GAME * self.pet.k
             best = None
             for g in self.stones:
-                if g.alive() and g.hit_test(mx, my, slack):
+                if g.alive() and g.hit_test(mx, my):
                     d = (mx - g.cx) ** 2 + (my - (g.feet - g.h / 2.0)) ** 2
                     if best is None or d < best:
                         best = d
