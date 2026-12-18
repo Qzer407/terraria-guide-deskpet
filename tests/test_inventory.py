@@ -29,13 +29,50 @@ def main():
     check_true("银币进第 2 槽", coins.add("silver_coin", 2) == 2
                and coins.coins[2] == {"id": "silver_coin", "count": 2}
                and coins.coin_value() == 212)
-    coins.add("copper_coin", 150)
-    check_true("铜币单格上限 100，溢出被拒",
-               coins.coins[3]["count"] == 100 and coins.coin_value() == 300)
+    got150 = coins.add("copper_coin", 150)
+    check_true("原版 DoCoins：铜币满 100 自动进位成银币（总价值 362 = 3 银 62 铜）",
+               got150 == 150 and coins.coin_value() == 362
+               and coins.coins[2] == {"id": "silver_coin", "count": 3}
+               and coins.coins[3] == {"id": "copper_coin", "count": 62},
+               str(coins.coins))
+    near_full = Inventory()
+    near_full.add("copper_coin", 99)
+    check_true("99 铜时仍可再捡 1 铜（can_add 不再被 100 槽位卡死）",
+               near_full.can_add("copper_coin", 1))
+    check_true("99 铜 + 1 铜 → 1 银 0 铜",
+               near_full.add("copper_coin", 1) == 1
+               and near_full.coins[2] == {"id": "silver_coin", "count": 1}
+               and near_full.coins[3] is None
+               and near_full.coin_value() == 100,
+               str(near_full.coins))
+    near_full.add("silver_coin", 98)   # 1 银 + 98 银 = 99 银
+    check_true("99 银 + 1 银 → 1 金（同级 100 进位）",
+               near_full.add("silver_coin", 1) == 1
+               and near_full.coins[1] == {"id": "gold_coin", "count": 1}
+               and near_full.coins[2] is None
+               and near_full.coin_value() == 10000,
+               str(near_full.coins))
+    near_full.add("gold_coin", 98)     # 1 金 + 98 金 = 99 金
+    check_true("99 金 + 1 金 → 1 铂金（跨到最高面额）",
+               near_full.add("gold_coin", 1) == 1
+               and near_full.coins[0] == {"id": "platinum_coin", "count": 1}
+               and near_full.coins[1] is None
+               and near_full.coin_value() == 1000000,
+               str(near_full.coins))
+    maxed = Inventory()
+    maxed.set_coin_value(inventory.MAX_COIN_VALUE)
+    check_true("钱币总额到原版上限 9999999999 后拒绝继续拾取",
+               not maxed.can_add("copper_coin", 1)
+               and maxed.add("copper_coin", 1) == 0
+               and maxed.coins[0]["count"] == 9999)
     big_pt = Inventory.add(coins, "platinum_coin", 500)
     check_true("铂金币按原版可叠到 9999（不是 100）",
                big_pt == 500 and coins.coins[0]["count"] == 500,
                str(coins.coins[0]))
+    check_true("加铂金不影响原有银/铜换算（500 铂 + 3 银 62 铜）",
+               coins.coins[2] == {"id": "silver_coin", "count": 3}
+               and coins.coins[3] == {"id": "copper_coin", "count": 62},
+               str(coins.coins))
     coins.set_coin_value(1234567)
     check_true("set_coin_value 按原版槽位/100 进制拆分：铂/金/银/铜",
                coins.coins == [

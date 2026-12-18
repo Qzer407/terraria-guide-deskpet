@@ -17,6 +17,7 @@
 怪物那一半（血量、命中盒、碎块、掉币、运动）全在 mobs.py，这个文件只管剧本。
 """
 from __future__ import annotations
+from deskpet import sfx
 from deskpet import timebase
 
 import math
@@ -87,6 +88,7 @@ class GirlTarget:
         ev.girl_hp -= net
         ev.flash = 1.0
         ev._dust(5)
+        sfx.play("hit")
         # 击退（原版女孩抗性 50%）：位移公式与通用 Mob 一致，按自身帧宽×0.18×(1−抗性)。
         pet = ev.pet
         w, _ = pet._win_size()

@@ -220,21 +220,29 @@ class FinchMinion:
         return max(1e-6, float(getattr(self.pet, "k", 1.0)))
 
     def player_center(self):
-        """玩家 MountedCenter 的屏幕坐标。"""
+        """玩家 MountedCenter 的屏幕坐标（碰撞盒中心：脚底上方 23*k）。
+
+        玩家帧 40x56（hitbox 是帧内 y10..52）：窗口底 = 帧 y54 脚线，
+        hitbox 顶 = 脚底上方 44*k，高 42*k，中心 = 脚底上方 23*k。
+        """
         pet = self.pet
         w, _ = pet._win_size()
         k = self._k()
         return (float(pet.x) + w / 2.0,
-                float(pet.stand_feet()) - 21.0 * k)
+                float(pet.stand_feet()) - 23.0 * k)
 
     def home_location(self, stacked_index: int = 0):
-        """原版 Projectile.AI_158_GetHomeLocation（无坐骑、重力 1）。"""
+        """原版 Projectile.AI_158_GetHomeLocation（无坐骑、重力 1）。
+
+        Main.OffsetsPlayerHeadgear 普通身体 index 0 = (0, 2)，随后原版
+        `pos.Y -= 2` 与之抵消；因此基础偏移净值为 0。返回点 =
+        MountedCenter + (0, -21) = 脚底上方 44*k（玩家 hitbox 顶）。
+        """
         pet = self.pet
         k = self._k()
         cx, cy = self.player_center()
         direction = 1 if int(getattr(pet, "dir", 1) or 1) >= 0 else -1
-        # Main.OffsetsPlayerHeadgear 普通身体为 0；pos.Y -= 2
-        ox, oy = 0.0, -2.0
+        ox, oy = 0.0, 0.0
         slot = int(stacked_index) % 6
         if slot == 1:
             ox += direction * 8
@@ -467,11 +475,19 @@ class FinchMinion:
             self._sheet = None
         return self._sheet
 
-    def render_frame(self):
-        """按当前帧 / 朝向 / 旋转 / 世界缩放生成 RGBA 图；素材缺失返回 None。"""
+    def render_frame_anchor(self):
+        """生成 `(img, ax, ay)`：`(ax, ay)` 为原版绘制锚点相对图片中心的偏移。
+
+        原版 Main.DrawProjDirect 对 type 759 的特判：
+          origin = frame.Size()/2 → x += 朝左 ? +1 : -1，y = frameH - 2 (=22)
+        即 30x24 帧的绘制锚点不是帧中心，而是 (14|16, 22)——鸟身像素全部
+        在锚点上方。桌宠旧实现按帧中心画，等于把整只鸟往下挪了 10 游戏像素，
+        所以停在头顶时会盖住玩家头/身体。这里按原版锚点计算偏移，
+        绘制时把锚点落在 (self.x, self.y)。
+        """
         sheet = self._load_sheet()
         if sheet is None:
-            return None
+            return None, 0.0, 0.0
         fw = FINCH_FRAME_W
         fh = FINCH_FRAME_H
         idx = max(0, min(FINCH_FRAMES - 1, int(self.frame)))
@@ -482,17 +498,35 @@ class FinchMinion:
                 fw = sheet.width
             fr = sheet.crop((0, idx * fh, fw, (idx + 1) * fh))
         except Exception:
-            return None
+            return None, 0.0, 0.0
         k = self._k()
-        size = (max(1, int(round(fw * k))), max(1, int(round(fh * k))))
-        if fr.size != size:
-            fr = fr.resize(size, Image.NEAREST)
-        # 原版默认朝右（spriteDirection=1 不翻转）；朝左镜像
-        if self.sprite_direction < 0:
+        w = max(1, int(round(fw * k)))
+        h = max(1, int(round(fh * k)))
+        if fr.size != (w, h):
+            fr = fr.resize((w, h), Image.NEAREST)
+        # 原版默认朝右（spriteDirection=1 不翻转）；朝左镜像，锚点 x 同步 14↔16
+        facing_left = self.sprite_direction < 0
+        if facing_left:
             fr = fr.transpose(Image.FLIP_LEFT_RIGHT)
+        ox_native = 16.0 if facing_left else 14.0
+        oy_native = 22.0
+        pivot_x = ox_native * (w / float(fw))
+        pivot_y = oy_native * (h / float(fh))
+        ax = pivot_x - w * 0.5
+        ay = pivot_y - h * 0.5
         if abs(self.rotation) > 1e-4:
             deg = -math.degrees(self.rotation)
             fr = fr.rotate(deg, resample=Image.NEAREST, expand=True)
+            # Pillow rotate 绕图片中心旋转；把锚点向量同步旋转到新画布
+            a = math.radians(deg)
+            dx2 = ax * math.cos(a) + ay * math.sin(a)
+            dy2 = -ax * math.sin(a) + ay * math.cos(a)
+            ax, ay = dx2, dy2
+        return fr, ax, ay
+
+    def render_frame(self):
+        """按当前帧 / 朝向 / 旋转 / 世界缩放生成 RGBA 图；素材缺失返回 None。"""
+        fr, _ax, _ay = self.render_frame_anchor()
         return fr
 
     def _pick_canvas(self):
@@ -548,23 +582,22 @@ class FinchMinion:
         canvas, stage, kind = self._pick_canvas()
         if canvas is None:
             return
-        img = self.render_frame()
+        img, ax, ay = self.render_frame_anchor()
         if img is None:
             return
-        k = self._k()
         if stage is not None:
             tag = ("minion", self.frame, img.size, self.sprite_direction,
-                   round(self.rotation, 2))
+                   round(self.rotation, 2), round(ax, 1), round(ay, 1))
             photo = stage.photo(img, tag)
-            x = self.x - stage.vl
-            y = self.y - stage.vt
+            x = self.x - stage.vl - ax
+            y = self.y - stage.vt - ay
         else:
             pet = self.pet
             tag = ("minion", self.frame, img.size, self.sprite_direction,
-                   round(self.rotation, 2))
+                   round(self.rotation, 2), round(ax, 1), round(ay, 1))
             photo = self._main_photo(img, tag)
-            x = self.x - float(pet.x)
-            y = self.y - float(pet.y)
+            x = self.x - float(pet.x) - ax
+            y = self.y - float(pet.y) - ay
 
         if self._canvas is not canvas or not self._item_alive():
             if self._canvas is not None and self._item is not None:

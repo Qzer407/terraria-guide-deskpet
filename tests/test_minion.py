@@ -113,13 +113,13 @@ def main():
     fp = FakePet(k=2.0, x=100.0, w=128.0, h=200.0, y=0.0)
     m = mn_mod.FinchMinion(fp)
     pcx, pcy = m.player_center()
-    check_true("MountedCenter = 窗口中心 x、脚底上方 21*k",
-               abs(pcx - 164.0) < 1e-6 and abs(pcy - (200.0 - 42.0)) < 1e-6,
+    check_true("MountedCenter = 窗口中心 x、脚底上方 23*k（hitbox 中心）",
+               abs(pcx - 164.0) < 1e-6 and abs(pcy - (200.0 - 46.0)) < 1e-6,
                "(%.2f, %.2f)" % (pcx, pcy))
     hx, hy = m.home_location(0)
-    check_true("原版 GetHomeLocation：MountedCenter +(0,-2-21)*k",
+    check_true("原版 GetHomeLocation：MountedCenter - 21*k +(headgear 2-2)",
                abs(hx - 164.0) < 1e-6
-               and abs(hy - (158.0 - 46.0)) < 1e-6,
+               and abs(hy - (200.0 - 44.0 * 2.0)) < 1e-6,
                "(%.2f, %.2f)" % (hx, hy))
     hx1, hy1 = m.home_location(1)
     check_true("叠放偏移 index=1：dir*8,-2",
@@ -228,6 +228,35 @@ def main():
     img_flip = m.render_frame()
     check_true("朝左镜像后与朝右图像不同",
                img_flip.tobytes() != img_right.tobytes())
+    # 原版 DrawProjDirect type 759 锚点：frame 30x24 的 (14|16, 22)，不是帧中心。
+    # 停驻帧 4 的鸟身像素全部在锚点上方，所以不会盖住玩家头部。
+    m.frame = 4
+    m.sprite_direction = 1
+    m.rotation = 0.0
+    fr_r, ax_r, ay_r = m.render_frame_anchor()
+    check_true("原版锚点（朝右）＝ (14,22)：k=2 相对帧中心 (-2,20)",
+               abs(ax_r - (-2.0)) < 1e-6 and abs(ay_r - 20.0) < 1e-6,
+               "(%r,%r)" % (ax_r, ay_r))
+    m.sprite_direction = -1
+    fr_l, ax_l, ay_l = m.render_frame_anchor()
+    check_true("镜像后锚点 x 对称到 16（k=2 → ax=+2）",
+               abs(ax_l - 2.0) < 1e-6 and abs(ay_l - 20.0) < 1e-6,
+               "(%r,%r)" % (ax_l, ay_l))
+    # 图像上缘 = 锚点 y - 22*k；末帧不透明像素底边必须 ≤ 锚点（= 玩家头顶）
+    top_l = hy - ay_l - fr_l.height * 0.5
+    bb_l = fr_l.getbbox()
+    check_true("停驻在头顶时鸟身像素不再向下盖住玩家（底边 ≤ home_y）",
+               bb_l is not None and top_l + bb_l[3] <= hy + 1e-6,
+               "top=%.1f bbox=%r %s" % (top_l, bb_l, fr_l.size))
+    # 旋转后锚点向量同步旋转（不把鸟甩离主人头顶）
+    m.sprite_direction = 1
+    m.rotation = 0.5
+    fr_rot, ax_rot, ay_rot = m.render_frame_anchor()
+    check_true("旋转绘制保持原版锚点随画布旋转（向量长度不变）",
+               abs(math.hypot(ax_rot, ay_rot)
+                   - math.hypot(ax_r, ay_r)) < 1e-6,
+               "(%r,%r) %s" % (ax_rot, ay_rot, fr_rot.size))
+    m.rotation = 0.0
 
     # ---------------- 回家 AI（>2000 传送 / 40.. 插值 / 8.. 加速） ----------------
     m.x, m.y = hx + 2001.0 * 2.0, hy

@@ -45,6 +45,8 @@ COIN_VALUES = {
 }
 # 铜/银/金 maxStack=100；铂金在 Item.cs case 74 没覆写 maxStack，走 CommonMaxStack=9999。
 PLATINUM_MAX_STACK = COMMON_MAX_STACK
+# 原版 Utils.CoinsCombineStacks 的总额上限（9999 铂 + 99 金 + 99 银 + 99 铜）。
+MAX_COIN_VALUE = 9999999999
 COIN_LAYOUT_VERSION = "terraria_slots_v1"
 COIN_SLOT_BY_ID = {item_id: idx for idx, item_id in enumerate(COIN_IDS)}
 AMMO_IDS = ("wooden_arrow",)
@@ -356,10 +358,11 @@ class Inventory:
         if d is None or count <= 0:
             return False
         if d.group == GROUP_COIN:
-            i = COIN_SLOT_BY_ID[item_id]
-            s = self.coins[i]
-            room = d.max_stack - (s["count"] if s else 0)
-            return room >= min(count, d.max_stack)
+            # 原版拾取钱币按总价值合并：达到 100 铜 / 100 银 / 100 金自动进位，
+            # 不能只看某个面额槽是否已经 100（Player.DoCoins / Utils.CoinsSplit）。
+            unit = COIN_VALUES[item_id]
+            room_units = (MAX_COIN_VALUE - self.coin_value()) // unit
+            return room_units >= min(int(count), d.max_stack)
         target = self.ammo if d.group == GROUP_AMMO else self.main
         room = 0
         for s in target:
@@ -383,8 +386,15 @@ class Inventory:
         if n <= 0:
             return 0
         if d.group == GROUP_COIN:
-            i = COIN_SLOT_BY_ID[item_id]
-            added = self._add_to_group(self.coins, item_id, n, fixed_index=i)
+            # 原版 DoCoins：铜/银/金满 100 自动进位成 1 枚高一级钱币。
+            # 以铜币总价值为唯一口径重算四格，避免「铜币叠到 100 就捡不起来」。
+            old_total = self.coin_value()
+            unit = COIN_VALUES[item_id]
+            add_n = min(n, max(0, (MAX_COIN_VALUE - old_total) // unit))
+            if add_n <= 0:
+                return 0
+            self.coins = self._coins_split(old_total + add_n * unit)
+            added = add_n
         elif d.group == GROUP_AMMO:
             added = self._add_to_group(self.ammo, item_id, n)
         else:
@@ -429,9 +439,12 @@ class Inventory:
 
     @staticmethod
     def _coins_split(value: int) -> list:
-        """原版 Utils.CoinsSplit：铂/金/银/铜按 100 进制取位（铜100封顶、铂9999）。"""
+        """原版 Utils.CoinsSplit：100 进制取位（铜/银/金 0..99，铂 0..9999）。
+
+        与原版 `CoinsCombineStacks` 一样把总额夹在 9999999999 以内。
+        """
         try:
-            v = max(0, int(value))
+            v = max(0, min(MAX_COIN_VALUE, int(value)))
         except (TypeError, ValueError, OverflowError):
             v = 0
         out = [None] * COIN_SIZE

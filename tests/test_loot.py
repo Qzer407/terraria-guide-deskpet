@@ -240,6 +240,38 @@ def main_():
                and p.apples == 1,
                "mode=%s hunger=%.1f apples=%d" % (p.mode, p.hunger, p.apples))
 
+    # ---------- 8.5 铜币满 100 自动进位银币（原版 DoCoins） ----------
+    _clear_dots(p)
+    p.set_mode("idle")
+    p.x = 700.0
+    p._place()
+    w = p._win_size()[0]
+    cx = p.x + w / 2
+    p.inventory.set_coin_value(99)
+    last_coin = p.loot_sys.drop(int(cx), int(p.ground), "coin")
+    t_coin = timebase.now()
+    while last_coin in p.loot and timebase.now() - t_coin < 0.5:
+        p.root.update()
+        time.sleep(0.004)
+    check_true("第 100 枚铜币拾取后进位成 1 银，不掉在脚下残留",
+               last_coin not in p.loot and p.coins == 100
+               and p.inventory.coins[2] == {"id": "silver_coin", "count": 1}
+               and p.inventory.coins[3] is None,
+               "coins=%s in_loot=%s" % (p.inventory.coins, last_coin in p.loot))
+    # 兼容旧档里已经存成铜币 100 的情况：再捡 1 铜也会进位成 1 银 1 铜
+    p.inventory.coins[2] = None
+    p.inventory.coins[3] = {"id": "copper_coin", "count": 100}
+    legacy_coin = p.loot_sys.drop(int(cx), int(p.ground), "coin")
+    t_coin = timebase.now()
+    while legacy_coin in p.loot and timebase.now() - t_coin < 0.5:
+        p.root.update()
+        time.sleep(0.004)
+    check_true("旧档铜币 100 再捡 1 枚 → 1 银 1 铜且清掉掉落物",
+               legacy_coin not in p.loot and p.coins == 101
+               and p.inventory.coins[2] == {"id": "silver_coin", "count": 1}
+               and p.inventory.coins[3] == {"id": "copper_coin", "count": 1},
+               "coins=%s in_loot=%s" % (p.inventory.coins, legacy_coin in p.loot))
+
     # ---------- 9. 掉落物种类结算齐全 ----------
     from deskpet import paths as pp
     known_no_settle = set()
