@@ -276,7 +276,17 @@ def main():
     check_true("挖墓碑已排上", p.grave_dig.active or p.grave_dig.grave is not None,
                "state=%s" % p.grave_dig.state)
 
-    # ===== 4. 走过去 → 三镐 → 崩碎 → 掉对应样式墓碑 =====
+    # ===== 4. 走过去 → 三镐 → 崩碎 → 掉对应样式墓碑（原版拾取可能立刻吸走） =====
+    dropped_kinds = []
+    _orig_loot_drop = p.loot_sys.drop
+
+    def _spy_loot_drop(*a, **kw):
+        d = _orig_loot_drop(*a, **kw)
+        if d is not None:
+            dropped_kinds.append(d.kind)
+        return d
+
+    p.loot_sys.drop = _spy_loot_drop
     saw = []
     t0 = timebase.now()
     dug = False
@@ -297,15 +307,15 @@ def main():
     check_true("墓碑被挖掉、窗口收走", dug,
                "state=%s alive=%s" % (p.grave_dig.state, p.grave.alive()))
 
-    kinds = [d.kind for d in p.loot_sys.dots]
+    kinds = dropped_kinds or [d.kind for d in p.loot_sys.dots]
     info("掉落物", kinds)
     expected_loot = grave_scene.tombstone_loot_kind(style0)
     check_true("挖掉后掉出与 style 对应的墓碑物品 %s" % expected_loot,
-               expected_loot in kinds, "场上 %s" % kinds)
+               expected_loot in kinds, "掉落 %s" % kinds)
 
     # ===== 5. 复活后能正常走路 =====
     pump(p, 0.4)
-    check_true("挖完回到 idle", p.mode in ("idle", "walk", "pickup"),
+    check_true("挖完回到 idle", p.mode in ("idle", "walk", "run"),
                "mode=%s" % p.mode)
 
     # ===== 6. 回归：挖过一次后再死，新墓碑留得住 =====
@@ -336,6 +346,11 @@ def main():
     p._place()
     p.hit_by_mob(0, 999, killer="nymph")
     g_second = p.grave
+    # 原版 DropTombstone 的随机初速可能被 hitDirection 项抵消到很小（<0.7 px/tick）；
+    # 同格被占时 0.98 地面摩擦会把它耗尽（原版源码同样可能停在同一格直到 60s 超时）。
+    # 这个集成用例要稳定验证「被挡 → 弹开 → 邻位放下」，给一个足够大的随机初速。
+    if abs(g_second._vx) < 0.8:
+        g_second._vx = 2.5
     check_true(">10 金时出金色墓碑 style 6~10",
                6 <= g_second.style <= 10, "style=%s" % g_second.style)
     # 落点被已有墓碑占据时不能立刻放下，会以射弹形态弹开
@@ -350,7 +365,10 @@ def main():
     check_true("多块墓碑可以同时存在", len(placed) >= 2,
                "立着 %d 块" % len(placed))
     check_true("被挡住的新碑弹开后放到旁边空位", g_second.placed and g_second.alive(),
-               "state=%s placed=%s" % (g_second.state, g_second.placed))
+               "state=%s placed=%s gx=%.1f first_gx=%.1f dx=%.1f vx=%.2f vy=%.2f"
+               % (g_second.state, g_second.placed, g_second._gx,
+                  g_first._gx, abs(g_second._gx - g_first._gx),
+                  g_second._vx, g_second._vy))
     overlap = False
     for i in range(len(placed)):
         for j in range(i + 1, len(placed)):

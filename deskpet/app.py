@@ -35,9 +35,9 @@ from deskpet import (action_priority, boss_hotkey, crash, death_text, fx, loot,
                      store, timebase, visibility, world)
 from deskpet.eye_helper import PlayerEyeHelper
 from deskpet.body import jump_takeoff
-from deskpet.loot import (LOOT_LIFE, LOOT_MAX, PICKUP_ARM, PICKUP_CLIP,
-                          PICKUP_FLY, PICKUP_FPS, PICKUP_GRAB, PICKUP_REACH,
-                          PICKUP_TAKE)
+from deskpet.loot import (ITEM_GRAB_RANGE, ITEM_GRAB_SPEED,
+                          ITEM_GRAB_SPEED_MAX, ITEM_PULL_SPEED_X,
+                          LOOT_LIFE, LOOT_MAX)
 from deskpet.scenes import bunny as bunny_scene
 from deskpet.scenes import fishing as fishing_scene
 from deskpet.scenes import grave as grave_scene
@@ -54,8 +54,8 @@ from deskpet.win32 import (KEY, cursor_pos, enable_dpi_awareness,
 # 这些名字只是从各子系统重新导出，本模块内部不再自己算第二份。
 __all__ = [
     "DeskPet", "main", "enable_dpi_awareness", "window_rect", "PET_BASE",
-    "HEADROOM", "PICKUP_REACH", "PICKUP_ARM", "PICKUP_FLY", "PICKUP_CLIP",
-    "PICKUP_FPS", "PICKUP_GRAB", "PICKUP_TAKE", "LOOT_MAX", "LOOT_LIFE",
+    "HEADROOM", "ITEM_GRAB_RANGE", "ITEM_GRAB_SPEED",
+    "ITEM_GRAB_SPEED_MAX", "ITEM_PULL_SPEED_X", "LOOT_MAX", "LOOT_LIFE",
 ]
 
 PET_BASE = 64           # 画布基准（**游戏像素**）：56/0.875，和 art.BASE 同源
@@ -776,8 +776,6 @@ class DeskPet:
         self.invuln_until = now + iframe
         if self.mode == "sleep":
             self.wake("挨打")          # 睡着被打，先醒
-        elif self.mode == "pickup":
-            self.loot_sys.abort()     # 手里那件先收进兜，别举着半只手挨打
         self.eye_helper.blink_because_player_got_hurt()
         self.set_mode("hurt", HURT_TIME)
         self.dir = 1 if dx >= 0 else -1        # 面朝攻击来的方向，后仰才朝外
@@ -1831,6 +1829,9 @@ class DeskPet:
     def _sync_food(self, t):
         actions.sync_food(self, t)
 
+    def _apply_food(self):
+        actions.apply_food(self)
+
     def wander(self, run=False):
         self.gate.hold("player", 8.0)
         actions.wander(self, run)
@@ -2006,7 +2007,6 @@ class DeskPet:
     # 渲染（实现在 sprite.py）
     # ------------------------------------------------------------------ #
     MOUTH_FRAME = sprite.MOUTH_FRAME
-    EAT_BITE = sprite.EAT_BITE
     CLIPS = sprite.CLIPS
     # 尺寸常量挂一份到类上：ui/actions.py 拿不到本模块的全局名（会循环导入），
     # 让它按 pet.SIZES / pet.HEADROOM 读，和这里的定义同源。
@@ -2308,16 +2308,9 @@ class DeskPet:
         else:
             self._follow_walk = False
 
-        # ---- 掉落物：浮动、超时清理、顺手捡 ----
+        # ---- 掉落物：浮动、超时清理、原版 GrabItems 逐 tick 抓取 ----
         self.loot_sys.tick_bob(t)
-        self.loot_sys.tick_pickups(t)   # 吸附飞行每帧都要走，别跟着浮动那 0.1s 的节流
-        if (self.loot and not self.dragging and not fighting and not grave_task
-                and self.gate.allows("pickup")
-                and self.mode in ("idle", "walk", "run", "land")):
-            # 打着的时候不弯腰捡钱：以前这一句让「最后一箭正好在脚边」的硬币
-            # 在战斗中就被顺手收走，收尾就看不到「先捡再挥」了（测试也随机翻车）
-            self.gate.hold("pickup", 0.8)
-            self.loot_sys.check_pickup()
+        self.loot_sys.tick_pickups(t)
 
         # ---- 数值衰减 ----
         if timebase.now() - self.last_decay > 20:

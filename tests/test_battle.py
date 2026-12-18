@@ -100,31 +100,31 @@ def main():
     check_true("走位没跑远", drift <= w * 8.0, "位移 %.1f px" % drift)
     info("被撞", "%d 次" % len(slaps))
 
-    # --- 打赢之后：把战利品捡走，**不要任何附赠动作** ---
-    # 这段动作前后改过三版（立刻挥 / 捡完再挥 / 握拳），用户三次都说「多余」。
-    # 现在打赢只记账不掉动作，收尾只允许「捡 → 走 → 站」。
-    p.next_loot_at = time.time()
-    p.drop_loot(p.x + p._win_size()[0] / 2 + 8 * p.ui, p.ground, "coin")
+    # --- 打赢之后：战利品按原版 GrabItems 直接进兜，**不要任何附赠动作** ---
+    # 原版拾取没有抬手/伏身动画：hitbox 相交立即 PickupItem，所以只允许
+    # 「走 → 站 → 落地/转身」，绝不能出现 pickup/挥拳/庆祝。
+    p.next_loot_at = time.time() + 1e9
+    coins_before = p.coins
+    p.drop_loot(p.x + p._win_size()[0] / 2, p.ground, "coin")
     seq = []
     t1 = timebase.now()
-    picked_at = None
-    while timebase.now() - t1 < 15.0:
+    while p.coins == coins_before and timebase.now() - t1 < 1.5:
         p.root.update()
         time.sleep(0.004)
         if not seq or seq[-1] != p.mode:
             seq.append(p.mode)
-        if "pickup" in seq and picked_at is None:
-            picked_at = timebase.now()
-        if picked_at and timebase.now() - picked_at > 2.5:
-            break
+    picked = p.coins > coins_before
+    t2 = timebase.now()
+    while timebase.now() - t2 < 0.6:
+        p.root.update()
+        time.sleep(0.004)
+        if not seq or seq[-1] != p.mode:
+            seq.append(p.mode)
     info("收尾动作序列", " -> ".join(seq[-8:]))
-    got = "pickup" in seq
-    check_true("收尾先捡东西", got, "序列：" + " -> ".join(seq[-8:]))
-    if got:
-        tail = seq[seq.index("pickup"):]
-        extra = [m for m in tail if m not in ("pickup", "idle", "walk", "run", "land", "turn")]
-        check_true("捡完之后没有多余动作", not extra,
-                   "序列：" + " -> ".join(tail) + "，多的：%s" % extra)
+    extra = [m for m in seq if m not in ("idle", "walk", "run", "land", "turn")]
+    check_true("收尾原版拾取直接进兜", picked, "coins %d -> %d" % (coins_before, p.coins))
+    check_true("捡完没有附赠动作（无 pickup/攻击/庆祝）", not extra,
+               "序列：" + " -> ".join(seq[-8:]) + "，多的：%s" % extra)
 
     # 菜单点「叫一只史莱姆来」：不管几点都必须是史莱姆。
     # 按系统时钟挑怪是「随机刷怪」那条的事（以前这里没传 spec，晚上一点蹦只僵尸出来）。

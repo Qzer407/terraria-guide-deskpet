@@ -19,6 +19,7 @@ from PIL import Image, ImageTk
 import deskpet.appearances as appearances
 import deskpet.art as pet_art
 import deskpet.character as character
+import deskpet.config as og
 import deskpet.paths as paths
 import deskpet.world as world
 from deskpet import scaling, store
@@ -57,7 +58,34 @@ def pet_head(pet):
 def feed(pet):
     if not _awake(pet):
         return
-    pet.set_mode("eat", 1.5)
+    # 原版苹果 DefaultToFood：useAnimation=useTime=17 tick（17/60 秒）；
+    # 吃东西动画（useStyle==2 前后臂 4 档伸缩 + 苹果随 itemLocation 逐档靠近 +
+    # 结束才结算食用效果/消耗物品）完全由 sprite/art/player_rig 的原版链路画，
+    # 不再另起画布图层 food_item，也不再播自创 10 帧咀嚼序列。
+    pet.set_mode("eat", og.EAT_TIME)
+    pet._eat_done = False
+    pet._food_photo = None
+    if pet.food_item:
+        pet.canvas.delete(pet.food_item)
+        pet.food_item = None
+
+
+def sync_food(pet, t):
+    """兼容旧接口：苹果已画进原版玩家层（art.render eat_row），无独立画布图层。"""
+    if pet.food_item:
+        pet.canvas.delete(pet.food_item)
+        pet.food_item = None
+
+
+def apply_food(pet):
+    """原版在 useStyle==2 动画结束、消耗苹果时给 Well Fed(26)/饥饿结算。
+
+    桌宠没有 buff 系统，沿用原有三项数值映射（饥饿 +26 / 心情 +8 / 亲密 +1），
+    但结算时机改成和原版一致：动画播完才生效并扣苹果，中途被打断不生效。
+    """
+    if getattr(pet, "_eat_done", False):
+        return
+    pet._eat_done = True
     pet.hunger = min(100.0, pet.hunger + 26)
     pet.mood = min(100.0, pet.mood + 8)
     pet.intimacy += 1
@@ -65,40 +93,6 @@ def feed(pet):
     # 只是不计数）—— 投喂是核心互动，不能因为「没苹果」被挡掉
     if pet.apples > 0:
         pet.apples -= 1
-    # 投喂原版苹果（assets/food/apple/apple.png，24x26）：苹果先从手掌里出现，
-    # 跟着抬起来的手一路送到嘴边，到张嘴那一帧（EAT_BITE）消失。
-    apple = pet_art.apple_image(int(round(26 * pet.k)))          # 原版苹果 24x26，1 格 16px
-    pet._food_photo = ImageTk.PhotoImage(pet._to_photo(apple))
-    if pet.food_item:
-        pet.canvas.delete(pet.food_item)
-    pet.food_item = pet.canvas.create_image(
-        0, 0, image=pet._food_photo, anchor="center")
-    sync_food(pet, timebase.now())
-
-
-def sync_food(pet, t):
-    """苹果蹲在拳头上，跟着抬手的帧一路升到嘴边，张嘴那一下（EAT_BITE）吃掉。"""
-    if not pet.food_item or not getattr(pet, "_food_photo", None):
-        return
-    seq, fps, _loop, _pose = pet.CLIPS["eat"]
-    idx = min(len(seq) - 1, int((t - pet.mode_t0) * fps))
-    if idx >= pet.EAT_BITE:
-        pet.canvas.delete(pet.food_item)
-        pet.food_item = None
-        return
-    mx, my = pet_art.mouth_point(pet.form)
-    aw, ah = pet._food_photo.width(), pet._food_photo.height()
-    w, _h = pet._win_size()
-    # 这一帧的拳头位置：抬手的 24→23→22 三帧拳头一路往上，苹果跟着走
-    ax, ay = pet._hand_at(seq[idx], aw, ah)
-    # 最后一帧往嘴边再靠一点，交代「送到嘴前了」
-    if idx == pet.EAT_BITE - 1:
-        sign = 1.0 if pet.dir > 0 else -1.0
-        if pet.dir > 0:
-            mx = 1.0 - mx
-        ax = mx * w + sign * aw * 0.46
-        ay = my * w + 0.02 * w + pet.HEADROOM * pet.k
-    pet.canvas.coords(pet.food_item, ax, ay)
 
 
 # --------------------------------------------------------------------------- #
@@ -294,19 +288,13 @@ def _normalize_scale_name(pet, name):
 
 
 def _refresh_food_item(pet):
-    """换档时重烘嘴边的苹果：保持原来“跟着手到嘴边”的动画。"""
-    if not getattr(pet, "food_item", None):
-        return
-    try:
-        pet.canvas.delete(pet.food_item)
-    except Exception:
-        pass
-    pet.food_item = None
-    apple = pet_art.apple_image(int(round(26 * pet.k)))
-    pet._food_photo = ImageTk.PhotoImage(pet._to_photo(apple))
-    pet.food_item = pet.canvas.create_image(
-        0, 0, image=pet._food_photo, anchor="center")
-    sync_food(pet, timebase.now())
+    """换档时无需单独重建苹果：苹果已在立绘里按当前 zoom 重烘（sprite 缓存带缩放）。"""
+    if getattr(pet, "food_item", None):
+        try:
+            pet.canvas.delete(pet.food_item)
+        except Exception:
+            pass
+        pet.food_item = None
 
 
 def _apply_scale(pet, name):

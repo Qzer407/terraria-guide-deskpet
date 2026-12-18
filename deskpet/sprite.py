@@ -20,13 +20,25 @@ from PIL import Image, ImageTk
 
 import deskpet.art as pet_art
 import deskpet.config as og
-from deskpet.loot import PICKUP_CLIP, PICKUP_FPS
 from deskpet.win32 import KEY_RGB
 
 
 # --------------------------------------------------------------------------- #
 # 姿态：原帧上叠的几何变换
 # --------------------------------------------------------------------------- #
+def pose_eat(i, n):
+    """原版 useStyle==2（EatFood）17 tick：按 itemAnimation/17 分 4 档伸缩前后臂。
+
+    Player.ItemCheck_ApplyUseStyle：num14=1-itemAnimation/itemAnimationMax，
+    <=.25 Full(0) / <=.5 ThreeQuarters(1) / <=.75 Quarter(2) / 其余 None(3)。
+    """
+    total = max(1, int(n))
+    item_anim = total - i
+    frac = 1.0 - item_anim / float(total)
+    row = 0 if frac <= 0.25 else (1 if frac <= 0.5 else (2 if frac <= 0.75 else 3))
+    return dict(eat_row=row)
+
+
 def pose_none(i, n):
     return {}
 
@@ -100,8 +112,8 @@ def pose_hurt(i, n):
     return dict(squash=1.0 - 0.14 * k, lean_away=12.0 * k, legs=1.4 * k)
 
 
-# eat 序列到这一步（张嘴帧 19）咬下去，苹果该消失了
-EAT_BITE = 3
+# 原版吃苹果动画用 useStyle==2 + 原版 composite arm / 苹果 itemLocation，
+# 不再需要「张嘴帧 19」的自创咀嚼序列；保留常量给结构测试检查其它动作禁用张嘴帧。
 
 # 跳跃顶点判定：竖直速度掉到「顶点前后各 0.05 秒」这个带宽里就算到顶了。
 # 带宽用重力算出来的，换大小（zoom 变了）也跟着缩放，不用手调。
@@ -135,9 +147,10 @@ CLIPS = {
     # 掉落用一条不循环的短序列：越掉越拉长，停在空中那段就一直保持拉长
     "fall":  ([0] * 6, 9.0, False, pose_fall),
     "pet":   ([14, 15, 16, 17, 18, 17], 9.0, False, pose_none),
-    # 吃：手从腰侧(24)抬到胸口(23)再到脸侧(22)，苹果跟着手一路上来，
-    # 最后张嘴咬(19)，再用 19/0 交替表示咀嚼、停在闭嘴
-    "eat":   ([24, 23, 22, 19, 0, 19, 0, 19, 0, 0], 9.0, False, pose_none),
+    # 吃：原版苹果 DefaultToFood(22,22,26,18000)：useAnimation=useTime=17 tick，
+    # 60fps 下 17 帧；useStyle==2 的 composite arm 4 档逐段收回（见 pose_eat），
+    # 苹果位置/手臂旋转都在 art.render(eat_row=...) 里按原版公式画
+    "eat":   ([0] * 17, 60.0, False, pose_eat),
     # 射箭：持弓定格在胸前(22)，举 0.52 秒等箭出去。
     # 只能用同一帧：弓的锚点按帧号查表，帧一变弓就跟着跳一格，看着像弓在抖。
     "attack": ([22], 1.0, False, pose_none),
@@ -150,9 +163,7 @@ CLIPS = {
     # 帧 22（手横伸到胸前）是唯一一帧手位稳、脸和站立帧一致的手臂姿势，
     # 换帧会让竿梢跳格，鱼线就跟着抖
     "fish": ([pet_art.ATTACK_FRAME], 1.0, True, pose_none),
-    # 捡东西：伸手 → 抬 → 抓 → 收。飞行时长按 PICKUP_GRAB 那一帧倒推，
-    # 所以「东西进手」和「手抬到位」是同一帧（改帧率/帧号见 loot.py 顶部常量）
-    "pickup": (list(PICKUP_CLIP), PICKUP_FPS, False, pose_none),
+    # 原版拾取没有独立人物动作（无 pickup CLIPS 条目），由 loot.py 逐 tick 抓取
     "land":  ([0] * 6, 20.0, False, pose_land),
     # 受击：5 帧仰倒再回正，0.34 秒（app.HURT_TIME 与之对齐）
     "hurt":  ([0] * 5, 14.0, False, pose_hurt),

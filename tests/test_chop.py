@@ -144,10 +144,17 @@ def main():
     check("地上收干净了", not p.loot_sys.dots)
 
     # ---- 4 喂食吃存货 ----
+    # 原版 useTime=17 tick：点击后先播 17 tick 吃动画，播完才扣苹果/结算
     before = p.apples
     p.feed()
     pump(p, 0.1)
-    check("喂一口消耗一个苹果", p.apples == before - 1, "%d -> %d" % (before, p.apples))
+    check("喂食先播吃动画、不提前扣苹果",
+          p.mode == "eat" and p.apples == before,
+          "mode=%s apples %d -> %d" % (p.mode, before, p.apples))
+    pump(p, 0.4)
+    check("17 tick 吃完消耗一个苹果",
+          p.mode != "eat" and p.apples == before - 1,
+          "mode=%s %d -> %d" % (p.mode, before, p.apples))
     pump(p, 1.6)
 
     # ---- 5 中途被打断：树跟着收，苹果一颗都不掉 ----

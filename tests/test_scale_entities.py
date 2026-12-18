@@ -12,6 +12,7 @@ from harness import pet, pump, check, check_true, finish, info, close  # noqa: E
 import deskpet.art as art  # noqa: E402
 from deskpet.ui import actions as act  # noqa: E402
 from deskpet import loot  # noqa: E402
+from deskpet import timebase  # noqa: E402
 from deskpet.scenes import bunny as bunny_mod  # noqa: E402
 from deskpet.scenes import grave as grave_mod  # noqa: E402
 from deskpet.scenes import tree as tree_mod  # noqa: E402
@@ -85,15 +86,20 @@ def main() -> int:
     _reset_idle(p)
     p.set_scale("小")
 
-    # 3) 吃东西换档：苹果按新 k 重烘，不留在旧尺寸
+    # 3) 吃东西换档：原版 useStyle==2 动画（苹果画进玩家立绘，无独立画布图层）
+    #    换档后吃食帧按新 k 重烘，不能留旧尺寸
     act.feed(p)
-    old_h = p._food_photo.height() if p._food_photo else 0
-    check_true("喂食后有苹果", p.food_item is not None and old_h == 26, "old_h=%d" % old_h)
+    eat_photo_before = p.sprite.frame_for(timebase.now())
+    check_true("喂食进入原版吃动画", p.mode == "eat" and p.food_item is None,
+               "mode=%s food_item=%s" % (p.mode, p.food_item))
     act.set_scale(p, "中")
-    check_true("换档后苹果重新按新 k 生成",
-               p.food_item is not None and p._food_photo.height() == int(round(26 * p.k)),
-               "h=%d expected=%d" % (p._food_photo.height() if p._food_photo else -1,
-                                     int(round(26 * p.k))))
+    eat_photo_after = p.sprite.frame_for(timebase.now())
+    check_true("换档后吃食立绘按新 k 重烘",
+               eat_photo_after.width() > eat_photo_before.width()
+               and eat_photo_after.height() > eat_photo_before.height(),
+               "%dx%d -> %dx%d" % (
+                   eat_photo_before.width(), eat_photo_before.height(),
+                   eat_photo_after.width(), eat_photo_after.height()))
     _reset_idle(p)
     p.set_scale("小")
 

@@ -210,6 +210,7 @@ def invalidate_appearance() -> None:
     """
     _RIGS.clear()
     _RIG_LAYERS.clear()
+    _EAT_LAYERS.clear()
     _SLEEP_FRAMES.clear()
     _HANDS.clear()
     _MOUTHS.clear()
@@ -258,6 +259,7 @@ def frame(index: int, form: str = "ash", eye_frame: int = 0) -> Image.Image:
 
 _RIGS: dict[tuple, Image.Image] = {}
 _RIG_LAYERS: dict[tuple, tuple[Image.Image, Image.Image]] = {}
+_EAT_LAYERS: dict[tuple, tuple[Image.Image, Image.Image]] = {}
 
 
 def rig_layers(pose_col: int, form: str = "ash", eye_frame: int = 0):
@@ -286,6 +288,33 @@ def rig_layers(pose_col: int, form: str = "ash", eye_frame: int = 0):
         arm = _recolor(arm, **kw)
     _RIG_LAYERS[key] = (back, arm)
     return _RIG_LAYERS[key]
+
+
+def eat_rig_layers(eat_row: int, form: str = "ash", eye_frame: int = 0):
+    """原版 useStyle==2 吃东西的两层（身体+后臂, 前臂），40x56 原生朝右。"""
+    custom = _custom_active(form)
+    if form not in FORMS and not custom:
+        return None
+    eye_frame = int(eye_frame) if custom else 0
+    er = max(0, min(3, int(eat_row)))
+    key = (er, form, _appearance_tag(form) if custom else None, eye_frame)
+    got = _EAT_LAYERS.get(key)
+    if got is not None:
+        return got
+    pair = player_rig.eat_layers(
+        er,
+        appearance=_appearance_for(form) if custom else None,
+        eye_frame=eye_frame,
+        use_current=custom)
+    if pair is None:
+        return None
+    back, arm = pair
+    if form in FORMS and form != "ash" and not custom:
+        kw = RECOLOR[form]
+        back = _recolor(back, **kw)
+        arm = _recolor(arm, **kw)
+    _EAT_LAYERS[key] = (back, arm)
+    return _EAT_LAYERS[key]
 
 
 def rig_frame(pose_col: int, form: str = "ash", eye_frame: int = 0) -> Image.Image | None:
@@ -656,6 +685,7 @@ def render(
     pad_top: int = 0,
     pad_bottom: int = 0,
     eye_frame: int = 0,
+    eat_row: int | None = None,
     **legacy,
 ) -> Image.Image:
     """把某一帧画成 size x size 的透明立绘（脚底对齐）。
@@ -670,8 +700,16 @@ def render(
     pad_bottom = max(0, int(pad_bottom))
     # 工具/持弓姿态：用原版玩家分层骨架合成的手臂，不再借向导 NPC
     # 的 21–24 帧“抬手/指手”。其它动作仍走当前皮肤的 26 帧表。
+    eat_pair = None
     pose = action_pose(frame_index, axe=axe, pick=pick, rod=rod, bow=bow)
-    src = rig_frame(pose, form, eye_frame=eye_frame) if pose is not None else None
+    src = None
+    if eat_row is not None:
+        eat_pair = eat_rig_layers(int(eat_row), form, eye_frame=eye_frame)
+        if eat_pair is not None:
+            src = eat_pair[0]
+            native_right = True
+    if src is None:
+        src = rig_frame(pose, form, eye_frame=eye_frame) if pose is not None else None
     if src is not None:
         native_right = True          # 玩家骨架 / Player_0 分层默认朝右（direction=1 不翻转）
     else:
@@ -696,12 +734,12 @@ def render(
     # 前臂要压在道具上层（原版 DrawPlayer_28_ArmOverItemComposite）：
     # 先在道具绘制前把前臂单独留出来，最后再盖上去，手才真正握着柄。
     front_src = None
-    if pose is not None:
-        pair = rig_layers(pose, form, eye_frame=eye_frame)
-        if pair is not None:
-            front_src = pair[1].resize((w, h), Image.NEAREST)
-            if mirror:
-                front_src = front_src.transpose(Image.FLIP_LEFT_RIGHT)
+    front_pair = eat_pair if eat_pair is not None else (
+        rig_layers(pose, form, eye_frame=eye_frame) if pose is not None else None)
+    if front_pair is not None:
+        front_src = front_pair[1].resize((w, h), Image.NEAREST)
+        if mirror:
+            front_src = front_src.transpose(Image.FLIP_LEFT_RIGHT)
 
     if abs(roll) > 0.2:
         sw, sh = max(1, int(w * 0.75)), max(1, int(h * 0.75))
@@ -723,6 +761,26 @@ def render(
     foot = int(round(2.0 * size / BASE))
     y = size - img.height - int(abs(legs) * 2.4 * size / BASE) + foot
     canvas.alpha_composite(img, (x, y))
+
+    if eat_pair is not None:
+        # 原版 useStyle==2 吃东西：Player.ItemCheck_ApplyUseStyle 按 itemAnimation
+        # 分 4 档设 num15=8/6/4/2，itemLocation = MountedCenter +
+        # ((num15+10-heldW/2)*direction, heldH/2-4)，原点 (0/heldW, heldH)。
+        # 帧内 MountedCenter=(20,31)；苹果素材 24x26（宽=heldW 高=heldH）。
+        er = max(0, min(3, int(eat_row)))
+        num15 = (8, 6, 4, 2)[er]
+        k_t = h / float(FH)
+        aim = apple_image(max(6, int(round(26 * k_t))))
+        loc_y = 31 + (26 / 2 - 4)          # 40
+        if mirror:
+            loc_x = 20 - (num15 + 10 - 24 / 2)   # 22 - num15
+            ax = int(round(x + loc_x * k_t)) - aim.width
+            aim = aim.transpose(Image.FLIP_LEFT_RIGHT)
+        else:
+            loc_x = 20 + (num15 + 10 - 24 / 2)   # 18 + num15
+            ax = int(round(x + loc_x * k_t))
+        ay = int(round(y + loc_y * k_t)) - aim.height
+        canvas.alpha_composite(aim, (ax, ay))
 
     if bow:
         # 原版做法：道具和角色用同一个像素密度（弓源图 16x32，身高三帧高 56），

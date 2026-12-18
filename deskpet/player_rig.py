@@ -333,6 +333,23 @@ def _put_shift(dst: Image.Image, src: Image.Image, dy: int = 0):
     dst.alpha_composite(piece, (0, y0))
 
 
+# 原版 useStyle==2（吃东西，1.4.5.8 Item.DefaultToFood → 苹果 4009）：
+# Player.ItemCheck_ApplyUseStyle 把前后臂设为 composite arm，旋转 -π/2·direction，
+# 伸缩档位随 itemAnimation 走 4 档（Full/ThreeQuarters/Quarter/None），
+# PlayerDrawSet.UpdateCompositeArm 用 col7(前臂)/col8(后臂) 的 0..3 行。
+# 旋转中心见 PlayerDrawLayers.GetCompositeOffset_*：前臂 (15,28)、后臂 (26,30)。
+EAT_ARM_PIVOT_FRONT = (15.0, 28.0)
+EAT_ARM_PIVOT_BACK = (26.0, 30.0)
+
+
+def _rot_eat_cell(layer: int, col: int, row: int, rgb, variant: int,
+                  pivot: tuple[float, float]) -> Image.Image:
+    cell = _cell_t(layer, col, row, rgb, variant)
+    # 原生朝右（direction=1）：原版 rotation = -π/2，在屏幕 y 向下坐标里
+    # 是把下垂手臂抬向右侧，对应 Pillow 的逆时针 +90°。
+    return cell.rotate(90, resample=Image.NEAREST, center=pivot)
+
+
 @lru_cache(maxsize=512)
 def _compose_custom_impl(hair: int, variant: int, male: bool,
                          hair_color: tuple, eye_color: tuple, skin_color: tuple,
@@ -343,7 +360,7 @@ def _compose_custom_impl(hair: int, variant: int, male: bool,
                          back_col: int, back_row: int,
                          torso_col: int, torso_row: int, eye_frame: int = 0,
                          armor_head: int = 0, armor_body: int = 0,
-                         armor_legs: int = 0):
+                         armor_legs: int = 0, eat_row: int = -1):
     back = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
     ah, ab, al = int(armor_head), int(armor_body), int(armor_legs)
     # 原版 Player.GetHairSettings：按头盔类型决定头发怎么画
@@ -382,7 +399,14 @@ def _compose_custom_impl(hair: int, variant: int, male: bool,
     # 4. 后臂（DrawPlayer_12_SkinComposite_BackArmShirt）：
     #    有身体护甲时先垫皮肤 7/5（原版 missingArm 分支），不再画内衬袖 8 / 上衣袖 13，
     #    再按合成图集在背肩格/后臂格画护甲（DrawCompositeArmorPiece）
-    if ab > 0:
+    if int(eat_row) >= 0:
+        # 原版吃东西：后臂 composite 帧 col8 / 行=伸缩档位，绕 (26,30) 抬起
+        er = int(eat_row)
+        for n, rgb in ((7, skin_color), (5, skin_color),
+                       (8, under_color), (13, shirt_color)):
+            back.alpha_composite(_rot_eat_cell(
+                n, 8, er, rgb, variant, EAT_ARM_PIVOT_BACK))
+    elif ab > 0:
         for n, rgb in ((7, skin_color), (5, skin_color)):
             _put_shift(back, _cell_t(n, back_col, back_row, rgb, variant), dy)
         bsh = _armor_cell(ab, bsh_col, bsh_row)
@@ -435,7 +459,17 @@ def _compose_custom_impl(hair: int, variant: int, male: bool,
 
     # 9. 前肩 + 前臂单独一层（DrawPlayer_28_ArmOverItemComposite；工具夹在身体和前臂间）
     arm = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
-    if ab > 0:
+    if int(eat_row) >= 0:
+        er = int(eat_row)
+        # 前肩仍是普通合成帧（body row3 → pt2=(0,1)），前臂 col7 / 行=伸缩档位
+        for n, rgb in ((7, skin_color), (8, under_color),
+                       (13, shirt_color), (6, shirt_color)):
+            _put_shift(arm, _cell_t(n, sh_col, sh_row, rgb, variant), dy)
+        for n, rgb in ((7, skin_color), (8, under_color),
+                       (13, shirt_color), (6, shirt_color)):
+            arm.alpha_composite(_rot_eat_cell(
+                n, 7, er, rgb, variant, EAT_ARM_PIVOT_FRONT))
+    elif ab > 0:
         # 原版 row0/6..19：compShoulderOverFrontArm=true →
         # 皮肤前臂 7 →（missingHand 手 9）→ 前臂护甲 → 前肩护甲
         _put_shift(arm, _cell_t(7, front_col, front_row, skin_color, variant), dy)
@@ -464,7 +498,7 @@ def compose_custom_layers(appearance, body_row: int = 6, leg_row: int | None = N
                           front_col: int | None = None, front_row: int = 0,
                           back_col: int | None = None, back_row: int | None = None,
                           torso_cell: tuple[int, int] | None = None,
-                          eye_frame: int = 0, armor=None):
+                          eye_frame: int = 0, armor=None, eat_row: int = -1):
     """按 Character 合成任意一帧，返回 (身体+头+前发, 前臂) 两层 40x56。
 
     armor=(head, body, legs) 为原版护甲/头饰槽位号（0 表示空），仅角色创建预览传。
@@ -506,7 +540,7 @@ def compose_custom_layers(appearance, body_row: int = 6, leg_row: int | None = N
         int(body_row), int(leg_row), int(hair_row),
         int(front_col), int(front_row), int(back_col), int(back_row),
         int(torso_col), int(torso_row), int(eye_frame),
-        int(ah), int(ab), int(al))
+        int(ah), int(ab), int(al), int(eat_row))
 
 
 def compose_custom_frame(appearance, body_row: int = 6, leg_row: int | None = None,
@@ -629,6 +663,60 @@ def base_layers(pose_col: int, appearance=None, eye_frame: int = 0,
         if got is not None:
             return got
     return _base_layers_guide(pose_col)
+
+
+def _eat_layers_guide(eat_row: int) -> tuple[Image.Image, Image.Image]:
+    """内置向导皮肤的原版吃东西姿态：躯干/头保持站立 + col7/col8 旋转臂。"""
+    c = GUIDE_PALETTE
+    er = max(0, min(3, int(eat_row)))
+    back = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
+    back.alpha_composite(_rot_eat_cell(7, 8, er, c["skin"], 0, EAT_ARM_PIVOT_BACK))
+    back.alpha_composite(_rot_eat_cell(8, 8, er, c["under"], 0, EAT_ARM_PIVOT_BACK))
+    back.alpha_composite(_tint(_cell_raw(3, 0, 0), c["skin"]))
+    back.alpha_composite(_tint(_cell_raw(4, 0, 0), c["under"]))
+    back.alpha_composite(_tint(_cell_raw(6, 0, 0), c["shirt"]))
+    back.alpha_composite(_tint(_cell_raw(10, 0, 0), c["skin"]))
+    back.alpha_composite(_tint(_cell_raw(11, 0, 0), c["pants"]))
+    back.alpha_composite(_tint(_cell_raw(12, 0, 0), c["shoes"]))
+    head = _guide_head()
+    if head is not None:
+        back.alpha_composite(head, (0, 0))
+    arm = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
+    arm.alpha_composite(_rot_eat_cell(7, 7, er, c["skin"], 0, EAT_ARM_PIVOT_FRONT))
+    arm.alpha_composite(_rot_eat_cell(8, 7, er, c["under"], 0, EAT_ARM_PIVOT_FRONT))
+    return back, arm
+
+
+def eat_layers(eat_row: int, appearance=None, eye_frame: int = 0,
+               use_current: bool = True) -> tuple[Image.Image, Image.Image] | None:
+    """原版 useStyle==2 吃东西：返回 (身体+后臂, 前臂) 两层 40x56，原生朝右。
+
+    eat_row 0..3 对应原版 CompositeArmStretchAmount.Full/ThreeQuarters/Quarter/None
+    （PlayerDrawSet.UpdateCompositeArm 用 col7 前臂 / col8 后臂对应行）。
+    """
+    if not available():
+        return None
+    if appearance is None and use_current:
+        cur = character.current()
+        if getattr(cur, "custom", False):
+            appearance = cur
+    if appearance is not None:
+        ap = appearance.sanitize() if hasattr(appearance, "sanitize") else appearance
+        variant = int(ap.skin_variant)
+        male = character.is_male_variant(variant)
+        c = ap.colors
+        torso_row = 0 if male else 2
+        got = _compose_custom_impl(
+            int(ap.hair), variant, bool(male),
+            tuple(c["hair_color"]), tuple(c["eye_color"]), tuple(c["skin_color"]),
+            tuple(c["shirt_color"]), tuple(c["under_shirt_color"]),
+            tuple(c["pants_color"]), tuple(c["shoe_color"]),
+            IDLE_BODY_ROW, IDLE_BODY_ROW, IDLE_BODY_ROW,
+            0, 0, 0, 2, 0, torso_row, int(eye_frame), 0, 0, 0,
+            max(0, min(3, int(eat_row))))
+        if got is not None:
+            return got
+    return _eat_layers_guide(eat_row)
 
 
 def base_frame(pose_col: int, appearance=None, eye_frame: int = 0) -> Image.Image | None:

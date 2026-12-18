@@ -1,23 +1,29 @@
 # -*- coding: utf-8 -*-
-"""掉落物与拾取：地上一件东西怎么掉、怎么浮、怎么被吸进手里、到手以后怎么结算。
+"""掉落物与拾取：按《泰拉瑞亚》1.4.5.8 原版 `Player.GrabItems` 逐 tick 复刻。
 
-从 DeskPet 里搬出来的。搬的原因不是"想分层"，是这块状态太多又都带时间戳
-（born / in_flight / stage / release），以前和移动、平台、菜单挤在一个类里，
-一改拾取就得在两千行里翻。
+原版规则（Terraria/Player.cs）：
 
-三条铁律（都是被用户骂出来的，别改）：
+* 玩家每个 60Hz tick 对所有掉落物**独立**执行 GrabItems，不串行、不抬手；
+* `WorldItem` hitbox 固定 16×16 游戏 px；玩家 hitbox 20×42；
+* 物品 hitbox 与玩家 hitbox 相交 → 立即 `PickupItem`（直接进背包/结算 + 音效）；
+* 否则，玩家 hitbox 外扩 `defaultItemGrabRange = 42` 后相交 → `beingGrabbed=true`
+  并 `PullItem_Common(item, 0.75f)`：
+  * `itemGrabSpeed = 0.45`，`itemGrabSpeedMax = 4.0`，X 向额外制动 `0.45 * 0.75`；
+  * 同一 tick 的 `WorldItem.Update` 里 `beingGrabbed` 为真 → 清标记、跳过重力/碰撞、
+    直接 `position += velocity`；
+* 多件物品可同时被吸，玩家可边走边吸；单人 `NewItemOwnership.None` 无 100 tick
+  拾取延迟。原版没有「伸手/抬手拾取」人物动画，本文件也不再驱动任何 pickup 动作。
 
-1. **先吸到手边，再抬手**。掉落物在战斗层地面上，离手两三百像素；
-   抬手和吸附同时进行，看上去就是"空手举到嘴边"。
-2. **东西画在主画布上，不靠它自己那个小窗口**。两个 topmost 窗口谁被激活谁在上，
-   点一下桌宠硬币就被压在拳头底下。画布上 tag_raise 才能保证永远在立绘之上。
-3. **一次只捡一件**。同时吸三枚金币会出现"举一次手收三件"，动作和东西对不上。
+桌面适配（与原版的差异会在交付说明中列出）：
+
+* 物品坐标/速度内部用「游戏像素 / tick」，落窗时乘当前缩放 k，随全局大小系数变化；
+* 玩家由桌宠 AI 操控走位（`go()` 只负责挑最近目标走过去），靠近后完全交给原名抓取；
+* 原版有完整瓦片碰撞/重力，桌面端只保留「原地面线 + 0.1/7 重力回落」的简化物理。
 """
 from __future__ import annotations
 from deskpet import timebase
 
 import math
-import time
 import tkinter as tk
 
 from PIL import Image, ImageTk
@@ -31,42 +37,21 @@ from deskpet import win32
 from deskpet.win32 import KEY, make_click_through, virtual_screen
 
 
-# 掉落物：最多留几件、多久没人捡就消失。
-# 原版对照：一般掉落物不按时间消失（世界在线且未超 400 件就一直在，退出世界才消）；
-# 拾取牵引默认玩家为中心 5.25×5.25 格矩形（每向 2.625 格≈42px，直径≈84px）。
-# 钱币：官方 wiki 未将其列为定时消失例外；二手玩家来源称会在 2/12/15 分钟后消失，
-# 数值彼此冲突、未证实。桌宠窗口空间有限，用 120s + LOOT_MAX=6 做清理取舍，非原版时间值。
+# 掉落物清理：原版一般掉落物不按时间消失（退出世界才消），桌宠窗口空间有限，
+# 仍用 LOOT_MAX=6 / LOOT_LIFE=120s 做桌面清理，属桌宠取舍，不是原版数值。
 LOOT_MAX = 6
 LOOT_LIFE = 120.0
 
-# 走到多近才开始吸：按「身位」算，0.55 个身位差不多是手能够到的距离。
-# 原版拾取牵引范围是玩家为中心 5.25×5.25 格矩形（约 84 游戏像素）；桌宠按身位比例近似。
-# 以前是固定 150*ui（芝麻档约 187px = 2.4 个身位），人物还隔着老远东西就飞起来了，
-# 看着像「人没走到、东西自己先飘过来」，飞行动画和走路动作对不上。
-PICKUP_REACH = 0.55
-# 东西掉在地上先搁这么久再伸手，别一落地就扑
-PICKUP_ARM = 0.12
-# 第一段「吸」的时长：东西从地上飞到**手边**（人还没抬手）。
-# 这段不能省 —— 掉落物在战斗层地面上，跟手差好几百像素，
-# 要是抬手的同时东西还在半路，就会出现「空手举到嘴边」的样子。
-PICKUP_FLY = 0.22
-# 捡东西的动作：腰侧(24) 伸手 → 抬(23) → 抓(22)，就这三帧。
-# 后面的 19/0 是「把手放下」，手位会突然横移 15px（身前 → 身侧），
-# 东西跟着手走会一格一格地瞬移，所以不收进动作里 —— 抓到手就定格，
-# 最后一起回 idle，看着是「拿起来收进兜了」。
-PICKUP_CLIP = (24, 23, 22)
-PICKUP_FPS = 9.0
-# 第几帧算「手到位、东西进手」。吸附的飞行时长**由它推出来**，
-# 这样「东西到手」和「手抬到那一格」永远是同一帧 —— 不再各算各的时间。
-PICKUP_GRAB = 2
-# 到手之后手举着东西定格多久，然后才消失回 idle
-PICKUP_TAKE = 0.10
-
+# 原版 Player.GrabItems / PullItem_Common 数值（游戏像素 / tick）。
+ITEM_GRAB_RANGE = float(og.ITEM_GRAB_RANGE)   # defaultItemGrabRange = 42
+ITEM_GRAB_SPEED = 0.45                        # itemGrabSpeed = 0.45f
+ITEM_GRAB_SPEED_MAX = 4.0                     # itemGrabSpeedMax = 4f
+ITEM_PULL_SPEED_X = 0.75                      # PullItem_Common(item, 0.75f)
+WORLD_ITEM_HITBOX = 16.0                      # WorldItem ctor: width = height = 16
+ITEM_GRAVITY = 0.1                            # WorldItem.Update gravity = 0.1f
+ITEM_MAX_FALL = 7.0                           # WorldItem.Update maxFallSpeed = 7f
 
 # 每件掉落物的「原版长边」（游戏像素），从贴图本身量，不再手写一张表。
-# 手写表漏过一件：墓碑（26x30）没登记，落到默认 12 —— 于是苹果（长边 26）
-# 画得比墓碑（12）大一倍多，看着「苹果很大、墓碑很小」。
-# 现在一律按贴图真实长边 1:1 换算：苹果 26、墓碑 30、鲈鱼 34、铜币 12。
 _ICON_EDGE: dict[str, float] = {}
 
 
@@ -88,7 +73,12 @@ def icon_edge(kind: str) -> float:
 
 
 class LootDot:
-    """桌面上一件掉落物。窗口只有图标那么大，用透明色键抠掉底色。"""
+    """桌面上一件掉落物。窗口只有图标那么大，用透明色键抠掉底色。
+
+    物理坐标 `x/y` 是图标左上角（屏幕像素）；`base_y` 是原地面的静止 y，
+    `vx/vy` 用原版单位「游戏像素 / tick」。`bob` 只是地面静止时的视觉上下浮动，
+    不影响碰撞/拾取判定。
+    """
 
     def __init__(self, root, kind, x, y, size, photo, visibility_api=None):
         self.kind = kind
@@ -97,8 +87,13 @@ class LootDot:
         self.x = float(x)
         self.y = float(y)
         self.base_y = float(y)
+        self.floor_bottom = float(y) + float(size)
+        self.vx = 0.0               # 游戏像素 / tick
+        self.vy = 0.0
+        self.being_grabbed = False  # 本 tick 被 GrabItems 标记
+        self.in_flight = False      # 正被牵引 / 回落中：位置由 tick_pickups 管
+        self.bob = 0.0
         self.born = timebase.now()
-        self.in_flight = False      # 正被吸向手里：位置交给 tick_pickups，别在 tick_bob 里抖
         self._vis = visibility_api
         self.win = tk.Toplevel(root)
         self.win.overrideredirect(True)
@@ -124,6 +119,11 @@ class LootDot:
         if self._vis is not None:
             self._vis.register_window(self.win)
 
+    def _apply_geometry(self):
+        vy = self.y - self.bob
+        self.win.geometry(
+            f"{self.size}x{self.size}+{int(round(self.x))}+{int(round(vy))}")
+
     def resize(self, size, photo, x=None, y=None, base_y=None):
         """换档后按新世界系数重烘图标，保留画面中心与地面线。"""
         self.size = int(size)
@@ -134,6 +134,7 @@ class LootDot:
             self.y = float(y)
         if base_y is not None:
             self.base_y = float(base_y)
+        self.floor_bottom = self.base_y + self.size
         try:
             self.canvas.config(width=self.size, height=self.size)
             if self.item is not None:
@@ -144,11 +145,18 @@ class LootDot:
                     self.size / 2.0, self.size / 2.0, image=photo)
         except Exception:
             pass
-        self.move_to(self.x, self.y)
+        self._apply_geometry()
 
     def move_to(self, x, y):
+        """改物理位置并落窗（清除浮动偏移）。"""
         self.x, self.y = float(x), float(y)
-        self.win.geometry(f"{self.size}x{self.size}+{int(self.x)}+{int(self.y)}")
+        self.bob = 0.0
+        self._apply_geometry()
+
+    def set_bob(self, bob):
+        """只改桌面显示高度，不改物理/碰撞坐标。"""
+        self.bob = max(0.0, float(bob))
+        self._apply_geometry()
 
     def destroy(self):
         if self._vis is not None:
@@ -159,26 +167,30 @@ class LootDot:
             pass
 
 
-class LootSystem:
-    """挂在 DeskPet 上的掉落物账本 + 拾取动画。
+def _rects_intersect(a, b) -> bool:
+    """System.Drawing.Rectangle.Intersects：严格小于/大于（贴边不算）。"""
+    return (a[0] < b[2] and a[2] > b[0]
+            and a[1] < b[3] and a[3] > b[1])
 
-    所有状态都在这里；DeskPet 只保留几个只读门面（`loot` / `_hand_item` 那些），
-    因为测试和诊断脚本一直在用那些名字。
-    """
+
+class LootSystem:
+    """挂在 DeskPet 上的掉落物账本 + 原版 GrabItems 逐 tick 拾取。"""
 
     def __init__(self, pet):
         self.pet = pet
         self.dots = []
-        self.flying = []            # 正在被吸向手里的（吸附飞行）
-        self.target = None          # 正走过去要捡的那件
+        self.flying = []            # 诊断用：当前处于牵引/回落中的 dot
+        self.target = None          # 正走过去要捡的那件（桌宠 AI 寻路）
         self.next_at = 0.0          # 下次允许「出发去捡」的时间
         self.tick_t = 0.0
-        self.hand_item = None       # 画在主画布上的那件（到手以后）
+        self.hand_item = None       # 原版拾取不经手；保留门面恒为 None
         self.hand_photo = None
+        self._acc = 0.0             # 60Hz 物理 tick 累积器
+        self._tick_t0 = None
+        self._prev_cx = None
         self._vis = visibility_mod.of(pet)
         scaling.of(pet).register(self)
-        # 掉落物种类 → 到手之后的结算。加新掉落物：这里加一行 + pet_art.loot_image 加图标，
-        # 吸附动画是共用的，不用动
+        # 掉落物种类 → 到手后的结算。加新掉落物：这里加一行 + pet_art.loot_image 加图标。
         self.take = {
             "coin": self.take_coin,
             "coin_silver": self.take_silver,
@@ -204,8 +216,7 @@ class LootSystem:
         pet = self.pet
         if kind not in pet_art.LOOT_PATHS:
             kind = "coin"
-        # 尺寸 = 原版贴图长边 × k，1:1 不额外缩放（和各物品在游戏里的掉落大小一致）。
-        # 6 是**桌面像素**的兜底下限，只在极端小的窗口里防 0 像素。
+        # 图标长边 = 原版贴图长边 × k，1:1 不额外缩放；6px 仅防极端小窗口为 0。
         size = int(max(6.0, icon_edge(kind) * pet.k))
         photo = ImageTk.PhotoImage(pet_art.loot_image(kind, size))
         vl, vt, vr, vb = virtual_screen()
@@ -215,7 +226,7 @@ class LootSystem:
         dot = LootDot(pet.root, kind, x, y, size, photo,
                       visibility_api=self._vis)
         self.dots.append(dot)
-        # 掉太多就收走最早那件，别把桌面铺满
+        # 掉太多就收走最早那件，别把桌面铺满（桌宠清理，非原版）
         while len(self.dots) > LOOT_MAX:
             old = self.dots.pop(0)
             old.destroy()
@@ -223,12 +234,11 @@ class LootSystem:
         return dot
 
     def on_scale(self, scale):
-        """大小档位变化：地上的掉落物、手里的苹果/战利品一起按新 k 重建。"""
+        """大小档位变化：地上的掉落物按新 k 重烘图标，保持位置/地面线。"""
         pet = self.pet
-        if not self.dots and not self.flying:
+        if not self.dots:
             return
         vl, _vt, vr, _vb = virtual_screen()
-        flying = {id(f["dot"]): f for f in self.flying}
         for dot in list(self.dots):
             if not hasattr(dot, "size"):
                 continue
@@ -236,41 +246,21 @@ class LootSystem:
             if new_size == dot.size:
                 continue
             old_size = dot.size
-            f = flying.get(id(dot))
-            if f is not None:
-                # 正在飞向手心：保留当前画面中心，别让它瞬移
-                cx = dot.x + old_size / 2.0
-                cy = dot.y + old_size / 2.0
-                new_x = cx - new_size / 2.0
-                new_y = cy - new_size / 2.0
-                new_base = cy + new_size / 2.0 - new_size
-            else:
-                # 地上的：保留底边（落地线）和水平中心
-                cx = dot.x + old_size / 2.0
-                bottom = dot.base_y + old_size
-                new_x = max(vl + 6, min(cx - new_size / 2.0, vr - new_size - 6))
-                new_base = bottom - new_size
+            cx = dot.x + old_size / 2.0
+            old_bottom = dot.y + old_size
+            floor_bottom = dot.base_y + old_size
+            new_x = max(vl + 6, min(cx - new_size / 2.0, vr - new_size - 6))
+            new_base = floor_bottom - new_size
+            # 静止在地面：按地面线底对齐；被牵引/回落中：保留当前视觉底边
+            if abs(old_bottom - floor_bottom) <= 0.5 and not dot.in_flight:
                 new_y = new_base
+            else:
+                new_y = old_bottom - new_size
             photo = ImageTk.PhotoImage(pet_art.loot_image(dot.kind, new_size))
             dot.resize(new_size, photo, x=new_x, y=new_y, base_y=new_base)
-        for f in list(self.flying):
-            dot = f.get("dot")
-            if dot is None or dot not in self.dots:
-                continue
-            if f.get("stage", 1) == 1:
-                try:
-                    hx0, hy0 = pet._hand_at(PICKUP_CLIP[0], dot.size, dot.size)
-                    f["reach"] = (pet.x + hx0 - dot.size / 2.0,
-                                  pet.y + hy0 - dot.size / 2.0)
-                except Exception:
-                    pass
-            else:
-                self.hold_in_hand(dot)
 
     def tick_bob(self, t):
-        """掉落物的呼吸式上下浮动，超时没捡就消失。"""
-        # 「正要去捡的那件」已经不在场上了（超时 / 被清掉 / 手动销毁）就立刻放下：
-        # 这个标记还留着的话，跟随鼠标会一直给它让路，人站着不动。
+        """掉落物的呼吸式上下浮动（纯显示，不动物理坐标），超时没捡就消失。"""
         if self.target is not None and self.target not in self.dots:
             self.target = None
         if not self.dots:
@@ -280,8 +270,7 @@ class LootSystem:
         self.tick_t = t
         alive = []
         for dot in self.dots:
-            if dot.in_flight:
-                # 飞行中的位置由 tick_pickups 算，这里别再用浮动去抢
+            if getattr(dot, "in_flight", False) or getattr(dot, "being_grabbed", False):
                 alive.append(dot)
                 continue
             if timebase.now() - dot.born > LOOT_LIFE:
@@ -290,82 +279,179 @@ class LootSystem:
                     self.target = None
                 continue
             bob = abs(math.sin(t * 2.6 + dot.x * 0.02)) * scaling.of(self.pet).pxf(3.0)
-            dot.move_to(dot.x, dot.base_y - bob)
+            if hasattr(dot, "set_bob"):
+                dot.set_bob(bob)
+            else:
+                # 兼容只实现 move_to 的轻量测试桩
+                dot.move_to(dot.x, dot.base_y - bob)
             alive.append(dot)
         self.dots = alive
 
-    # ---------------- 吸与抓 ---------------- #
-    def start_pickup(self, dot):
-        """伸手把地上的东西抓到手里。
+    # ---------------- 原版 GrabItems ---------------- #
+    def _dot_hitbox(self, dot):
+        """WorldItem Hitbox：固定 16×16 游戏 px，水平居中、底边贴图标底边。"""
+        k = float(self.pet.k)
+        hb = WORLD_ITEM_HITBOX * k
+        cx = dot.x + dot.size / 2.0
+        bottom = dot.y + dot.size
+        left = cx - hb / 2.0
+        return (left, bottom - hb, left + hb, bottom)
 
-        分两段，顺序不能反：
-          ① 先「吸」：人站着不动，东西从地上飞到**手边**（PICKUP_FLY）；
-             掉落物在战斗层地面上，跟手差两三百像素，要是抬手的同时
-             东西还在半路，看上去就是「空着手举到嘴边」。
-          ② 东西到手边了，**才**抬手（24→23→22），东西跟着手上到抓取帧；
-             到手的时刻和手抬到位是同一帧。
-          ③ 到手后每帧按当前帧的手心重算位置，定格 PICKUP_TAKE 再收进兜。
+    def _player_geom(self):
+        """玩家 hitbox 与中心（帧内 hitbox x10..30 / y10..52；脚线=帧 y54）。
+
+        原版 Player.position 是 hitbox 左上角，绘制帧左上角 = position - (10,10)。
+        桌宠帧 y54 映射到 stand_feet()，因此 hitbox 屏幕框为
+        [cx-10k, cx+10k] × [feet-44k, feet-2k]，中心 = (cx, feet-23k)。
         """
         pet = self.pet
-        if getattr(dot, "in_flight", False) or dot not in self.dots:
+        k = max(1e-6, float(pet.k))
+        w, _h = pet._win_size()
+        cx = pet.x + w / 2.0
+        feet = pet.stand_feet()
+        pw = og.PLAYER_HITBOX_W * k
+        ph = og.PLAYER_HITBOX_H * k
+        bottom = feet - 2.0 * k
+        top = bottom - ph
+        rect = (cx - pw / 2.0, top, cx + pw / 2.0, bottom)
+        cy = (top + bottom) / 2.0
+        return k, cx, cy, rect
+
+    def _pull_common(self, dot, pcx, pcy, player_vx):
+        """原版 Player.PullItem_Common(item, 0.75f)，速度单位为游戏 px/tick。"""
+        item_cx = dot.x + dot.size / 2.0
+        item_cy = dot.y + dot.size - WORLD_ITEM_HITBOX * float(self.pet.k) / 2.0
+        if pcx > item_cx:
+            if dot.vx < ITEM_GRAB_SPEED_MAX + player_vx:
+                dot.vx += ITEM_GRAB_SPEED
+            if dot.vx < 0.0:
+                dot.vx += ITEM_GRAB_SPEED * ITEM_PULL_SPEED_X
+        else:
+            if dot.vx > -ITEM_GRAB_SPEED_MAX + player_vx:
+                dot.vx -= ITEM_GRAB_SPEED
+            if dot.vx > 0.0:
+                dot.vx -= ITEM_GRAB_SPEED * ITEM_PULL_SPEED_X
+        if pcy > item_cy:
+            if dot.vy < ITEM_GRAB_SPEED_MAX:
+                dot.vy += ITEM_GRAB_SPEED
+            if dot.vy < 0.0:
+                dot.vy += ITEM_GRAB_SPEED * ITEM_PULL_SPEED_X
+        else:
+            if dot.vy > -ITEM_GRAB_SPEED_MAX:
+                dot.vy -= ITEM_GRAB_SPEED
+            if dot.vy > 0.0:
+                dot.vy -= ITEM_GRAB_SPEED * ITEM_PULL_SPEED_X
+
+    def tick_pickups(self, t):
+        """主循环每帧调用：按 60Hz 固定步长跑原版 GrabItems + WorldItem.Update。"""
+        if self._tick_t0 is None:
+            self._tick_t0 = t
             return
-        if self.flying:                           # 上一件还没收完，排在后面
+        dt = max(0.0, min(0.1, t - self._tick_t0))
+        self._tick_t0 = t
+        self._acc += dt
+        steps = 0
+        while self._acc >= og.TICK and steps < 6:
+            self._acc -= og.TICK
+            self._step_tick()
+            steps += 1
+        if self._acc >= og.TICK:
+            self._acc = 0.0
+
+    def _step_tick(self):
+        """一个 60Hz 原版 tick：先 Player.GrabItems，再 WorldItem.Update。"""
+        if not self.dots:
+            # 仍更新玩家速度基准，物品出现时首 tick 速度才对
+            k, cx, _cy, _rect = self._player_geom()
+            self._prev_cx = cx
+            self.flying = []
             return
-        if pet.mode == "pickup":                  # 动作已经在放了，别叠第二次
+        pet = self.pet
+        k, pcx, pcy, prect = self._player_geom()
+        if self._prev_cx is None:
+            player_vx = 0.0
+        else:
+            player_vx = (pcx - self._prev_cx) / k
+        self._prev_cx = pcx
+        grab_r = ITEM_GRAB_RANGE * k
+        expanded = (prect[0] - grab_r, prect[1] - grab_r,
+                    prect[2] + grab_r, prect[3] + grab_r)
+
+        # ---- 1) Player.GrabItems：所有物品独立判定，多件可同时被拉 ----
+        direct = []
+        for dot in list(self.dots):
+            hb = self._dot_hitbox(dot)
+            if _rects_intersect(prect, hb):
+                direct.append(dot)
+                continue
+            if _rects_intersect(expanded, hb):
+                dot.being_grabbed = True
+                self._pull_common(dot, pcx, pcy, player_vx)
+        # PickupItem：与玩家 hitbox 相交立即结算（同 tick）
+        for dot in direct:
+            self._finish(dot)
+        if not self.dots:
+            self.flying = []
             return
-        if timebase.now() - getattr(dot, "born", 0.0) < PICKUP_ARM:
-            return                                # 刚落地，先让它停稳
-        dot.in_flight = True
-        # 飞过来的路上先把它提到最上层：主窗口和掉落物窗口都是 topmost，
-        # 谁后激活谁在上面，点一下桌宠硬币就被压在身下
-        try:
-            dot.win.lift()
-        except Exception:
-            pass
+
+        # ---- 2) WorldItem.Update：beingGrabbed → position += velocity；否则重力/落地 ----
+        for dot in list(self.dots):
+            pulled = dot.being_grabbed
+            if pulled:
+                dot.being_grabbed = False
+                dot.x += dot.vx * k
+                dot.y += dot.vy * k
+                dot.bob = 0.0
+                dot.move_to(dot.x, dot.y)
+            else:
+                floor_bottom = dot.floor_bottom
+                bottom = dot.y + dot.size
+                at_floor = bottom >= floor_bottom - 1e-6 and dot.vy >= 0.0
+                if not at_floor:
+                    dot.vy = min(ITEM_MAX_FALL, dot.vy + ITEM_GRAVITY)
+                    dot.x += dot.vx * k
+                    dot.y += dot.vy * k
+                    new_bottom = dot.y + dot.size
+                    if new_bottom >= floor_bottom:
+                        dot.y = floor_bottom - dot.size
+                        dot.vy = 0.0
+                        dot.vx = 0.0
+                    dot.bob = 0.0
+                    dot.move_to(dot.x, dot.y)
+                else:
+                    # 已落地静止：原版由瓦片碰撞吸收速度；桌宠在此清零
+                    dot.vx = 0.0
+                    dot.vy = 0.0
+                    if abs(dot.y - dot.base_y) > 1e-6:
+                        dot.y = dot.base_y
+                        dot.move_to(dot.x, dot.y)
+            moving = (pulled
+                      or abs(dot.vx) > 1e-6 or abs(dot.vy) > 1e-6
+                      or abs(dot.y - dot.base_y) > 0.5)
+            dot.in_flight = moving
+        self.flying = [d for d in self.dots if d.in_flight]
+
+    def _finish(self, dot):
+        """PickupItem：收掉图标，按种类结算并播放原版拾取音。"""
+        sfx.play("pickup")
+        if dot in self.dots:
+            self.dots.remove(dot)
+        dot.destroy()
         if dot is self.target:
             self.target = None
-        # 站住再吸：走动时手在摆，东西没法对准，先回 idle 定住
-        if pet.mode in ("walk", "run"):
-            pet.set_mode("idle")
-        # 第一段终点：起手帧(24，腰侧)那只手边；第二段才跟手到 22
-        hx0, hy0 = pet._hand_at(PICKUP_CLIP[0], dot.size, dot.size)
-        self.flying.append({
-            "dot": dot, "x0": dot.x, "y0": dot.y,
-            "t0": timebase.now(), "fly": PICKUP_FLY,
-            "reach": (pet.x + hx0 - dot.size / 2,      # 掉落物窗口左上角
-                      pet.y + hy0 - dot.size / 2),
-            "stage": 1, "release": None,
-        })
+        self.collect(dot)
 
-    def hold_in_hand(self, dot):
-        """到手之后：每帧把东西摆到「当前这一帧」的手心上，跟着手动。
+    def finish(self, dot):
+        """兼容旧接口名。"""
+        self._finish(dot)
 
-        这里改成画在**主画布**上（和吃苹果那个一样），不再移动掉落物那个小窗口。
-        原因是两个窗口都是 topmost：点一下桌宠、拖一下它，主窗口就跑到小窗口上面，
-        硬币立刻变成「压在手下」。画在画布上再 tag_raise 到立绘之上，
-        不管谁被激活，它在手里永远是最上面那层。
-        """
-        pet = self.pet
-        t = timebase.now()
-        seq = pet.CLIPS["pickup"][0]
-        frame = seq[pet._clip_pos(t, "pickup")] if pet.mode == "pickup" else seq[-1]
-        hx, hy = pet._hand_at(frame, dot.size, dot.size)
-        if self.hand_item is None:
-            try:
-                dot.win.withdraw()          # 小窗口收起来，改由画布上的这一件顶班
-            except Exception:
-                pass
-            self.hand_photo = dot.photo
-            self.hand_item = pet.canvas.create_image(
-                hx, hy, image=self.hand_photo, anchor="center")
-        else:
-            pet.canvas.itemconfig(self.hand_item, image=dot.photo)
-            self.hand_photo = dot.photo
-            pet.canvas.coords(self.hand_item, hx, hy)
-        pet.canvas.tag_raise(self.hand_item)
+    def collect(self, dot):
+        take = self.take.get(dot.kind)
+        if take:
+            take(dot)
 
     def drop_hand_item(self):
-        """手里那件收掉（进了兜 / 被打断 / 到点定格结束）。"""
+        """原版拾取不经手：兼容旧接口，清掉遗留画布图层（若有）。"""
         if self.hand_item is not None:
             try:
                 self.pet.canvas.delete(self.hand_item)
@@ -374,66 +460,9 @@ class LootSystem:
             self.hand_item = None
         self.hand_photo = None
 
-    def tick_pickups(self, t):
-        """① 吸到手边 → ② 抬手抓（东西跟手） → ③ 定格收掉。"""
-        if not self.flying:
-            return
-        pet = self.pet
-        clip_len = len(PICKUP_CLIP) / PICKUP_FPS
-        keep = []
-        for f in self.flying:
-            dot = f["dot"]
-            if dot not in self.dots:      # 飞行途中被清掉了（超时 / 被顶掉）就别再动它
-                self.drop_hand_item()
-                continue
-            if f["stage"] == 1:
-                k = (t - f["t0"]) / f["fly"]
-                if k < 1.0:
-                    e = 1.0 - (1.0 - k) ** 2      # 先快后慢，贴到手边时慢下来
-                    dot.move_to(f["x0"] + (f["reach"][0] - f["x0"]) * e,
-                                f["y0"] + (f["reach"][1] - f["y0"]) * e)
-                    # 飞过来的这一段还在独立小窗口里（它可能在主窗口外面），
-                    # 每帧提一次，免得被激活过的主窗口压到身下
-                    try:
-                        dot.win.lift()
-                    except Exception:
-                        pass
-                    keep.append(f)
-                    continue
-                # 东西已经到手边：现在才抬手，物品跟手一起升到抓取帧
-                f["stage"] = 2
-                f["release"] = t + clip_len + PICKUP_TAKE
-                pet.set_mode("pickup", clip_len + PICKUP_TAKE)
-            self.hold_in_hand(dot)
-            if t >= f["release"]:
-                self.finish(dot)
-            else:
-                keep.append(f)
-        self.flying = keep
-
-    def finish(self, dot):
-        """到手了：收掉图标，按种类结算。"""
-        sfx.play("pickup")
-        self.drop_hand_item()
-        if dot in self.dots:
-            self.dots.remove(dot)
-        dot.destroy()
-        if dot is self.target:
-            self.target = None
-        self.collect(dot)
-
-    def collect(self, dot):
-        take = self.take.get(dot.kind)
-        if take:
-            take(dot)
-
     def abort(self):
-        """玩家按方向键要走：手上的东西直接进兜，别拿动作把人钉在原地。"""
-        for f in list(self.flying):
-            self.finish(f["dot"])
-        self.flying = []
-        if self.pet.mode == "pickup":
-            self.pet.set_mode("idle")
+        """原版没有独立拾取动作可打断：只收遗留手部画布图层，不动地上物品。"""
+        self.drop_hand_item()
 
     # ---------------- 结算 ---------------- #
     def take_coin(self, dot):
@@ -491,34 +520,19 @@ class LootSystem:
         pet.ores += 1
         pet.mood = min(100.0, pet.mood + 0.6)
 
-    # ---------------- 去哪捡 ---------------- #
+    # ---------------- 去哪捡（桌宠 AI 寻路） ---------------- #
     def in_grab_box(self, dot) -> bool:
-        """原版 Player.GrabItems 判定：玩家 hitbox 扩 itemGrabRange 后与物品 hitbox 相交。
-
-        [代码] Player.cs：defaultItemGrabRange = 42 游戏像素，玩家 hitbox 20×42；
-        扩展后的判定区域随世界缩放 k 一起换算，不再用桌面 UI 系数 ui。
-        这是「能不能伸手拿到」，不是「在不在同一层地上」。
-        """
-        pet = self.pet
-        w, _h = pet._win_size()
-        k = pet.k
-        cx = pet.x + w / 2.0
-        feet = pet.stand_feet()
-        r = og.ITEM_GRAB_RANGE * k
-        pw = og.PLAYER_HITBOX_W * k
-        ph = og.PLAYER_HITBOX_H * k
-        left = cx - pw / 2.0 - r
-        right = cx + pw / 2.0 + r
-        top = feet - ph - r
-        bottom = feet + r
-        dx, dy, ds = dot.x, dot.base_y, dot.size
-        return (dx + ds >= left and dx <= right
-                and dy + ds >= top and dy <= bottom)
+        """原版 Player.GrabItems 判定：玩家 hitbox 外扩 42 游戏 px 与物品 hitbox 相交。"""
+        k, _cx, _cy, prect = self._player_geom()
+        r = ITEM_GRAB_RANGE * k
+        expanded = (prect[0] - r, prect[1] - r,
+                    prect[2] + r, prect[3] + r)
+        return _rects_intersect(expanded, self._dot_hitbox(dot))
 
     def same_level(self, dot, tol=None) -> bool:
         """这件掉落物是不是掉在「我脚下这条线」上（决定要不要走过去捡）。
 
-        同一层才能过去；能不能伸手拿由 `in_grab_box`（原版拾取框）判断。
+        同一层才能过去；能不能被原版 GrabItems 吸到由 `in_grab_box` 判断。
         """
         limit = 40.0 if tol is None else float(tol)
         return abs((dot.base_y + dot.size) - self.pet.stand_feet()) <= limit * self.pet.k
@@ -529,7 +543,7 @@ class LootSystem:
         cx = pet.x + w / 2
         best, bestd = None, 1e9
         for dot in self.dots:
-            if dot.in_flight or not self.same_level(dot):
+            if getattr(dot, "in_flight", False) or not self.same_level(dot):
                 continue
             d = abs(dot.x + dot.size / 2 - cx)
             if d < bestd:
@@ -537,40 +551,15 @@ class LootSystem:
         return best, bestd
 
     def in_reach(self) -> bool:
-        """脚边是不是就有一件已经落进原版拾取框的（还没起飞的）。
-
-        给优先级阶梯用：走到硬币跟前那一帧 `target` 刚好被清掉，要是跟随
-        这时抢进来，人会先朝鼠标跑半步再折回来捡 —— 看着就是「钱都不要了」。
-        """
-        for dot in self.dots:
-            if dot.in_flight:
-                continue
-            if self.in_grab_box(dot):
-                return True
-        return False
+        """脚边是不是已有落进原版抓取框的物品（优先级阶梯用）。"""
+        return any(self.in_grab_box(d) for d in self.dots)
 
     def check_pickup(self):
-        """落进原版拾取框（hitbox + 42 游戏像素）才伸手，且一次只捡最近的一件。
-
-        以前是把范围内所有东西同时启动吸附：掉三个金币会一起飞，
-        一次抬手收三件，动作和物品对不上。现在串行 —— 捡完一件
-        才轮到下一件，每件都有自己的伸手动作。
-        """
-        pet = self.pet
-        w, _h = pet._win_size()
-        cx = pet.x + w / 2
-        best, bestd = None, 1e9
-        for dot in self.dots:
-            if dot.in_flight or not self.in_grab_box(dot):
-                continue
-            d = abs(dot.x + dot.size / 2 - cx)
-            if d < bestd:
-                best, bestd = dot, d
-        if best is not None:
-            self.start_pickup(best)
+        """兼容旧接口：拾取已在 tick_pickups 中每 tick 自动执行。"""
+        return self.in_reach()
 
     def go(self):
-        """挑最近的一件掉落物走过去；走不到（贴边）就隔几秒再试。"""
+        """桌宠 AI 寻路：挑最近的一件同层掉落物走过去；抓取交给原版 tick。"""
         pet = self.pet
         if timebase.now() < self.next_at:
             return
@@ -586,13 +575,9 @@ class LootSystem:
             if rect is not None:
                 tx = max(rect[0] + 2, min(tx, rect[2] - w - 2))
         if abs(tx - pet.x) < 4:
-            self.start_pickup(dot)
             return
         self.target = dot
         pet.target_x = tx
         pet.dir = 1 if tx > pet.x else -1
         pet.set_mode("run" if abs(tx - pet.x) > og.dist(220.0, pet.zoom) else "walk")
         self.next_at = timebase.now() + 3.0
-
-
-

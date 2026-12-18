@@ -34,6 +34,10 @@ from __future__ import annotations
 import math
 
 TICK = 1.0 / 60.0
+# 原版苹果 DefaultToFood(22,22,26,18000)：useAnimation/useTime 都是 17 tick，
+# 吃东西动画全程 17/60 ≈ 0.2833 秒（useStyle==2 EatFood）。
+EAT_TICKS = 17
+EAT_TIME = EAT_TICKS * TICK
 TILE = 16.0             # [wiki] 1 格 = 16 游戏像素（原版物块原生 16×16）
 FRAME_H = 56.0          # [wiki] 玩家帧高 56 游戏像素（玩家帧盒 40×56）
 FRAME_W = 40.0          # [wiki] 玩家帧宽 40 游戏像素（Terraria 论坛 / 问答站一致）

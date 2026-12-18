@@ -203,15 +203,25 @@ def state_land(pet, t, dt, ground_y):
 
 
 def state_timed(pet, t, dt, ground_y):
-    """带播放窗口的一次性动作：睡 / 吃 / 摸头 / 换色 / 打滚 / 蜷缩 / 射箭 / 捡东西。"""
+    """带播放窗口的一次性动作：睡 / 吃 / 摸头 / 换色 / 打滚 / 蜷缩 / 射箭。"""
     m = pet.mode
+    if m == "eat":
+        # 原版苹果 useAnimation=17 tick：动画播完才结算效果并回到待机
+        if not getattr(pet, "_eat_done", False) and t - pet.mode_t0 >= og.EAT_TIME - 1e-4:
+            pet._apply_food() if hasattr(pet, "_apply_food") else None
+            if not getattr(pet, "_eat_done", False):
+                # 兜底：没有门面方法时直接结算（测试桩 / 精简场景）
+                pet._eat_done = True
+                pet.hunger = min(100.0, pet.hunger + 26)
+                pet.mood = min(100.0, pet.mood + 8)
+                pet.intimacy += 1
+                if pet.apples > 0:
+                    pet.apples -= 1
+        if pet.mode_until and t > pet.mode_until:
+            pet.set_mode("idle")
+        return
     if pet.mode_until and t > pet.mode_until:
         pet.set_mode("idle")
-    elif m == "eat":
-        pet._sync_food(t)
-        if pet.food_item and t - pet.mode_t0 > 1.5:
-            pet.canvas.delete(pet.food_item)
-            pet.food_item = None
 
 
 # 状态 → 处理函数。加状态：这里加一行（并把帧表加进 sprite.CLIPS），
@@ -232,7 +242,6 @@ DISPATCH = {
     "roll": state_timed,
     "curl": state_timed,
     "attack": state_timed,
-    "pickup": state_timed,
     "hurt": state_timed,
     "chop": state_timed,      # 砍树：时长由 scenes/tree.py 管，这里只负责定格站住
     "mine": state_timed,      # 挖矿：时长由 scenes/mining.py 管
@@ -249,8 +258,8 @@ def run(pet, t, dt, ground_y):
 # 玩家接管
 # --------------------------------------------------------------------------- #
 # 接管里也允许整段播完的动作：菜单点的（摸头 / 投喂 / 换色 / 蜷缩 / 打滚 / 睡觉 /
-# 散步 / 跑 / 捡东西 / 射箭）和它们演出来的 turn。玩家一动手就立刻让路。
-ACTION_MODES = ("eat", "pet", "transform", "pickup", "curl", "roll", "sleep",
+# 散步 / 跑 / 射箭）和它们演出来的 turn。玩家一动手就立刻让路。
+ACTION_MODES = ("eat", "pet", "transform", "curl", "roll", "sleep",
                 "attack", "hurt", "chop", "mine", "fish")
 
 
@@ -279,9 +288,9 @@ input_pressed = _input_pressed
 def _cancel_action(pet):
     """把正在播的动作收干净，交还控制权。
 
-    吃了半口 / 摸到一半 / 换色换到一半、捡东西捡到一半、散步散到一半时人动手了：
-    以前这里直接 return（吃）或只处理捡东西，结果是「按着 A 也走不动 1.5 秒」，
-    画布上还留着半只苹果。收尾要连画布上的东西一起收。
+    吃了半口 / 摸到一半 / 换色换到一半、散步散到一半时人动手了：
+    桌宠的接管打断按「没吃完」处理：只标记取消、不扣苹果、不给数值；
+    画布上若还有旧版遗留的苹果图层也一并收掉。
     """
     m = pet.mode
     if m == "chop":
@@ -290,13 +299,13 @@ def _cancel_action(pet):
         pet.mining.stop(drop=False)       # 镐子收掉，挖到一半的石头不给了
     elif m == "fish":
         pet.fishing.stop(drop=False)      # 鱼线浮标一起收，这一竿算没钓着
-    elif m == "pickup":
-        pet.loot_sys.abort()             # 手里的直接进兜
     elif m == "eat":
+        # 桌宠接管打断：按没吃完处理，不结算、不扣苹果；立绘回 idle 后苹果自动消失
+        pet._eat_done = True
         if pet.food_item:
             pet.canvas.delete(pet.food_item)
             pet.food_item = None
-    pet.set_mode("idle")                 # 顺手把 _auto_walk 清掉
+    pet.set_mode("idle")
 
 
 def takeover(pet, t, dt, ground_y):

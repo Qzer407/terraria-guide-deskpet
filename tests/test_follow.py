@@ -89,12 +89,9 @@ def main():
                "target=%s x %.0f → %.0f（钱在 %.0f）"
                % (p.loot_sys.target is not None, x0, p.x, coin_x))
 
-    # ---------- 4. 捡到一半不许被跟随自己掐断 ----------
-    # 跟随那段以前只判「这段走是不是我起的」，没管当前是不是一次性动作：
-    # 蹲下捡东西那一帧 mode 已经是 pickup，跟随照样 set_mode("walk")，
-    # 于是捡起动作被顶掉、重来一遍，看着就是「一直捡不起来」。
-    # 现在量的是「pickup 有没有被换成走」——start_pickup 每帧都会被 check_pickup
-    # 叫一次（里面自己早退），所以不能数它。
+    # ---------- 4. 跟随状态下原版 GrabItems 照样把脚下钱吸走 ----------
+    # 拾取已改成原版每 tick 生效、没有 pickup 动作；跟随不能挡住入兜，也不该
+    # 因为捡东西产生额外动作切换。
     for d in list(p.loot):
         try:
             d.destroy()
@@ -102,25 +99,22 @@ def main():
             pass
     p.loot.clear()
     p.loot_sys.target = None
-    p.loot_sys.next_at = 0.0
+    p.loot_sys.next_at = time.time() + 1e9
     p.set_mode("idle")
     p.x = 700.0
-    p.drop_loot(700.0, float(p.ground), "coin")
+    p.drop_loot(700.0 + p._win_size()[0] / 2, float(p.ground), "coin")
     coins_before = p.coins
-    cuts = []
     modes = []
     t0 = timebase.now()
-    while timebase.now() - t0 < 3.2 and p.coins == coins_before:
+    while timebase.now() - t0 < 1.2 and p.coins == coins_before:
         p.root.update()
         time.sleep(0.004)
         if not modes or modes[-1][1] != p.mode:
             modes.append((timebase.now() - t0, p.mode))
-    for (ta, ma), (tb, mb) in zip(modes, modes[1:]):
-        if ma == "pickup" and mb in ("walk", "run") and tb - ta < 0.2:
-            cuts.append("%s@%.2f" % (mb, tb))
-    check_true("跟随不掐断捡东西", not cuts and p.coins == coins_before + 1,
-               "被打断 %s，金币 %d→%d"
-               % (", ".join(cuts) or "无", coins_before, p.coins))
+    bad = [m for _, m in modes if m not in ("idle", "walk", "run", "land", "turn")]
+    check_true("跟随下原版拾取直接进兜、无多余动作",
+               p.coins == coins_before + 1 and not bad,
+               "金币 %d→%d，动作=%s" % (coins_before, p.coins, modes))
 
     # ---------- 5. 那条阶梯本身：接管有操作 ＞ 动作 ＞ 向导AI ＞ 接管无操作 ＞ 跟随 ----------
     p.follow = True

@@ -1,9 +1,6 @@
 # -*- coding: utf-8 -*-
-"""拾取：走多近才吸、吸的过程中人是不是已经停下了。
-
-之前是「离 187px 就吸」，人物还隔着两个多身位东西就飞起来，
-飞行动画和走路动作对不上。现在改成「走到手边（0.55 个身位）才吸」。
-"""
+"""拾取机制 = 原版 Player.GrabItems 逐 60Hz tick 复刻；投喂 = 原版 useStyle==2 吃食物动画。"""
+import math
 import sys
 import time
 
@@ -12,196 +9,234 @@ from deskpet import timebase  # noqa: E402
 
 sys.path.insert(0, ROOT)
 
-import main  # noqa: E402
 from deskpet import app as petapp  # noqa: E402
-from deskpet import config as og  # noqa: E402
-from deskpet import input_hook  # noqa: E402
+from deskpet import art, config as og, input_hook, loot, player_rig, sprite  # noqa: E402
+
+
+def _step_until_gone(p, dot, max_ticks=60):
+    n = 0
+    while dot in p.loot and n < max_ticks:
+        p.loot_sys._step_tick()
+        n += 1
+    return n
+
+
+def _clear_dots(p):
+    for d in list(p.loot_sys.dots):
+        try:
+            d.destroy()
+        except Exception:
+            pass
+    p.loot_sys.dots.clear()
+    p.loot_sys.flying = []
+    p.loot_sys.target = None
 
 
 def main_():
     p = pet()
     p.x = 700.0
-    pump(p, 0.3)
+    p.y = p._ground_y()
+    p._place()
+    pump(p, 0.2)
+    p.loot_sys.next_at = time.time() + 1e9
     w = p._win_size()[0]
     cx = p.x + w / 2
-    # 原版拾取框：玩家 hitbox 半宽 10 + defaultItemGrabRange 42 = 52 游戏 px，乘世界缩放
-    reach = (og.PLAYER_HITBOX_W / 2.0 + og.ITEM_GRAB_RANGE) * p.k
-    info("窗口", "%d px，吸附半宽 %.1f px（%.2f 身位）" % (w, reach, reach / w))
+    k = p.k
 
-    # 别让它自己走过去捡，这里只测「什么时候吸」
-    p.next_loot_at = time.time() + 1e9
+    # ---------- 1. 原版常量与判定框 ----------
+    info("常量", "grabRange=%s speed=%s max=%s pullX=%s itemHitbox=%s"
+         % (loot.ITEM_GRAB_RANGE, loot.ITEM_GRAB_SPEED,
+            loot.ITEM_GRAB_SPEED_MAX, loot.ITEM_PULL_SPEED_X,
+            loot.WORLD_ITEM_HITBOX))
+    check_true("defaultItemGrabRange=42", loot.ITEM_GRAB_RANGE == 42.0)
+    check_true("itemGrabSpeed=0.45", loot.ITEM_GRAB_SPEED == 0.45)
+    check_true("itemGrabSpeedMax=4", loot.ITEM_GRAB_SPEED_MAX == 4.0)
+    check_true("PullItem_Common(0.75)", loot.ITEM_PULL_SPEED_X == 0.75)
+    check_true("WorldItem hitbox 16x16", loot.WORLD_ITEM_HITBOX == 16.0)
+    check_true("旧串行拾取常量/动作已移除",
+               not hasattr(petapp, "PICKUP_FLY")
+               and "pickup" not in sprite.CLIPS
+               and not hasattr(petapp.DeskPet, "EAT_BITE"))
+    _k, _pcx, _pcy, prect = p.loot_sys._player_geom()
+    check("玩家 hitbox 宽 20k", 20.0 * k, prect[2] - prect[0], 0.01, "px")
+    check("玩家 hitbox 高 42k", 42.0 * k, prect[3] - prect[1], 0.01, "px")
 
-    # --- 远处（3 倍拾取半宽）不该吸 ---
-    far = p.drop_loot(cx + reach * 3.0, p.ground, "coin")
-    pump(p, 0.6)
-    check_true("远处不吸", not getattr(far, "in_flight", False),
-               "距离 %.0f px，上限 %.0f" % (reach * 3.0, reach))
-    check_true("远处也没消失", far in p.loot)
-
-    # --- 挪进吸附半径就该吸 ---
-    far.move_to(cx + reach * 0.6 - far.size / 2, far.base_y)
+    # ---------- 2. 与玩家 hitbox 直接相交 → 立即 PickupItem，无抬手动画 ----------
+    c0 = p.coins
+    direct = p.loot_sys.drop(int(cx), int(p.ground), "coin")
+    p.set_mode("walk")                      # 边走到边吸：原版允许，不能把动作顶成 pickup
     t0 = timebase.now()
-    fly_seen = None
-    while timebase.now() - t0 < 0.3 and not getattr(far, "in_flight", False):
+    while direct in p.loot and timebase.now() - t0 < 0.5:
         p.root.update()
         time.sleep(0.004)
-        if far.in_flight and p._flying and fly_seen is None:
-            fly_seen = p._flying[0]["fly"]
-    check_true("走到手边才吸", getattr(far, "in_flight", False))
-    if fly_seen is None and p._flying:
-        fly_seen = p._flying[0]["fly"]
+    check_true("hitbox 相交立即进兜", direct not in p.loot and p.coins == c0 + 1,
+               "coins %d -> %d, 还在=%s" % (c0, p.coins, direct in p.loot))
+    check_true("拾取不切 pickup 动作/不占手", p.mode != "pickup" and p._hand_item is None,
+               "mode=%s hand=%s" % (p.mode, p._hand_item))
+    p.set_mode("idle")
 
-    # --- 吸完：进兜、从地上消失、总时长对得上 ---
-    coins0 = p.coins
-    t1 = timebase.now()
-    # 顺手盯住两段的分界：① 东西还在飞的时候**不许**抬手（不然就是空手举起来）
-    saw_stage1 = saw_stage2 = False
-    lay_bad = ""
-    while far in p.loot and timebase.now() - t1 < 2.5:
-        p.root.update()
-        time.sleep(0.004)
-        f = next((x for x in p._flying if x["dot"] is far), None)
-        if f is None:
-            continue
-        if f["stage"] == 1:
-            saw_stage1 = True
-            if p.mode == "pickup" and not lay_bad:
-                lay_bad = "东西还在半路，人已经抬手了"
-        else:
-            saw_stage2 = True
-            if p.mode != "pickup" and not lay_bad:
-                lay_bad = "东西到手了，动作却没开始"
-    cost = timebase.now() - t1
-    check_true("吸完从地上消失", far not in p.loot)
-    check_true("落了袋", p.coins > coins0, "%d -> %d" % (coins0, p.coins))
-    # 0.22 吸到手边 + 3/9 抬手抓 + 0.10 定格 = 0.653，再加轮询误差
-    check("吸附全程", 0.65, cost, 0.20, "s", "0.22 吸 + 0.333 抬手 + 0.10 定格")
+    # ---------- 3. 外扩 42k 内：PullItem_Common 首 tick 数值 ----------
+    d = p.loot_sys.drop(int(cx + 40), int(p.ground), "coin")
+    d.vx = 0.0
+    d.vy = 0.0
+    p.loot_sys._prev_cx = p.x + w / 2.0
+    p.loot_sys._step_tick()
+    check("首 tick X 加速度 = -0.45", -0.45, d.vx, 0.001, "px/tick")
+    check("首 tick Y 加速度 = -0.45", -0.45, d.vy, 0.001, "px/tick")
+    check("同 tick WorldItem.Update 已按速度位移 X", -0.45 * k,
+          d.x - (cx + 40 - d.size / 2.0), 0.02, "px")
+    # 原版在速度反向时额外制动 0.45*0.75（一次 pull 最多 -0.7875）
+    d.vx = 1.0
+    d.vy = 0.0
+    p.loot_sys._pull_common(d, cx, 0.0, 0.0)   # 玩家在左 → 物体会被往左拉
+    check("反向 X 额外制动 0.45*0.75", 1.0 - 0.45 - 0.45 * 0.75, d.vx, 1e-6, "px/tick")
+    # 上限 overshoot 与原版一致：条件 < 4，3.9 再加 0.45 → 4.35 后不再加
+    d.vx = 3.9
+    p.loot_sys._pull_common(d, cx + 1000.0, 0.0, 0.0)
+    check("速度 3.9 → 4.35（原版 overshoot）", 4.35, d.vx, 1e-6, "px/tick")
+    p.loot_sys._pull_common(d, cx + 1000.0, 0.0, 0.0)
+    check("到 4.35 后不再加", 4.35, d.vx, 1e-6, "px/tick")
 
-    # --- 先后顺序契约：先吸到手边，再抬手；不能一边吸一边已经举着 ---
-    check_true("先吸到手边再抬手", saw_stage1 and saw_stage2 and not lay_bad,
-               lay_bad or "stage1 时 idle、stage2 时才 pickup")
-    check("吸的时长", petapp.PICKUP_FLY, fly_seen or -1, 0.01, "s",
-          "fly 必须 == PICKUP_FLY")
+    # ---------- 4. 多件同时吸：不串行、不抬手，全部独立结算 ----------
+    _clear_dots(p)
+    p.set_mode("idle")
+    c1 = p.coins
+    a = p.loot_sys.drop(int(cx + 42), int(p.ground), "coin")
+    b = p.loot_sys.drop(int(cx + 46), int(p.ground), "coin")
+    p.loot_sys._prev_cx = p.x + w / 2.0
+    p.loot_sys._step_tick()
+    check_true("两件同 tick 同时进入牵引",
+               len(p.loot_sys.flying) == 2 and a in p.loot_sys.flying
+               and b in p.loot_sys.flying,
+               "flying=%d" % len(p.loot_sys.flying))
+    n = 0
+    while (a in p.loot or b in p.loot) and n < 80:
+        p.loot_sys._step_tick()
+        n += 1
+    check_true("多件并发都被原版速度吸进兜",
+               a not in p.loot and b not in p.loot and p.coins == c1 + 2,
+               "ticks=%d coins %d->%d" % (n, c1, p.coins))
+    check_true("牵引过程从未切 pickup", p.mode == "idle", "mode=%s" % p.mode)
 
-    # --- 手里那件必须画在立绘**之上** ---
-    # 掉落物原本是个独立的 topmost 小窗口：点一下桌宠 / 拖一下它，主窗口就跑到
-    # 小窗口上面，硬币变成「压在手下」。现在 stage2 改成画在主画布上并 tag_raise。
-    c5 = p.drop_loot(cx + 6, p.ground, "coin")
-    t6 = timebase.now()
-    above = False
-    layer_note = "没等到 stage2"
-    while c5 in p.loot and timebase.now() - t6 < 2.5:
-        p.root.update()
-        time.sleep(0.004)
-        if p._hand_item is not None and p.sprite_item is not None:
-            order = list(p.canvas.find_all())
-            if p._hand_item in order and p.sprite_item in order:
-                hi = order.index(p._hand_item)
-                si = order.index(p.sprite_item)
-                above = hi > si
-                layer_note = "hand@%d sprite@%d" % (hi, si)
-                if above:
-                    break
-    check_true("手里那件画在立绘之上", above, layer_note)
+    # ---------- 5. 玩家速度参与 PullItem_Common 上限（边走边吸） ----------
+    _clear_dots(p)
+    p.x = 700.0
+    p._place()
+    w = p._win_size()[0]
+    cx = p.x + w / 2
+    m = p.loot_sys.drop(int(cx + 46), int(p.ground), "coin")
+    m.vx = 0.0
+    m.vy = 0.0
+    p.loot_sys._prev_cx = cx
+    p.x += 2.0 * k                         # 向右走 2 游戏 px / tick
+    cx2 = p.x + w / 2
+    p.loot_sys._step_tick()
+    check("player.velocity.X 进入 X 上限：-4+2=-2",
+          -0.45, m.vx, 1e-6, "px/tick（首 tick 仍为 -0.45）")
+    m.vx = -1.9
+    p.loot_sys._prev_cx = cx2
+    p.x += 2.0 * k
+    # 手动以 player_vx=2 调一次公式：vx(-1.9) > -2 → 再减 0.45
+    m.vx = -1.9
+    p.loot_sys._pull_common(m, p.x + w / 2, 0.0, 2.0)
+    check("player_vx 影响拉速上限", -1.9 - 0.45, m.vx, 1e-6, "px/tick")
+    _clear_dots(p)
 
-    # --- 掉两枚：一次抬手只抓一件，剩下的排队（不再一起飞） ---
-    c1 = p.drop_loot(cx + 8, p.ground, "coin")
-    c2 = p.drop_loot(cx + 16, p.ground, "coin")
-    flying_max = 0
-    t2 = timebase.now()
-    while timebase.now() - t2 < 2.5 and (c1 in p.loot or c2 in p.loot):
-        p.root.update()
-        time.sleep(0.004)
-        flying_max = max(flying_max, sum(1 for d in p.loot if d.in_flight))
-    check("一次只抓一件", 1, flying_max, 0, "件", "两枚金币串行，不并发")
-    check_true("两枚都收了", c1 not in p.loot and c2 not in p.loot)
+    # ---------- 6. 离开抓取范围会落回原地面；范围外不吸 ----------
+    p.x = 700.0
+    p._place()
+    w = p._win_size()[0]
+    cx = p.x + w / 2
+    far = p.loot_sys.drop(int(cx + (52.0 + 20.0) * k), int(p.ground), "coin")
+    p.loot_sys._prev_cx = cx
+    for _ in range(5):
+        p.loot_sys._step_tick()
+    check_true("外扩 42k 之外不吸", far.vx == 0.0 and far.vy == 0.0
+               and not far.in_flight, "vx=%.2f vy=%.2f" % (far.vx, far.vy))
+    # 把它抬高并给一点速度，再让玩家走远：应受重力落回 floor
+    far.y -= 40.0
+    far.vy = -1.0
+    far.in_flight = True
+    p.x = 100.0
+    p._place()
+    p.loot_sys._prev_cx = p.x + w / 2
+    for _ in range(120):
+        p.loot_sys._step_tick()
+        if not far.in_flight:
+            break
+    check("离开范围后重力落回地面", far.base_y, far.y, 0.01, "px")
+    check_true("落回后速度清零", abs(far.vx) < 1e-6 and abs(far.vy) < 1e-6)
+    _clear_dots(p)
 
-    # --- 接管时：拾取动作必须能播完，不能被接管主循环顶成 idle/walk ---
-    # 接管的主循环每帧按按键算 want 再 set_mode，pickup 不在一次性动作白名单里时
-    # 一动就被覆盖 —— 表现就是「接管理根本没有捡东西的动作」。
-    p.takeover = True
-    p.keys.clear()
-    c3 = p.drop_loot(cx + 6, p.ground, "coin")
-    first = last = None
-    t3 = timebase.now()
-    while c3 in p.loot and timebase.now() - t3 < 3.0:
-        p.root.update()
-        time.sleep(0.004)
-        if p.mode == "pickup":
-            now = timebase.now()
-            first = first or now
-            last = now
-    dur = (last - first) if first else 0.0
-    check("接管时也播拾取动作", 0.33, dur, 0.16, "s", "至少撑过整个抬手动作")
-    check_true("接管时东西也进兜", p.coins > 0)
+    # ---------- 7. 原版吃苹果动画（useStyle==2，17 tick @60fps） ----------
+    seq, fps, loop, poser = sprite.CLIPS["eat"]
+    check_true("eat=17 帧 @60fps 不循环", len(seq) == 17 and fps == 60.0 and not loop)
+    rows = [poser(i, len(seq))["eat_row"] for i in range(len(seq))]
+    check_true("composite arm 4 档伸缩：5/4/4/4",
+               rows == [0] * 5 + [1] * 4 + [2] * 4 + [3] * 4, str(rows))
+    check("原版 useTime 17 tick", og.EAT_TIME, 17.0 / 60.0, 1e-9, "s")
+    # 4 档姿态图确实不同，且苹果随 4 档靠近嘴部（含左右镜像）
+    frames = [art.render(form="ash", size=64, flip=True, eat_row=r) for r in range(4)]
+    red_counts = []
+    for r, fr in enumerate(frames):
+        px = fr.load()
+        red = sum(1 for yy in range(fr.height) for xx in range(fr.width)
+                  if px[xx, yy][3] > 0 and px[xx, yy][0] > 140
+                  and px[xx, yy][0] > px[xx, yy][1] * 1.8)
+        red_counts.append(red)
+    check_true("4 档都画出了原版苹果（红色像素）",
+               all(c > 30 for c in red_counts), str(red_counts))
+    check_true("4 档姿态渲染互不相同",
+               len({fr.tobytes() for fr in frames}) == 4)
+    for r in range(4):
+        pair = player_rig.eat_layers(r, appearance=None, use_current=False)
+        check_true("eat_layers row%d 返回 (身体,前臂) 40x56" % r,
+                   pair is not None and pair[0].size == (40, 56) and pair[1].size == (40, 56))
+    left = art.render(form="ash", size=64, flip=False, eat_row=0)
+    right = art.render(form="ash", size=64, flip=True, eat_row=0)
+    check_true("吃东西支持左右朝向", left.tobytes() != right.tobytes())
 
-    # --- 接管时按方向键：动作立刻结束，东西直接进兜，别把人钉住 ---
-    c4 = p.drop_loot(cx + 6, p.ground, "coin")
-    t4 = timebase.now()
-    while p.mode != "pickup" and timebase.now() - t4 < 2.0:
-        p.root.update()
-        time.sleep(0.004)
-    started = p.mode == "pickup"
-    p.keys.add(input_hook.VK_D)
-    t5 = timebase.now()
-    while p.mode == "pickup" and timebase.now() - t5 < 0.6:
-        p.root.update()
-        time.sleep(0.004)
-    stuck = p.mode == "pickup"
-    p.keys.discard(input_hook.VK_D)
-    check_true("接管时按方向键能中断动作", started and not stuck,
-               "动作开始 %s，0.6 秒内退出 %s" % (started, not stuck))
-    check_true("中断时东西也进兜", c4 not in p.loot, "还在 %s" % (c4 in p.loot))
-
-    # --- 接管时吃苹果：按方向键也得松口，人要走不能被 1.5 秒的吃东西钉住 ---
-    p.feed()
-    time.sleep(0.05)
-    p.root.update()
-    started_eat = p.mode == "eat"
-    p.keys.add(input_hook.VK_D)
-    t6 = timebase.now()
-    while p.mode == "eat" and timebase.now() - t6 < 0.6:
-        p.root.update()
-        time.sleep(0.004)
-    stuck_eat = p.mode == "eat"
-    p.keys.discard(input_hook.VK_D)
-    check_true("接管时按方向键能中断吃东西", started_eat and not stuck_eat,
-               "开始 %s，0.6 秒内退出 %s" % (started_eat, not stuck_eat))
-    check_true("中断后苹果从画布上收走", p.food_item is None)
-
-    # --- 接管时点左键射箭：吃 / 摸头这些也得让路 ---
-    p.feed()
-    time.sleep(0.05)
-    p.root.update()
-    started_eat2 = p.mode == "eat"
-    p._click = (p.x + 300.0, p.y + 40.0)
-    t7 = timebase.now()
-    while p.mode == "eat" and timebase.now() - t7 < 0.6:
-        p.root.update()
-        time.sleep(0.004)
-    check_true("接管时点左键能顶掉吃东西", started_eat2 and p.mode != "eat",
-               "开始 %s，现在 %s" % (started_eat2, p.mode))
-    p._click = None
-
-    # --- 动作播到一半切接管：画布上不许留残影 ---
+    # ---------- 8. 投喂流程：动画结束才结算、扣苹果；中途打断不结算 ----------
+    p.apples = 3
+    p.hunger = 40.0
+    p.mood = 50.0
+    p.intimacy = 0.0
     p.set_mode("idle")
     p.feed()
-    time.sleep(0.05)
-    p.root.update()
-    had_apple = p.food_item is not None
-    # 走菜单那条路（接管开关）；钩子换成假的，别真去装全局键盘钩子
-    p.hook.install = lambda: True
-    p.hook.uninstall = lambda: None
+    check_true("投喂切到 eat 且时长=17tick",
+               p.mode == "eat" and abs((p.mode_until - p.mode_t0) - og.EAT_TIME) < 1e-3)
+    check_true("点击瞬间不结算（原版播完才生效）",
+               p.hunger == 40.0 and p.mood == 50.0 and p.apples == 3)
+    check_true("苹果不再走独立画布图层（画进玩家立绘）", p.food_item is None)
+    pump(p, 0.12)
+    check_true("0.12s 仍在吃动画中", p.mode == "eat" and p.hunger == 40.0,
+               "mode=%s hunger=%.1f" % (p.mode, p.hunger))
+    pump(p, 0.30)
+    check_true("17 tick 后回 idle 并结算",
+               p.mode == "idle" and abs(p.hunger - 66.0) < 1e-6
+               and abs(p.mood - 58.0) < 1e-6 and p.intimacy == 1 and p.apples == 2,
+               "mode=%s hunger=%.1f mood=%.1f apples=%d"
+               % (p.mode, p.hunger, p.mood, p.apples))
+    # 中途打断：接管时按方向键 → 不结算、不扣苹果
+    p.hunger = 40.0
+    p.mood = 50.0
+    p.apples = 2
+    p.takeover = True
+    p.keys.clear()
+    p.feed()
+    pump(p, 0.05)
+    p.keys.add(input_hook.VK_D)
+    t1 = timebase.now()
+    while p.mode == "eat" and timebase.now() - t1 < 0.4:
+        p.root.update()
+        time.sleep(0.004)
+    p.keys.discard(input_hook.VK_D)
     p.takeover = False
-    p.takeover_var.set(True)
-    p._toggle_takeover()
-    check_true("切接管时收掉半只苹果", had_apple and p.food_item is None,
-               "切之前有苹果 %s，切之后 %s" % (had_apple, p.food_item))
+    check_true("吃东西被方向键打断：不结算不扣苹果",
+               p.mode != "eat" and p.hunger == 40.0 and p.apples == 2,
+               "mode=%s hunger=%.1f apples=%d" % (p.mode, p.hunger, p.apples))
 
-    # --- 接管下菜单动作由 tests/test_takeover.py 统一验：能播、一动手就让路 ---
-    p.takeover = False
-
-    # --- 每个掉落物种类都要有到手结算（含 11 种墓碑物品）---
+    # ---------- 9. 掉落物种类结算齐全 ----------
     from deskpet import paths as pp
     known_no_settle = set()
     for kind in pp.LOOT:

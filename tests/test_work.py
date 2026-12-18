@@ -166,6 +166,20 @@ close(p)
 # 挖矿
 # --------------------------------------------------------------------------- #
 p = pet()
+p.stones = 0
+p.ores = 0
+dropped = []
+_orig_drop = p.loot_sys.drop
+
+
+def _spy_drop(*a, **kw):
+    d = _orig_drop(*a, **kw)
+    if d is not None:
+        dropped.append((d.kind, float(d.size)))
+    return d
+
+
+p.loot_sys.drop = _spy_drop
 p.mine()
 check_true("点了挖矿就进 mine 状态", p.mode == "mine", p.mode)
 pump(p, 0.2)
@@ -176,17 +190,15 @@ before = len(p.particles)
 pump(p, 1.6)                       # 3 镐 = 3*0.5 = 1.5 秒
 check("三镐见矿", 3.0, float(p.mining.hits), 0.0, "镐")
 check_true("每镐都崩石头", len(p.particles) > before)
-check_true("挖完不再抡镐", p.mode in ("idle", "pickup"), p.mode)
-check("挖完掉三件", 3.0, float(len(p.loot)), 0.0, "件")
-kinds = sorted(d.kind for d in p.loot)
+check_true("挖完不再抡镐", p.mode in ("idle", "walk", "run"), p.mode)
+# 原版拾取每 tick 都生效：矿掉在脚边会被立即吸走，所以用 drop 记录验证掉落
+check("挖完掉三件", 3.0, float(len(dropped)), 0.0, "件")
+kinds = sorted(k for k, _ in dropped)
 check_true("掉的是石块和铜矿", kinds == ["copper_ore", "stone", "stone"], str(kinds))
-check("石块图标 16 格像素", 16.0 * p.k, float(p.loot[0].size), 2.0, "px")
+check("石块图标 16 格像素", 16.0 * p.k, dropped[0][1], 2.0, "px")
 
-# 结算：走到跟前捡起来，石头 / 铜矿各进各的账
-p.stones = 0
-p.ores = 0
-p.next_loot_at = 0
-pump(p, 6.0)
+# 结算：原版 GrabItems 在挖矿过程中就已经把三件吸进兜（不需要收镐再捡）
+pump(p, 2.0)
 check("石头进账两块", 2.0, float(p.stones), 0.0, "块")
 check("铜矿进账一块", 1.0, float(p.ores), 0.0, "块")
 close(p)
