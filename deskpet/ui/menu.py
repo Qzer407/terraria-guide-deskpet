@@ -2,7 +2,7 @@
 """右键菜单：一级只留常用项，设置类收进二级菜单。
 
 排菜单的规矩（改之前先看一眼）：
-    · 一级菜单：皮肤 / 动作 / 事件 / 接管 / 跟随 / 大小 / 设置 / 状态 / 关于 / 退出
+    · 一级菜单：皮肤 / 动作 / 事件 / 接管 / 跟随 / 大小 / 设置 / 背包 / 关于 / 退出
     · 勾选项（接管、跟随、随机刷新、总在最前、开机自启）用 BooleanVar，
       勾完立刻把值写回 `pet` —— 别让菜单变量和实例状态各存一份
     · 每项都指向 `pet` 上的门面方法，菜单不自己实现动作
@@ -128,7 +128,7 @@ def build_menu(pet):
     cfg.add_command(label="老板键", command=pet.popup_hotkey_panel)
 
     pet.menu.add_separator()
-    pet.menu.add_command(label="状态", command=pet.show_status)
+    pet.menu.add_command(label="背包", command=pet.show_status)
     pet.menu.add_command(label="关于", command=pet.about)
     pet.menu.add_command(label="退出", command=pet.quit)
     return pet.menu

@@ -108,7 +108,7 @@ def main():
         menu_base = theme.make_panel(p.menu._width, p.menu._height).tobytes()
         idx_cmd = next(i for i in range(p.menu.index("end") + 1)
                        if p.menu.type(i) == "command"
-                       and p.menu.entrycget(i, "label") == "状态")
+                       and p.menu.entrycget(i, "label") == "背包")
         row_cmd = p.menu._layout_by_idx[idx_cmd]
         p.menu._on_motion(SimpleNamespace(
             x=p.menu._width // 2,
@@ -123,7 +123,7 @@ def main():
             if p.menu._canvas.type(i) == "text"
             and p.menu._canvas.itemcget(i, "fill") != "#000000"}
         check_true("菜单文字颜色跟原版设置行（悬停 White / 其余 Silver）",
-                   menu_fills.get("状态") == "#ffffff"
+                   menu_fills.get("背包") == "#ffffff"
                    and menu_fills.get("皮肤") == "#c0c0c0",
                    str(menu_fills))
         _old_cursor = win32.cursor_pos

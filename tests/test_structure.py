@@ -104,8 +104,8 @@ def main():
     top_labels = [p.menu.entrycget(i, "label")
                   for i in range(p.menu.index("end") + 1)
                   if p.menu.type(i) != "separator"]
-    check_true("主菜单是「状态」「跟随」而非长名称",
-               "状态" in top_labels and "跟随" in top_labels
+    check_true("主菜单是「背包」「跟随」而非长名称",
+               "背包" in top_labels and "跟随" in top_labels
                and "看看状态" not in top_labels and "跟随鼠标" not in top_labels,
                "主菜单：%s" % "、".join(l for l in top_labels if l))
 

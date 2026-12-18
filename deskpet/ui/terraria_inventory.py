@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""《泰拉瑞亚》原版主背包弹窗（右键菜单「状态」）。
+"""《泰拉瑞亚》原版主背包弹窗（右键菜单「背包」）。
 
 逐项对照原版反编译源码与官方简体中文字符串：
 
@@ -402,8 +402,11 @@ def compose_inventory(ui, items=None, coin_items=None, ammo_items=None):
     texts = [TITLE_TEXT, COINS_TEXT, AMMO_TEXT]
     text_entries = []
 
-    # ---- 标题、钱币/弹药表头：FontAssets.MouseText（官方中文 Droid Sans Fallback 16pt） ----
-    mouse_px = 16.0 * PT_TO_PX * dpi
+    # ---- 标题、钱币/弹药表头：FontAssets.MouseText（官方中文 Droid Sans Fallback） ----
+    # 原版标题画在 (40,0)，首行槽位从 y=20 开始，标题墨迹必须收在 y<20 内。
+    # 中文全角字墨迹几乎填满 em：按 16pt×96/72=21.3px 画会到 y=25，压住槽顶 5px；
+    # 按 16px 字号画墨迹为 y=4..19（与原版英文标题约 15px 字高一致），留 1px 间隔。
+    mouse_px = 16.0 * dpi
     mouse_font = _font(paths.FONT_MOUSE_TEXT, mouse_px)
     ref_font = _font(paths.FONT_ITEM_STACK, 17.0 * PT_TO_PX * dpi)
     title_shadow = max(1.0, 1.0 * dpi)
