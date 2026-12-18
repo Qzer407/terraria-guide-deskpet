@@ -23,6 +23,7 @@ import deskpet.character as character
 import deskpet.player_rig as player_rig
 import deskpet.store as pet_store
 from deskpet import timebase
+from deskpet.ui import char_creation as cc
 from deskpet.ui import character_select as cs
 
 
@@ -253,6 +254,31 @@ def _test_geometry_and_pure():
           str(cs.handle_rect_for(82.0, 8)))
     check("不需要滚动条时手柄为 None",
           cs.handle_rect_for(0.0, 7) is None and cs.handle_rect_for(0.0, 0) is None)
+    # 原版 UIScrollbar.DrawBar：顶帽 y-6、中段 y..y+h、底帽 y+h
+    hx, hy, hw, hh = cs.handle_rect_for(0.0, 8)
+    check("滚动条 DrawBar 三段矩形（手柄顶/底帽外扩 6px）",
+          cs.scrollbar_bar_rects((hx, hy, hw, hh))
+          == ((hx, hy - 6, hw, 6), (hx, hy, hw, hh),
+              (hx, hy + hh, hw, 6)),
+          str(cs.scrollbar_bar_rects((hx, hy, hw, hh))))
+    # 原版 UICharacterListItem 第三块信息面板宽 = innerRight - 425
+    check("三块信息面板宽度 200/140/第三块右侧留 6px",
+          cs.info_panel_widths(626) == (200, 140, 195)
+          and cs.info_panel_widths(601) == (200, 140, 170),
+          f"{cs.info_panel_widths(626)} {cs.info_panel_widths(601)}")
+    # 原版 UICharacter.GetPlayerPosition + DrawPlayer_12_Skin 落点
+    check("玩家预览 40x56 帧落点 (19,4)",
+          (cs.PREVIEW_FRAME_X, cs.PREVIEW_FRAME_Y) == (19, 4)
+          and cs.PREVIEW_FRAME_Y < cs.PLAYER_BG_Y,
+          f"{cs.PREVIEW_FRAME_X},{cs.PREVIEW_FRAME_Y}")
+    # 原版 UICharacterListItem 常态 BorderColor=(89,116,213)*0.7 → alpha178
+    row_panel = cc.make_panel(100, cs.ROW_H, bg_rgb=cs.ROW_BG,
+                              bg_alpha=cs.ROW_ALPHA, border=True,
+                              border_rgb=cs.ROW_BORDER, border_alpha=178)
+    check("常态行边框 alpha=178、内部背景 alpha=178",
+          row_panel.getpixel((50, 1)) == (62, 81, 149, 178)
+          and row_panel.getpixel((50, 3)) == (44, 57, 105, 178),
+          f"{row_panel.getpixel((50, 1))} {row_panel.getpixel((50, 3))}")
     check("行内按钮坐标按原版（10/34/58/右对齐26）",
           cs.CharacterSelectPanel.row_button_rects(None, 0, 626)
           == {"play": (10, 68, 22, 22), "favorite": (34, 68, 22, 22),
@@ -365,6 +391,15 @@ def _panel_basics(p):
     check("移出列表后 hover 清空并停动画",
           panel.hover_part is None and panel._hovered_row_pid() is None
           and panel._anim_job is None)
+    # 鼠标直接移出窗口：Tk 不再发 Motion，必须靠 <Leave> 清 hover 并停动画
+    panel.pointer_move(cs.LIST_X + 300, row_y)
+    check("重新悬停行激活 hover 与动画",
+          panel.hover_part == "row" and panel._anim_job is not None)
+    panel._on_leave()
+    check("窗口 <Leave> 清空 hover 并停动画",
+          panel.hover_part is None and panel.hover_pid is None
+          and panel._hovered_row_pid() is None and panel._anim_job is None
+          and panel._last_anim_row is None)
     panel.pointer_move(cs.LIST_X + 34 + 11, cs.LIST_Y + 68 + 11)
     check("悬停收藏按钮高亮",
           panel.hover_part == "favorite" and panel.hover_pid == first["id"],

@@ -288,10 +288,15 @@ def mul_color(rgb, alpha: int, factor: float):
 
 def make_panel(w: int, h: int, bg_rgb=DEFAULT_PANEL_RGB, bg_alpha: int = DEFAULT_PANEL_ALPHA,
                border: bool = True, corner: int = 12, bar: int = 4,
-               border_rgb=(0, 0, 0)) -> Image.Image:
-    """UIPanel.DrawPanel 的原样九宫格（中心 stretch、四角 corner、边 bar）。"""
+               border_rgb=(0, 0, 0), border_alpha: int = 255) -> Image.Image:
+    """UIPanel.DrawPanel 的原样九宫格（中心 stretch、四角 corner、边 bar）。
+
+    border_alpha 对应原版 BorderColor.A：例如 UICharacterListItem 常态
+    BorderColor = new Color(89, 116, 213) * 0.7f → alpha 178，hover 时 255。
+    """
     key = (int(w), int(h), tuple(bg_rgb) if bg_rgb else None, int(bg_alpha),
-           bool(border), int(corner), int(bar), tuple(border_rgb))
+           bool(border), int(corner), int(bar), tuple(border_rgb),
+           int(border_alpha))
     got = _PANEL_CACHE.get(key)
     if got is not None:
         return got
@@ -332,7 +337,7 @@ def make_panel(w: int, h: int, bg_rgb=DEFAULT_PANEL_RGB, bg_alpha: int = DEFAULT
     if bg_rgb is not None:
         draw_tex("panelbackground.png", bg_rgb, bg_alpha)
     if border:
-        draw_tex("panelborder.png", border_rgb, 255)
+        draw_tex("panelborder.png", border_rgb, border_alpha)
     if len(_PANEL_CACHE) > 160:
         _PANEL_CACHE.clear()
     _PANEL_CACHE[key] = out

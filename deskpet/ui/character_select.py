@@ -134,7 +134,12 @@ BUTTON_Y = 68
 BTN_PLAY_X = 10
 BTN_FAV_X = 34
 BTN_RENAME_X = 58
-# 删除按钮在右侧：list_w - 28
+# 玩家预览 40x56 帧在 59x58 框内的落点：原版 UICharacter.GetPlayerPosition
+# 返回 (10+59/2-10, 6+58/2-21)=(29.5,14)，PlayerDrawLayers.DrawPlayer_12_Skin
+# 再算左上角 (int(29.5-20+10), int(14+42-56+4))=(19,4)。
+# 注意帧顶边比 PlayerBackground 顶边(y=6)高 2px，底边留 4px。
+PREVIEW_FRAME_X = 19
+PREVIEW_FRAME_Y = 4
 CONTENT_NAME_X = 75
 CONTENT_DIVIDER_X = 69
 CONTENT_DIVIDER_Y = 27
@@ -315,6 +320,26 @@ def handle_rect_for(scroll_pos: float, count: int):
     return (SCROLLBAR_X, y, SCROLLBAR_W, h)
 
 
+def info_panel_widths(list_w: int):
+    """原版三块信息面板宽度：200 / 140 / innerRight - 425。
+
+    UICharacterListItem 里第三块 `num4 = innerDimensions.X + innerDimensions.Width
+    - val4.X`；行内边距 6，所以第三块右边到行右缘留 6px（list_w - 431），
+    不是贴边（list_w - 425）。
+    """
+    return (INFO_W, INFO2_W, max(0, int(list_w) - INFO3_X - 6))
+
+
+def scrollbar_bar_rects(rect):
+    """原版 UIScrollbar.DrawBar：顶帽 y-6、中段 y..y+h 拉伸、底帽 y+h。
+
+    传入的是逻辑矩形（轨道或手柄矩形），返回三段实际绘制矩形；两端帽
+    会伸到矩形外各 6px。
+    """
+    x, y, w, h = [int(v) for v in rect]
+    return ((x, y - 6, w, 6), (x, y, w, h), (x, y + h, w, 6))
+
+
 def format_playtime(seconds: float) -> str:
     """原版 UICharacterListItem 时数格式：HH:MM:SS（不足两位补 0）。"""
     try:
@@ -414,6 +439,7 @@ class CharacterSelectPanel:
         self.canvas.bind("<B1-Motion>", self._on_drag)
         self.canvas.bind("<ButtonRelease-1>", self._on_release)
         self.canvas.bind("<MouseWheel>", self._on_wheel)
+        self.canvas.bind("<Leave>", self._on_leave)
         self.win.bind("<Key>", self._on_key)
         self.win.protocol("WM_DELETE_WINDOW", self.close)
         # 老板键隐藏期间不要 deiconify 闪屏：先登记（隐藏态 register 会 withdraw），
@@ -624,6 +650,8 @@ class CharacterSelectPanel:
         changed = self._recompute_hover()
         if changed:
             self.redraw()
+            if self._hovered_row_pid() is not None:
+                self._last_anim_row = hover_anim_row()
         self._sync_anim()
         return changed
 
@@ -634,6 +662,19 @@ class CharacterSelectPanel:
     def _on_motion(self, event):
         lx, ly = self._to_logical(event)
         self.pointer_move(lx, ly)
+
+    def _on_leave(self, _event=None):
+        """鼠标离开面板窗口：清掉行/按钮/滚动条 hover，停掉 hover 行走动画。
+
+        拖动滚动条期间保留状态：Tk 会继续把 B1-Motion 发给按住按钮的窗口。
+        """
+        if self._closed or self._drag_scroll:
+            return
+        self.mouse_logical = (-1.0, -1.0)
+        changed = self._recompute_hover()
+        if changed:
+            self.redraw()
+        self._sync_anim()
 
     def _on_click(self, event):
         lx, ly = self._to_logical(event)
@@ -682,7 +723,8 @@ class CharacterSelectPanel:
                 self._drag_offset = float(ly) - float(handle[1])
             else:
                 handle_h = handle[3] if handle else 0
-                self._drag_offset = handle_h / 2.0
+                # 原版 UIScrollbar.LeftMouseDown: handleRectangle.Height >> 1
+                self._drag_offset = float(handle_h // 2)
                 self._scroll_to_handle(ly)
                 self.redraw()
             return
@@ -930,6 +972,7 @@ class CharacterSelectPanel:
             except Exception:
                 pass
             self._anim_job = None
+        self._last_anim_row = None
 
     def _sync_anim(self):
         if self._closed:
@@ -940,7 +983,9 @@ class CharacterSelectPanel:
             return
         if self._anim_job is None:
             try:
-                self._anim_job = self.win.after(70, self._anim_tick)
+                # 原版每帧按 GlobalTimeWrappedHourly/0.07 取帧；这里用 20ms 轮询，
+                # 只在帧号真的变化时重绘，避免 70ms 定时器和 0.07s 帧长拍频跳帧。
+                self._anim_job = self.win.after(20, self._anim_tick)
             except Exception:
                 self._anim_job = None
 
@@ -949,11 +994,15 @@ class CharacterSelectPanel:
         if self._closed:
             return
         if self._hovered_row_pid() is None:
+            self._last_anim_row = None
             return
-        self.redraw()
+        row = hover_anim_row()
+        if row != self._last_anim_row:
+            self._last_anim_row = row
+            self.redraw()
         if not self._closed and self._hovered_row_pid() is not None:
             try:
-                self._anim_job = self.win.after(70, self._anim_tick)
+                self._anim_job = self.win.after(20, self._anim_tick)
             except Exception:
                 self._anim_job = None
 
@@ -1023,13 +1072,16 @@ class CharacterSelectPanel:
         row = Image.new("RGBA", (list_w, ROW_H), (0, 0, 0, 0))
         if hovered_row:
             bg = cc.make_panel(list_w, ROW_H, bg_rgb=ROW_HOVER_BG, bg_alpha=255,
-                               border=True, border_rgb=ROW_HOVER_BORDER)
+                               border=True, border_rgb=ROW_HOVER_BORDER,
+                               border_alpha=255)
         else:
+            # 原版 BorderColor=(89,116,213)*0.7 → (62,81,149,178)
             bg = cc.make_panel(list_w, ROW_H, bg_rgb=ROW_BG, bg_alpha=ROW_ALPHA,
-                               border=True, border_rgb=ROW_BORDER)
+                               border=True, border_rgb=ROW_BORDER,
+                               border_alpha=178)
         row.alpha_composite(bg, (0, 0))
 
-        # 1) 角色预览框 59x58 + 玩家预览 40x56（居中）
+        # 1) 角色预览框 59x58 + 玩家预览 40x56（原版落点 (19,4)）
         pbg = theme.texture("playerbackground.png")
         row.alpha_composite(pbg, (PLAYER_BG_X, PLAYER_BG_Y))
         if hovered_row:
@@ -1037,15 +1089,13 @@ class CharacterSelectPanel:
         else:
             p_row = 0
         frame = self._preview(pid, ch, p_row)
-        fx = PLAYER_BG_X + (PLAYER_BG_W - frame.width) // 2
-        fy = PLAYER_BG_Y + (PLAYER_BG_H - frame.height) // 2
-        row.alpha_composite(frame, (fx, fy))
+        row.alpha_composite(frame, (PREVIEW_FRAME_X, PREVIEW_FRAME_Y))
 
         draw = ImageDraw.Draw(row)
-        # 2) 角色名（原版 (num+6, innerY-2) = (rowX+75, rowY+4)）
+        # 2) 角色名：原版 UITextPanel/UIText 统一 MouseText scale=1（px16/stroke1）
         name = str(ch.name or "")
-        draw_text(draw, CONTENT_NAME_X, 4, name, px=19, anchor="la",
-                  stroke=2)
+        draw_text(draw, CONTENT_NAME_X, 4, name, px=16, anchor="la",
+                  stroke=1)
 
         # 3) divider.png 8x4 横向拉伸
         div = theme.texture("divider.png")
@@ -1055,7 +1105,8 @@ class CharacterSelectPanel:
 
         # 4) 信息面板 1：生命 / 魔力
         info_y = CONTENT_INFO_Y
-        self._draw_inner_panel(row, INFO_X, info_y, INFO_W, INFO_H)
+        w1, w2, w3 = info_panel_widths(list_w)
+        self._draw_inner_panel(row, INFO_X, info_y, w1, INFO_H)
         heart = theme.texture("heart.png")
         mana = theme.texture("mana.png")
         row.alpha_composite(heart, (INFO_X + 5, info_y + 2))
@@ -1065,18 +1116,19 @@ class CharacterSelectPanel:
         draw_text(draw, INFO_X + 129, info_y + 3, f"{MANA_VALUE}{MANA_TEXT}",
                   px=16, anchor="la", stroke=1)
 
-        # 5) 信息面板 2：难度（原版固定经典）
-        self._draw_inner_panel(row, INFO2_X, info_y, INFO2_W, INFO_H)
-        draw_text(draw, INFO2_X + INFO2_W / 2.0, info_y + INFO_H / 2.0,
-                  TEXT_CLASSIC, px=16, anchor="center", stroke=1)
+        # 5) 信息面板 2：难度（原版固定经典；文字 x 居中、y 仍为 val.y+3）
+        self._draw_inner_panel(row, INFO2_X, info_y, w2, INFO_H)
+        tx2 = INFO2_X + w2 / 2.0 - text_width(TEXT_CLASSIC, 16) / 2.0
+        draw_text(draw, tx2, info_y + 3, TEXT_CLASSIC, px=16, anchor="la",
+                  stroke=1)
 
-        # 6) 信息面板 3：游玩时数（桌宠累计秒数）
-        w3 = list_w - INFO3_X
+        # 6) 信息面板 3：游玩时数（右侧留 6px 内边距）
         if w3 > 0:
             self._draw_inner_panel(row, INFO3_X, info_y, w3, INFO_H)
             play_txt = format_playtime(prof.get("play_seconds", 0.0))
-            draw_text(draw, INFO3_X + w3 / 2.0, info_y + INFO_H / 2.0,
-                      play_txt, px=16, anchor="center", stroke=1)
+            tx3 = INFO3_X + w3 / 2.0 - text_width(play_txt, 16) / 2.0
+            draw_text(draw, tx3, info_y + 3, play_txt, px=16, anchor="la",
+                      stroke=1)
 
         # 7) 行内 22x22 按钮（UIImageButton：常态 alpha 0.4 / 收藏 0.8，hover 1.0）
         btns = self.row_button_rects(0, list_w)
@@ -1116,39 +1168,31 @@ class CharacterSelectPanel:
     def _draw_scrollbar(self, img: Image.Image, count: int):
         if not has_scrollbar_for(count):
             return
-        tex = theme.texture("scrollbar.png")
-        # DrawBar: 顶 6、中 4 拉伸、底 6
-        top = tex.crop((0, 0, tex.width, 6))
-        mid = tex.crop((0, 6, tex.width, 10))
-        bot = tex.crop((0, tex.height - 6, tex.width, tex.height))
-        if tex.width != SCROLLBAR_W:
-            tw = SCROLLBAR_W
-            top = top.resize((tw, 6), Image.NEAREST)
-            bot = bot.resize((tw, 6), Image.NEAREST)
-        _composite_clipped(img, top, SCROLLBAR_X, SCROLLBAR_Y - 6)
-        _composite_clipped(img, mid.resize((SCROLLBAR_W, SCROLLBAR_H),
-                                           Image.NEAREST),
-                           SCROLLBAR_X, SCROLLBAR_Y)
-        _composite_clipped(img, bot, SCROLLBAR_X, SCROLLBAR_Y + SCROLLBAR_H)
+
+        def draw_bar(tex: Image.Image, rect):
+            top_r, mid_r, bot_r = scrollbar_bar_rects(rect)
+            top = tex.crop((0, 0, tex.width, 6))
+            mid = tex.crop((0, 6, tex.width, 10))
+            bot = tex.crop((0, tex.height - 6, tex.width, tex.height))
+            for piece, (rx, ry, rw, rh) in (
+                    (top, top_r), (mid, mid_r), (bot, bot_r)):
+                if rw <= 0 or rh <= 0:
+                    continue
+                if piece.size != (rw, rh):
+                    piece = piece.resize((rw, rh), Image.NEAREST)
+                _composite_clipped(img, piece, rx, ry)
+
+        # 轨道 UIScrollbar.DrawBar(scrollbar.png, 20x726)
+        draw_bar(theme.texture("scrollbar.png"),
+                 (SCROLLBAR_X, SCROLLBAR_Y, SCROLLBAR_W, SCROLLBAR_H))
         handle = self.scroll_handle_rect()
         if handle is None:
             return
-        hx, hy, hw, hh = handle
         alpha = 1.0 if (self._drag_scroll or
                         (self.hover_part == "scroll" and
                          self.modal is None)) else 0.85
-        inner = _with_alpha(theme.texture("scrollbarinner.png"), alpha)
-        itop = inner.crop((0, 0, inner.width, 6))
-        imid = inner.crop((0, 6, inner.width, 10))
-        ibot = inner.crop((0, inner.height - 6, inner.width, inner.height))
-        if inner.width != hw:
-            itop = itop.resize((hw, 6), Image.NEAREST)
-            ibot = ibot.resize((hw, 6), Image.NEAREST)
-        _composite_clipped(img, itop, hx, hy)
-        if hh > 12:
-            _composite_clipped(img, imid.resize((hw, hh - 12), Image.NEAREST),
-                               hx, hy + 6)
-        _composite_clipped(img, ibot, hx, hy + hh - 6)
+        draw_bar(_with_alpha(theme.texture("scrollbarinner.png"), alpha),
+                 handle)
 
     def _draw_bottom_button(self, img: Image.Image, rect, label, hovered):
         x, y, w, h = rect
@@ -1160,8 +1204,9 @@ class CharacterSelectPanel:
                                   border=True, border_rgb=(0, 0, 0))
         img.alpha_composite(panel, (x, y))
         draw = ImageDraw.Draw(img)
+        # 原版 DrawBorderStringBig：3×3 个 ±1px 黑色副本（即 1px 描边）
         draw_text(draw, x + w / 2.0, y + h / 2.0, label, px=BOTTOM_TEXT_PX,
-                  anchor="center", stroke=2)
+                  anchor="center", stroke=1)
 
     def _draw_overlay_rename(self, img: Image.Image):
         backdrop = Image.new("RGBA", (LOGICAL_W, LOGICAL_H), MODAL_BACKDROP)
@@ -1240,8 +1285,9 @@ class CharacterSelectPanel:
                               border=True, border_rgb=(0, 0, 0))
         img.alpha_composite(title, (tx, ty))
         draw = ImageDraw.Draw(img)
+        # 标题 UITextPanel(large:true) 同用 DrawBorderStringBig（1px 描边）
         draw_text(draw, tx + tw / 2.0, ty + th / 2.0, TEXT_SELECT,
-                  px=TITLE_TEXT_PX, anchor="center", stroke=2)
+                  px=TITLE_TEXT_PX, anchor="center", stroke=1)
 
         # 5) 底部 返回 / 新建
         self._draw_bottom_button(img, self.back_rect(), TEXT_BACK,
