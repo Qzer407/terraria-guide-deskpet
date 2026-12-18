@@ -30,6 +30,14 @@ def main():
         "settings_panel.png": (8, 30),
         "inventory_back.png": (52, 52),
         "inventory_back9.png": (52, 52),
+        "inventory_back7.png": (52, 52),
+        "trash.png": (32, 32),
+        "chest_stack.png": (32, 30),
+        "sort_inventory.png": (30, 30),
+        "bestiary_button.png": (64, 30),
+        "emotes_button.png": (64, 32),
+        "lock_1.png": (50, 22),
+        "block_replace_0.png": (72, 22),
     }
     ok_files, ok_size = True, True
     for name, size in expected.items():
@@ -274,8 +282,11 @@ def main():
                    "spawn=%d scale=%d hotkey=%d" % (sp.W, scp.W, hk.W))
         p._close_hotkey_panel()
 
-        # 弹窗（状态面板：原版主背包 10×5 槽位）
+        # 弹窗（状态面板：原版主背包 10×5 槽位 + 钱币/弹药列 + 垃圾桶 + 图鉴/表情/排序按钮）
         rects = inventory.slot_rects(1.0)
+        coin_r = inventory.coin_slot_rects(1.0)
+        ammo_r = inventory.ammo_slot_rects(1.0)
+        small_r = inventory.small_button_rects(1.0)
         check_true("背包槽位是原版 10×5 布局（0.85 缩放、步长 56、起点 20）",
                    len(rects) == 50
                    and rects[0] == (20, 20, 44, 44)
@@ -283,53 +294,94 @@ def main():
                    and rects[10] == (20, 67, 44, 44)
                    and rects[49] == (448, 210, 44, 44),
                    str((rects[0], rects[9], rects[10], rects[49])))
+        check_true("钱币/弹药 4 行 0.6 缩放槽位与垃圾桶/图鉴/表情/排序按钮坐标同原版源码",
+                   len(coin_r) == 4 and coin_r[0] == (497, 105, 31, 31)
+                   and coin_r[-1] == (497, 205, 31, 31)
+                   and ammo_r[0] == (534, 105, 31, 31)
+                   and ammo_r[-1] == (534, 205, 31, 31)
+                   and inventory.trash_rect(1.0) == (448, 258, 44, 44)
+                   and small_r["quickstack"] == (498, 244, 32, 30)
+                   and small_r["sort"] == (534, 244, 30, 30)
+                   and small_r["bestiary"] == (498, 278, 30, 30)
+                   and small_r["emotes"] == (534, 278, 30, 30),
+                   str((coin_r[0], coin_r[-1], ammo_r[0], small_r)))
         status_items = [
-            (paths.COPPER_COIN, 12), (paths.APPLE, 3), (paths.BASS, 2),
-            (paths.WOODEN_CRATE, 1), (paths.STONE_BLOCK, 0),
-            (paths.COPPER_ORE, 5), (paths.TOMBSTONE_ITEM, 2),
+            (paths.APPLE, 3), (paths.BASS, 2), (paths.WOODEN_CRATE, 1),
+            (paths.STONE_BLOCK, 0), (paths.COPPER_ORE, 5),
+            (paths.TOMBSTONE_ITEM, 2),
         ]
-        geom = inventory.compose_inventory(1.0, status_items)
+        coin_items = [
+            (paths.COPPER_COIN, 12), (paths.SILVER_COIN, 1),
+            (paths.GOLD_COIN, 0), (paths.PLATINUM_COIN, 0),
+        ]
+        geom = inventory.compose_inventory(1.0, status_items,
+                                           coin_items, [])
         sizes = {e["path"]: e["icon_size"] for e in geom["items"]}
-        check_true("背包物品按原版 0.85 缩放 + 32px 上限绘制",
-                   len(geom["items"]) == 7
-                   and sizes[paths.COPPER_COIN] == (10, 10)
+        check_true("背包物品按原版 0.85 缩放 + 32px 上限绘制，空槽 / 堆叠 1 规则同原版",
+                   len(geom["items"]) == 5
                    and sizes[paths.APPLE] == (20, 22)
                    and sizes[paths.BASS] == (27, 27)
-                   and sizes[paths.STONE_BLOCK] == (14, 14)
-                   and sizes[paths.TOMBSTONE_ITEM] == (22, 26),
+                   and sizes[paths.WOODEN_CRATE] == (27, 27)
+                   and sizes[paths.COPPER_ORE] == (14, 14)
+                   and sizes[paths.TOMBSTONE_ITEM] == (22, 26)
+                   and len(geom["coin_items"]) == 2
+                   and geom["coin_items"][0]["count"] == 12
+                   and geom["coin_items"][1]["count"] == 1,
                    str(sizes))
+        check_true("背包文字用原版素材规则：物品栏/钱币/弹药 + 快捷栏 1..0 + 仅堆叠>1 出数字",
+                   all(t in geom["texts"] for t in
+                       ("物品栏", "钱币", "弹药", "1", "2", "3", "4", "5",
+                        "6", "7", "8", "9", "0", "12"))
+                   and geom["texts"].count("1") == 1
+                   and not any(w in " ".join(geom["texts"])
+                               for w in ("金币", "苹果", "鱼", "石块", "铜矿",
+                                         "墓碑", "木匣", "枚", "个", "条", "块")),
+                   str(geom["texts"]))
         bg_img = geom["image"]
-        check_true("首行用 Inventory_Back9、其余行用 Inventory_Back 原版槽底",
+        check_true("首行用 Inventory_Back9、其余行/钱币列用 Inventory_Back 原版槽底",
                    bg_img.getpixel((470, 42))[:3] == (63, 82, 151)
                    and bg_img.getpixel((42, 89))[:3] == (63, 65, 151)
+                   and bg_img.getpixel((512, 187))[:3] == (63, 65, 151)
                    and bg_img.getpixel((20, 20))[3] == 0,
-                   "%s / %s" % (bg_img.getpixel((470, 42)),
-                                bg_img.getpixel((42, 89))))
-        check_true("背包窗口按原版网格尺寸 + 底部按钮栏",
-                   (geom["W"], geom["H"]) == (512, 304)
+                   "%s / %s / %s" % (bg_img.getpixel((470, 42)),
+                                     bg_img.getpixel((42, 89)),
+                                     bg_img.getpixel((512, 187))))
+        check_true("背包窗口是完整原版宽高 585×356 + 底部统一 60×28 关闭按钮",
+                   (geom["W"], geom["H"]) == (585, 356)
                    and inventory.BTN_W == 60 and inventory.BTN_H == 28,
                    "%dx%d" % (geom["W"], geom["H"]))
-        check_true("7 种状态物资贴图都能按原版规则加载",
-                   all(inventory._load_item_icon(path, 1.0) is not None
-                       for path, _n in status_items))
+        check_true("背包所需原版字体与 6 种状态物资贴图均存在且能加载",
+                   os.path.exists(paths.FONT_ITEM_STACK)
+                   and os.path.exists(paths.FONT_MOUSE_TEXT)
+                   and all(inventory._load_item_icon(path, inventory.INVENTORY_SCALE, 1.0)
+                           is not None for path, _n in status_items))
 
         d = actions.show_status(p)
         pump(p, 0.08)
         check_true("状态弹窗是原版背包风格窗口且老板键隐藏态下不显示",
                    d is not None and bool(d.winfo_exists())
                    and d.state() == "withdrawn")
-        st_texts = []
+        st_texts = list(getattr(d, "_inventory_texts", []) or [])
+        canvas_items = []
+        canvas_size = (0, 0)
         if d is not None and d.winfo_exists():
             scv = d.winfo_children()[0]
-            st_texts = [scv.itemcget(i, "text") for i in scv.find_all()
-                        if scv.type(i) == "text"]
-        check_true("状态背包用物品图标+堆叠数字代替物品名称文字",
+            canvas_items = [(scv.type(i)) for i in scv.find_all()]
+            canvas_size = (int(scv.cget("width")), int(scv.cget("height")))
+        ui = max(1.0, float(getattr(p, "ui", 1.0) or 1.0))
+        check_true("状态背包全部文字用原版字体画进贴图，Canvas 只放一张合成图",
                    bool(st_texts)
-                   and "物品栏" in st_texts and "关闭" in st_texts
+                   and "物品栏" in st_texts and "钱币" in st_texts
+                   and "弹药" in st_texts and "关闭" in st_texts
+                   and any("饱食" in t for t in st_texts)
+                   and any("天气" in t for t in st_texts)
+                   and canvas_items == ["image"]
+                   and canvas_size == (inventory.theme.sc(ui, 585),
+                                       inventory.theme.sc(ui, 356))
                    and not any(w in " ".join(st_texts)
                                for w in ("金币", "苹果", "鱼", "石块", "铜矿",
                                          "墓碑", "木匣", "枚", "个", "条", "块")),
-                   str(st_texts))
+                   str((canvas_items, canvas_size, st_texts[:12])))
         has_esc = bool(d is not None and d.bind("<Escape>"))
         if d is not None:
             d.destroy()

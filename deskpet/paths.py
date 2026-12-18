@@ -55,6 +55,10 @@ PLAYER_VARIANT_DIR = os.path.join(PLAYER_DIR, "variants")
 PLAYER_UI_DIR = os.path.join(PLAYER_DIR, "creation_ui")
 # 原版通用 UI 贴图（Images/UI、Inventory_Back、Settings_Toggle 等，逐文件取自原版）
 UI_DIR = os.path.join(ASSETS, "ui", "terraria")
+# 原版字体：Andy Bold（英文字体/背包堆叠数字）、Droid Sans Fallback（官方中文 MouseText 字体）
+FONT_DIR = os.path.join(ASSETS, "fonts")
+FONT_ITEM_STACK = os.path.join(FONT_DIR, "andy_bold.ttf")
+FONT_MOUSE_TEXT = os.path.join(FONT_DIR, "droid_sans_fallback.ttf")
 # 兔子：30x28 一帧、横排 7 帧（原版 Bunny 的跑跳循环，从 wiki 的动画图切出来）
 BUNNY_SHEET = os.path.join(CHARACTERS, "bunny", "bunny_sheet.png")
 GUIDE_SVG = os.path.join(CHARACTERS, "guide", "guide.svg")

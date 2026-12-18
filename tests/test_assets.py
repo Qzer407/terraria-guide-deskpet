@@ -20,7 +20,7 @@ from deskpet import paths  # noqa: E402
 
 GOOD_NAME = re.compile(r"^[a-z0-9][a-z0-9_.-]*$")
 ALLOWED_TOP = {"characters", "food", "items", "scenery", "skins", "audio",
-               "effects", "ui"}
+               "effects", "ui", "fonts"}
 
 
 def walk():

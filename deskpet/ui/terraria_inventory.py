@@ -1,26 +1,41 @@
 # -*- coding: utf-8 -*-
-"""《泰拉瑞亚》原版主背包样式弹窗（右键菜单「状态」）。
+"""《泰拉瑞亚》原版主背包弹窗（右键菜单「状态」）。
 
-布局和绘制参数逐项对照原版反编译源码：
-* `Terraria/Main.cs` `DrawInventory()`：10 列 × 5 行（50 格），
-  `inventoryScale = 0.85f`，槽位左上角 `int(20 + i*56*0.85)` /
-  `int(20 + j*56*0.85)`，标题 `Lang.inter[4]` 画在 `(40, 0)`。
-* `Terraria.UI/ItemSlot.cs` `ItemSlot.Draw()`：首行（slot < 10）用
-  `Inventory_Back9`，其余行用 `Inventory_Back`；物品画在槽位中心
-  `position + 52*scale/2`，`DrawItemIcon(..., scale=0.85, sizeLimit=32)`；
-  `DrawItem_GetColorAndScale()` 只在贴图宽/高 > 32 时按 `32/最长边` 缩小；
-  堆叠数字 `stack > 1` 时画在槽位左下 `position + (10, 26+LineSpacing)*scale`。
+逐项对照原版反编译源码与官方简体中文字符串：
 
-所有槽位贴图和物品图标都直接读取原版 PNG 素材，不程序化画圆角/边框。
+* `Terraria/Main.cs` `DrawInventory()`：
+  - 标题 `Lang.inter[4]`（物品栏）画在 `(40, 0)`，FontAssets.MouseText。
+  - 主背包 10×5（50 格）：`inventoryScale = 0.85f`，左上角
+    `int(20 + i*56*0.85)` / `int(20 + j*56*0.85)`。
+  - 钱币/弹药栏：标题 `Lang.inter[26]`（钱币）/`Lang.inter[27]`（弹药）
+    在 `x=496 / 532`，`y=84 + (val8.Y - val8.Y*ratio)/2`，缩放
+    `0.75 * ratio`；4 个槽位 `inventoryScale=0.6f`，`x=497 / 534`，
+    `y=int(85 + k*56*0.6 + 20)`。
+  - 垃圾桶槽：`(448, 258)`，`inventoryScale=0.85f`，context 6。
+  - 怪物图鉴/表情按钮：`(498/534, 278)`，30×30 区域，贴图按 2 帧取第 0 帧去 2px 边框居中。
+* `Terraria.UI/ItemSlot.cs` `ItemSlot.Draw()`：
+  - 首行（slot < 10）用 `Inventory_Back9`，其余行 `Inventory_Back`；
+    钱币/弹药（context 1/2）用 `Inventory_Back`；垃圾桶（context 6）用
+    `Inventory_Back7` + `Trash` 贴图（`Color(100,100,100,100)`）。
+  - 首行左上角快捷栏编号 1..0：`ItemStack` 字体，0.85 缩放，
+    `position + (6, 4) * inventoryScale`，颜色 `Main.inventoryBack`。
+  - 物品画在槽位中心 `position + 52*scale/2`；`sizeLimit=32` 时按
+    `32/最长边` 缩小；堆叠数字仅 `stack > 1` 时绘制，位置
+    `position + (10, 26+LineSpacing) * scale`（左上角等价于
+    `position + (10, 26) * scale`，字体 `ItemStack`，缩放 `scale`）。
+  - 原版字体：`Item_Stack.xnb`（Andy Bold，14）、`Mouse_Text.xnb`
+    （官方中文用 Droid Sans Fallback，16）。
+
+所有底图和图标都直接读原版素材，不程序化绘制圆角/边框。
 """
 from __future__ import annotations
 
 import tkinter as tk
-from tkinter import font as tkfont
+from functools import lru_cache
 
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
-from deskpet import visibility, win32
+from deskpet import paths, visibility
 from deskpet.ui import terraria_theme as theme
 from deskpet.ui.terraria_dialogs import _clamp_center
 
@@ -33,132 +48,488 @@ STEP_SRC = 56.0
 ORIGIN = 20
 SIZE_LIMIT = 32.0
 
-# 弹窗附加的底部关闭按钮尺寸（与随机生成/自定义大小/老板键面板统一）
+# 钱币 / 弹药栏（原版 Main.cs 59549-59584）
+COIN_SCALE = 0.6
+COIN_X = 497
+AMMO_X = 534
+COIN_Y_BASE = 105          # int(85 + 0 + 20)
+COIN_STEP = 56.0
+COIN_COUNT = 4
+
+# 垃圾桶 / 图鉴 / 表情按钮（原版 Main.cs 60320-60484）
+TRASH_X = 448
+TRASH_Y = 258
+SMALL_BTN = 30
+BESTIARY_X = 498
+BESTIARY_Y = 278
+EMOTE_X = 534
+EMOTE_Y = 278
+# 快速堆叠 / 整理背包按钮（原版 Main.cs 59637-59702）
+QUICKSTACK_X = 498
+SORT_X = 534
+TOP_BTN_Y = 244
+# 左侧快捷栏锁 / 方块替换图标（原版 DrawHotbarLockIcon / DrawBlockReplacementIcon）
+LOCK_X = 0
+LOCK_Y = 21
+BLOCK_REPLACE_X = 0
+BLOCK_REPLACE_Y = 44
+SIDE_ICON_SCALE = 0.9
+
+# 弹窗几何（逻辑像素，100% DPI）
+WIN_W = 585                # 原版弹药列右缘 565 + 右侧留白 20
+WIN_H = 356                # 原版背包底缘 308 + 底部状态条/关闭按钮区
+FOOTER_Y = 318
 BTN_W = 60
 BTN_H = 28
+BTN_RIGHT = 565
+
+# 官方简体中文 Lang.inter 对应文本
+TITLE_TEXT = "物品栏"
+COINS_TEXT = "钱币"
+AMMO_TEXT = "弹药"
+
+# XNA SpriteFont 的 Size 以“点”为单位（96 DPI 下 1pt = 96/72 px）；
+# PIL/Freetype 的字号参数是像素 em，需要乘 96/72 才能与原版字号一致。
+PT_TO_PX = 96.0 / 72.0
+
+
+@lru_cache(maxsize=64)
+def _font(path, px):
+    return ImageFont.truetype(path, max(1, int(round(px))))
+
+
+def _line_h(font):
+    ascent, descent = font.getmetrics()
+    return ascent + descent
+
+
+def _is_latin_glyph(ch):
+    """ASCII 字母数字/符号走 Item_Stack 字体；中文与中文标点走 Mouse_Text 中文字体。"""
+    if ch in "·":
+        return False
+    o = ord(ch)
+    return 32 <= o < 0x2E80
+
+
+def _split_runs(text, cjk_font, latin_font):
+    runs = []
+    cur = ""
+    cur_latin = None
+    for ch in str(text):
+        lat = _is_latin_glyph(ch)
+        if cur and lat != cur_latin:
+            runs.append((cur, latin_font if cur_latin else cjk_font))
+            cur = ""
+        cur += ch
+        cur_latin = lat
+    if cur:
+        runs.append((cur, latin_font if cur_latin else cjk_font))
+    return runs
+
+
+def _draw_mixed_text(draw_shadow, draw_main, text, x, y, cjk_font, latin_font,
+                     fill, anchor="la", spread=0.0, shadow_alpha=190):
+    """混合字体绘制：中文用 Droid Sans Fallback，ASCII 数字/字母用 Andy Bold。
+
+    支持 anchor 的 h: l/m/r 与 v: a/m；垂直按 CJK 字体的 ascender/descender 对齐。
+    """
+    text = str(text)
+    if not text:
+        return
+    runs = _split_runs(text, cjk_font, latin_font)
+    total_w = sum(font.getlength(run) for run, font in runs)
+    h, v = anchor[0], anchor[1]
+    if h == "m":
+        cx = x - total_w / 2.0
+    elif h == "r":
+        cx = x - total_w
+    else:
+        cx = x
+    ascent, descent = cjk_font.getmetrics()
+    if v == "m":
+        baseline = y + (ascent - descent) / 2.0
+    elif v == "s":
+        baseline = y
+    else:  # 'a'：行顶与 ascender 对齐
+        baseline = y + ascent
+    pos = cx
+    for run, font in runs:
+        if spread and spread > 0:
+            for dx, dy in ((-spread, 0), (spread, 0), (0, -spread), (0, spread)):
+                draw_shadow.text((pos + dx, baseline + dy), run, font=font,
+                                 fill=(0, 0, 0, shadow_alpha), anchor="ls")
+        draw_main.text((pos, baseline), run, font=font, fill=fill, anchor="ls")
+        pos += font.getlength(run)
+
+
+def _slot_size(scale, ui):
+    return max(1, int(round(SLOT_SRC * scale * max(1.0, float(ui or 1.0)))))
 
 
 def slot_rects(ui=1.0):
-    """按原版 DrawInventory 的位置/缩放返回 50 个槽位的物理像素矩形。"""
+    """原版主背包 10×5 槽位的物理像素矩形（按原版 int 截断后再乘 DPI）。"""
     dpi = max(1.0, float(ui or 1.0))
-    slot_px = max(1, int(round(SLOT_SRC * INVENTORY_SCALE * dpi)))
+    size = _slot_size(INVENTORY_SCALE, dpi)
     rects = []
     for j in range(ROWS):
         for i in range(COLS):
             x = theme.sc(dpi, int(ORIGIN + i * STEP_SRC * INVENTORY_SCALE))
             y = theme.sc(dpi, int(ORIGIN + j * STEP_SRC * INVENTORY_SCALE))
-            rects.append((x, y, slot_px, slot_px))
+            rects.append((x, y, size, size))
     return rects
 
 
-def _load_item_icon(path, ui):
-    """读原版物品贴图，按 ItemSlot.DrawItemIcon 的 0.85 缩放 + 32px 上限缩放。"""
+def coin_slot_rects(ui=1.0):
+    dpi = max(1.0, float(ui or 1.0))
+    size = _slot_size(COIN_SCALE, dpi)
+    out = []
+    for k in range(COIN_COUNT):
+        y = theme.sc(dpi, int(85 + k * COIN_STEP * COIN_SCALE + 20))
+        out.append((theme.sc(dpi, COIN_X), y, size, size))
+    return out
+
+
+def ammo_slot_rects(ui=1.0):
+    rects = coin_slot_rects(ui)
+    return [(theme.sc(max(1.0, float(ui or 1.0)), AMMO_X), y, w, h)
+            for _x, y, w, h in rects]
+
+
+def trash_rect(ui=1.0):
+    dpi = max(1.0, float(ui or 1.0))
+    return (theme.sc(dpi, TRASH_X), theme.sc(dpi, TRASH_Y),
+            _slot_size(INVENTORY_SCALE, dpi), _slot_size(INVENTORY_SCALE, dpi))
+
+
+def small_button_rects(ui=1.0):
+    dpi = max(1.0, float(ui or 1.0))
+    size = theme.sc(dpi, SMALL_BTN)
+    return {
+        "quickstack": (theme.sc(dpi, QUICKSTACK_X), theme.sc(dpi, TOP_BTN_Y),
+                       theme.sc(dpi, 32), theme.sc(dpi, 30)),
+        "sort": (theme.sc(dpi, SORT_X), theme.sc(dpi, TOP_BTN_Y),
+                 size, size),
+        "bestiary": (theme.sc(dpi, BESTIARY_X), theme.sc(dpi, BESTIARY_Y),
+                     size, size),
+        "emotes": (theme.sc(dpi, EMOTE_X), theme.sc(dpi, EMOTE_Y),
+                   size, size),
+    }
+
+
+def _load_item_icon(path, scale, ui):
+    """读原版物品贴图；按 ItemSlot.DrawItemIcon 的 scale + 32px 上限缩放。"""
     try:
         with Image.open(path) as im:
             img = im.convert("RGBA")
     except Exception:
         return None
-    dpi = max(1.0, float(ui or 1.0))
-    src_w, src_h = img.size
-    limit = 1.0
-    if src_w > SIZE_LIMIT or src_h > SIZE_LIMIT:
-        limit = SIZE_LIMIT / float(max(src_w, src_h))
-    scale = INVENTORY_SCALE * limit * dpi
-    w = max(1, int(round(src_w * scale)))
-    h = max(1, int(round(src_h * scale)))
+    factor = 1.0
+    if img.width > SIZE_LIMIT or img.height > SIZE_LIMIT:
+        factor = SIZE_LIMIT / float(max(img.width, img.height))
+    total = max(1.0, float(ui or 1.0)) * float(scale) * factor
+    w = max(1, int(round(img.width * total)))
+    h = max(1, int(round(img.height * total)))
     if (w, h) != img.size:
         img = img.resize((w, h), Image.NEAREST)
     return img
 
 
-def compose_inventory(ui, items):
-    """合成槽位底图（不含文字）；返回布局/绘制所需的全部几何信息。"""
+def _paste(dst, src, x, y):
+    x, y = int(round(x)), int(round(y))
+    if x >= dst.width or y >= dst.height:
+        return
+    dst.alpha_composite(src, (x, y))
+
+
+def _draw_texts(img, entries, shadow_alpha=190):
+    """按原版 4 向阴影 + 主体两遍绘制文字。
+
+    entries: [(text, x, y, font, fill, anchor, shadow_spread), ...]
+    """
+    if not entries:
+        return
+    shadows = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    mains = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    sd = ImageDraw.Draw(shadows)
+    md = ImageDraw.Draw(mains)
+    for text, x, y, font, fill, anchor, spread in entries:
+        if not text:
+            continue
+        if spread and spread > 0:
+            for dx, dy in ((-spread, 0), (spread, 0), (0, -spread), (0, spread)):
+                sd.text((x + dx, y + dy), str(text), font=font,
+                        fill=(0, 0, 0, shadow_alpha), anchor=anchor)
+        md.text((x, y), str(text), font=font, fill=fill, anchor=anchor)
+    img.alpha_composite(shadows)
+    img.alpha_composite(mains)
+
+
+def _draw_items_into(base, rects, entries, scale, ui, text_entries, drawn,
+                     texts, slot_px):
     dpi = max(1.0, float(ui or 1.0))
-    rects = slot_rects(dpi)
-    slot_px = rects[0][2]
-    grid_right = max(x + w for x, _y, w, _h in rects)
-    grid_bottom = max(y + h for _x, y, _w, h in rects)
-    W = grid_right + theme.sc(dpi, 20)
-    H = grid_bottom + theme.sc(dpi, 12) + theme.sc(dpi, BTN_H) + theme.sc(dpi, 10)
-
-    bg = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    back_hotbar = theme.texture("inventory_back9.png")
-    back_main = theme.texture("inventory_back.png")
-    if back_hotbar.size != (slot_px, slot_px):
-        back_hotbar = back_hotbar.resize((slot_px, slot_px), Image.NEAREST)
-    if back_main.size != (slot_px, slot_px):
-        back_main = back_main.resize((slot_px, slot_px), Image.NEAREST)
-
-    for idx, (x, y, w, h) in enumerate(rects):
-        tex = back_hotbar if idx < COLS else back_main
-        bg.alpha_composite(tex, (x, y))
-
-    drawn = []
-    for idx, entry in enumerate(list(items or [])[:len(rects)]):
+    stack_px = 14.0 * PT_TO_PX * scale * dpi
+    stack_font = _font(paths.FONT_ITEM_STACK, stack_px)
+    shadow = scale * PT_TO_PX * dpi
+    for idx, entry in enumerate(list(entries or [])[:len(rects)]):
         if not entry:
             continue
-        path, count = entry[0], entry[1]
-        icon = _load_item_icon(path, dpi)
+        path, count = entry[0], int(entry[1])
+        if count <= 0:
+            continue
+        icon = _load_item_icon(path, scale, dpi)
         if icon is None:
             continue
         rx, ry, rw, rh = rects[idx]
-        cx = rx + rw / 2.0
-        cy = ry + rh / 2.0
-        ix = int(round(cx - icon.width / 2.0))
-        iy = int(round(cy - icon.height / 2.0))
-        bg.alpha_composite(icon, (ix, iy))
-        drawn.append({
+        ix = int(round(rx + rw / 2.0 - icon.width / 2.0))
+        iy = int(round(ry + rh / 2.0 - icon.height / 2.0))
+        base.alpha_composite(icon, (ix, iy))
+        info = {
             "index": idx,
             "rect": rects[idx],
             "path": path,
-            "count": int(count),
+            "count": count,
             "icon_size": icon.size,
             "icon_pos": (ix, iy),
-        })
+        }
+        # 原版只在 stack > 1 时画堆叠数字（ItemSlot.cs 3139-3149）
+        if count > 1:
+            sx = rx + 10.0 * scale * dpi
+            sy = ry + 26.0 * scale * dpi
+            text_entries.append((str(count), sx, sy, stack_font,
+                                 (245, 245, 245, 255), "la", shadow))
+            texts.append(str(count))
+        drawn.append(info)
+
+
+def compose_inventory(ui, items=None, coin_items=None, ammo_items=None):
+    """按原版主背包合成底图（不含底部状态条/关闭按钮）。
+
+    items: 主背包 10×5 的物品 `[(贴图路径, 数量), ...]`；数量 <= 0 的槽位留空，
+    数量为 1 不显示堆叠数字（同原版 ItemSlot.Draw）。
+    coin_items / ammo_items: 4 个钱币/弹药槽的 `[(贴图路径, 数量), ...]`。
+    """
+    dpi = max(1.0, float(ui or 1.0))
+    sc = lambda v: theme.sc(dpi, v)
+
+    rects = slot_rects(dpi)
+    coin_rects = coin_slot_rects(dpi)
+    ammo_rects = ammo_slot_rects(dpi)
+    trash = trash_rect(dpi)
+    small_btns = small_button_rects(dpi)
+    W, H = sc(WIN_W), sc(WIN_H)
+    slot_px = rects[0][2]
+    coin_px = coin_rects[0][2]
+
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+
+    # ---- 槽位底图（全部来自原版 PNG，不做程序化绘制） ----
+    back9 = theme.texture("inventory_back9.png")
+    back = theme.texture("inventory_back.png")
+    back7 = theme.texture("inventory_back7.png")
+    if back9.size != (slot_px, slot_px):
+        back9 = back9.resize((slot_px, slot_px), Image.NEAREST)
+    if back.size != (slot_px, slot_px):
+        back = back.resize((slot_px, slot_px), Image.NEAREST)
+    if back7.size != (slot_px, slot_px):
+        back7 = back7.resize((slot_px, slot_px), Image.NEAREST)
+    back_small = back if coin_px == slot_px else back.resize((coin_px, coin_px),
+                                                             Image.NEAREST)
+
+    for idx, (x, y, _w, _h) in enumerate(rects):
+        _paste(img, back9 if idx < COLS else back, x, y)
+    for x, y, _w, _h in coin_rects:
+        _paste(img, back_small, x, y)
+    for x, y, _w, _h in ammo_rects:
+        _paste(img, back_small, x, y)
+    _paste(img, back7, trash[0], trash[1])
+
+    # 垃圾桶图标：Trash.png，0.85 缩放，Color(100,100,100,100) 的 100/255 透明度
+    try:
+        with Image.open(theme_path("trash.png")) as tim:
+            trash_img = tim.convert("RGBA")
+        tsize = max(1, int(round(32 * INVENTORY_SCALE * dpi)))
+        if trash_img.size != (tsize, tsize):
+            trash_img = trash_img.resize((tsize, tsize), Image.NEAREST)
+        alpha = trash_img.getchannel("A").point(lambda a: a * 100 // 255)
+        trash_img.putalpha(alpha)
+        tx = trash[0] + int(round(trash[2] / 2.0 - tsize / 2.0))
+        ty = trash[1] + int(round(trash[3] / 2.0 - tsize / 2.0))
+        _paste(img, trash_img, tx, ty)
+    except Exception:
+        pass
+
+    # 快速堆叠 / 整理背包按钮（ChestStack_0 / Sort_0）
+    for key, name in (("quickstack", "chest_stack.png"),
+                      ("sort", "sort_inventory.png")):
+        sx, sy, sw, sh = small_btns[key]
+        try:
+            btn_img = theme.texture(name)
+            if btn_img.size != (sw, sh):
+                btn_img = btn_img.resize((sw, sh), Image.NEAREST)
+            _paste(img, btn_img, sx, sy)
+        except Exception:
+            pass
+
+    # 图鉴 / 表情按钮（原版 2 帧贴图取第 0 帧，去 2px 边框居中）
+    for key, name, crop_h in (("bestiary", "bestiary_button.png", 28),
+                              ("emotes", "emotes_button.png", 30)):
+        bx, by, bw, bh = small_btns[key]
+        try:
+            tex = theme.texture(name)
+            frame = tex.crop((0, 0, SMALL_BTN, crop_h))
+            tw, th = sc(SMALL_BTN), sc(crop_h)
+            if frame.size != (tw, th):
+                frame = frame.resize((tw, th), Image.NEAREST)
+            _paste(img, frame, bx, by + (bh - th) // 2)
+        except Exception:
+            pass
+
+    # 左侧：快捷栏锁（Lock_1 两帧取第 0 帧）/ 方块替换（BlockReplace_0 三帧取第 0 帧）
+    for name, frames, x, y in (("lock_1.png", 2, LOCK_X, LOCK_Y),
+                               ("block_replace_0.png", 3, BLOCK_REPLACE_X,
+                                BLOCK_REPLACE_Y)):
+        try:
+            tex = theme.texture(name)
+            frame = tex.crop((0, 0, tex.width // frames, tex.height))
+            tw = max(1, int(round(frame.width * SIDE_ICON_SCALE * dpi)))
+            th = max(1, int(round(frame.height * SIDE_ICON_SCALE * dpi)))
+            if frame.size != (tw, th):
+                frame = frame.resize((tw, th), Image.NEAREST)
+            _paste(img, frame, sc(x), sc(y))
+        except Exception:
+            pass
+
+    texts = [TITLE_TEXT, COINS_TEXT, AMMO_TEXT]
+    text_entries = []
+
+    # ---- 标题、钱币/弹药表头：FontAssets.MouseText（官方中文 Droid Sans Fallback 16pt） ----
+    mouse_px = 16.0 * PT_TO_PX * dpi
+    mouse_font = _font(paths.FONT_MOUSE_TEXT, mouse_px)
+    ref_font = _font(paths.FONT_ITEM_STACK, 17.0 * PT_TO_PX * dpi)
+    title_shadow = max(1.0, 1.0 * dpi)
+    text_entries.append((TITLE_TEXT, sc(40), 0, mouse_font,
+                         (245, 245, 245, 255), "la", title_shadow))
+
+    for label, ref, x in ((COINS_TEXT, "Coins", 496),
+                          (AMMO_TEXT, "Ammo", 532)):
+        ref_w = ref_font.getlength(ref)
+        label_w = max(1.0, mouse_font.getlength(label))
+        ratio = ref_w / label_w
+        # 原版 0.75 * ratio；中文全角字形墨迹几乎填满 advance，略收至 0.68
+        # 以保留原版截图里「钱币 / 弹药」两列之间的视觉间隔。
+        scale = 0.68 * ratio
+        hfont = _font(paths.FONT_MOUSE_TEXT, max(1.0, mouse_px * scale))
+        line_h = _line_h(ref_font)
+        hy = sc(84) + (line_h - line_h * ratio) / 2.0
+        text_entries.append((label, sc(x), hy, hfont,
+                             (245, 245, 245, 255), "la",
+                             max(1.0, 1.0 * dpi)))
+
+    # ---- 快捷栏编号 1..0（ItemStack 0.85，位置 +(6,4)*0.85） ----
+    hot_px = 14.0 * PT_TO_PX * INVENTORY_SCALE * dpi
+    hot_font = _font(paths.FONT_ITEM_STACK, hot_px)
+    hot_color = (220, 220, 230, 215)
+    for idx in range(COLS):
+        rx, ry, _rw, _rh = rects[idx]
+        label = "0" if idx == 9 else str(idx + 1)
+        hx = rx + 6.0 * INVENTORY_SCALE * dpi
+        hy = ry + 4.0 * INVENTORY_SCALE * dpi
+        text_entries.append((label, hx, hy, hot_font, hot_color, "la",
+                             INVENTORY_SCALE * PT_TO_PX * dpi))
+        texts.append(label)
+
+    # ---- 物品 + 堆叠数字 ----
+    main_drawn = []
+    _draw_items_into(img, rects, items, INVENTORY_SCALE, dpi,
+                     text_entries, main_drawn, texts, slot_px)
+    coin_drawn = []
+    _draw_items_into(img, coin_rects, coin_items, COIN_SCALE, dpi,
+                     text_entries, coin_drawn, texts, coin_px)
+    ammo_drawn = []
+    _draw_items_into(img, ammo_rects, ammo_items, COIN_SCALE, dpi,
+                     text_entries, ammo_drawn, texts, coin_px)
+
+    _draw_texts(img, text_entries)
 
     return {
-        "image": bg,
+        "image": img,
         "rects": rects,
-        "items": drawn,
+        "coin_rects": coin_rects,
+        "ammo_rects": ammo_rects,
+        "trash_rect": trash,
+        "small_buttons": small_btns,
+        "items": main_drawn,
+        "coin_items": coin_drawn,
+        "ammo_items": ammo_drawn,
+        "texts": texts,
         "W": W,
         "H": H,
-        "grid_right": grid_right,
-        "grid_bottom": grid_bottom,
         "slot_px": slot_px,
+        "coin_px": coin_px,
+        "grid_right": rects[-1][0] + rects[-1][2],
+        "grid_bottom": rects[-1][1] + rects[-1][3],
     }
 
 
-def show_inventory(pet=None, items=None, title="物品栏", stats="", footer="",
-                   *, root=None):
-    """打开原版主背包样式窗口；返回 Toplevel。
+def theme_path(name):
+    import os
+    return os.path.join(paths.UI_DIR, name)
 
-    items: `[(物品贴图路径, 数量), ...]`，按原版 10×5 顺序从 0 号槽开始放。
-    stats: 标题行右侧的状态摘要（饱食/心情/亲密）。
-    footer: 网格下方、关闭按钮左侧的弱化信息（天气/时间）。
-    """
+
+def _draw_footer(img, ui, stats, footer, hover):
+    """在背包下方绘制状态摘要 + 统一 60×28 关闭按钮。"""
+    dpi = max(1.0, float(ui or 1.0))
+    sc = lambda v: theme.sc(dpi, v)
+    W, H = img.size
+    btn_w, btn_h = sc(BTN_W), sc(BTN_H)
+    btn_x = W - sc(20) - btn_w
+    btn_y = H - sc(10) - btn_h
+
+    btn = theme.button_bg(btn_w, btn_h, hover, dpi)
+    _paste(img, btn, btn_x, btn_y)
+
+    info = "  ·  ".join([p for p in (str(stats or ""), str(footer or "")) if p])
+    # Droid Sans Fallback 缺 U+00B7 中点（会变豆腐块），用同字体的「・」代替
+    info = info.replace("·", "・")
+    cjk_font = _font(paths.FONT_MOUSE_TEXT, 14.0 * PT_TO_PX * dpi)
+    latin_font = _font(paths.FONT_ITEM_STACK, 14.0 * PT_TO_PX * dpi)
+    btn_font_px = 13.0 * PT_TO_PX * dpi
+    btn_cjk = _font(paths.FONT_MOUSE_TEXT, btn_font_px)
+    btn_latin = _font(paths.FONT_ITEM_STACK, btn_font_px)
+    shadow = max(1.0, 1.0 * dpi)
+    shadows = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    mains = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    sd, md = ImageDraw.Draw(shadows), ImageDraw.Draw(mains)
+    cy = btn_y + btn_h // 2
+    if info:
+        _draw_mixed_text(sd, md, info, sc(20), cy, cjk_font, latin_font,
+                         (238, 238, 238, 255), "lm", shadow)
+    _draw_mixed_text(sd, md, "关闭", btn_x + btn_w // 2, cy, btn_cjk,
+                     btn_latin, (244, 244, 244, 255), "mm", shadow)
+    img.alpha_composite(shadows)
+    img.alpha_composite(mains)
+    return (btn_x, btn_y, btn_w, btn_h)
+
+
+def show_inventory(pet=None, items=None, coin_items=None, ammo_items=None,
+                   stats="", footer="", *, root=None):
+    """打开原版主背包样式窗口；返回 Toplevel。"""
     if root is None:
         root = getattr(pet, "root", None)
     if root is None:
         root = tk.Tk()
     ui = max(1.0, float(getattr(pet, "ui", 1.0) or 1.0)) if pet is not None else 1.0
-    sc = lambda v: theme.sc(ui, v)
 
-    geom = compose_inventory(ui, items or [])
-    W, H = geom["W"], geom["H"]
-    bg = geom["image"]
+    geom = compose_inventory(ui, items=items, coin_items=coin_items,
+                             ammo_items=ammo_items)
+    base = geom["image"]
+    W, H = base.size
 
-    title_font = tkfont.Font(root=root, family=theme.FONT_FAMILY,
-                             size=-sc(14), weight="bold")
-    stats_font = tkfont.Font(root=root, family=theme.FONT_FAMILY,
-                             size=-sc(13), weight="normal")
-    stack_font = tkfont.Font(root=root, family=theme.FONT_FAMILY,
-                             size=-sc(14), weight="bold")
-    btn_font = tkfont.Font(root=root, family=theme.FONT_FAMILY,
-                           size=-sc(13), weight="normal")
-
-    btn_w, btn_h = sc(BTN_W), sc(BTN_H)
-    btn_x = W - sc(20) - btn_w
-    btn_y = H - sc(10) - btn_h
+    img_normal = base.copy()
+    btn_rect = _draw_footer(img_normal, ui, stats, footer, False)
+    img_hover = base.copy()
+    _draw_footer(img_hover, ui, stats, footer, True)
+    btn_x, btn_y, btn_w, btn_h = btn_rect
 
     x, y = _clamp_center(root, W, H, pet)
 
@@ -179,43 +550,21 @@ def show_inventory(pet=None, items=None, title="物品栏", stats="", footer="",
                        highlightthickness=0, bd=0)
     canvas.pack(fill="both", expand=True)
 
-    state = {"hover": False, "closed": False, "photo": None, "registered": False}
-    api = getattr(pet, "boss_api", None)
-    outline = max(1, sc(1))
+    state = {"hover": False, "closed": False, "photo": None,
+             "registered": False, "normal": img_normal, "hover_img": img_hover}
 
     def redraw():
         if state["closed"]:
             return
+        img = state["hover_img"] if state["hover"] else state["normal"]
+        state["photo"] = theme.photo(win, img)
         try:
             canvas.delete("all")
+            canvas.create_image(0, 0, anchor="nw", image=state["photo"])
         except Exception:
             return
-        img = bg.copy()
-        btn = theme.button_bg(btn_w, btn_h, state["hover"], ui)
-        _paste(img, btn, btn_x, btn_y)
-        state["photo"] = theme.photo(win, img)
-        canvas.create_image(0, 0, anchor="nw", image=state["photo"])
 
-        if title:
-            theme.canvas_text(canvas, sc(40), sc(1), str(title), title_font,
-                              fill="#f4f4f4", anchor="nw", thickness=outline)
-        if stats:
-            theme.canvas_text(canvas, geom["grid_right"], sc(1), str(stats),
-                              stats_font, fill="#f4f4f4", anchor="ne",
-                              thickness=outline)
-        for entry in geom["items"]:
-            rx, ry, _rw, _rh = entry["rect"]
-            sx = rx + sc(8.5)
-            sy = ry + sc(22)
-            theme.canvas_text(canvas, sx, sy, str(entry["count"]), stack_font,
-                              fill="#f4f4f4", anchor="nw", thickness=outline)
-        if footer:
-            theme.canvas_text(canvas, sc(20), btn_y + btn_h // 2, str(footer),
-                              stats_font, fill="#f4f4f4", anchor="w",
-                              thickness=outline)
-        theme.canvas_text(canvas, btn_x + btn_w // 2, btn_y + btn_h // 2,
-                          "关闭", btn_font, fill="#f4f4f4", anchor="center",
-                          thickness=outline)
+    api = getattr(pet, "boss_api", None)
 
     def close(_event=None):
         if state["closed"]:
@@ -257,6 +606,9 @@ def show_inventory(pet=None, items=None, title="物品栏", stats="", footer="",
     win.bind("<Return>", close)
     win.bind("<space>", close)
 
+    win._inventory_texts = list(geom["texts"]) + [str(stats or ""),
+                                                 str(footer or ""), "关闭"]
+
     redraw()
     win.update_idletasks()
     hidden = bool(getattr(api, "hidden", False))
@@ -275,12 +627,3 @@ def show_inventory(pet=None, items=None, title="物品栏", stats="", footer="",
         except Exception:
             pass
     return win
-
-
-def _paste(dst, src, x, y):
-    x, y = int(x), int(y)
-    x0, y0 = max(0, x), max(0, y)
-    x1, y1 = min(dst.width, x + src.width), min(dst.height, y + src.height)
-    if x1 <= x0 or y1 <= y0:
-        return
-    dst.alpha_composite(src.crop((x0 - x, y0 - y, x1 - x, y1 - y)), (x0, y0))

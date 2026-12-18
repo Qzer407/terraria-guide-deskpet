@@ -408,7 +408,6 @@ def show_status(pet):
     else:
         sky = world.weather()
     items = [
-        (paths.COPPER_COIN, int(pet.coins)),
         (paths.APPLE, int(pet.apples)),
         (paths.BASS, int(pet.fish)),
         (paths.WOODEN_CRATE, int(pet.crates)),
@@ -416,11 +415,19 @@ def show_status(pet):
         (paths.COPPER_ORE, int(pet.ores)),
         (paths.TOMBSTONE_ITEM, int(getattr(pet, "tombstones", 0))),
     ]
+    # 原版 Utils.CoinsSplit：铜/银/金/铂金四列（1 金=100 银=10000 铜，1 铂金=100 金）
+    coins = max(0, int(pet.coins))
+    coin_items = [
+        (paths.COPPER_COIN, coins % 100),
+        (paths.SILVER_COIN, (coins // 100) % 100),
+        (paths.GOLD_COIN, (coins // 10000) % 100),
+        (paths.PLATINUM_COIN, coins // 1000000),
+    ]
     stats = (f"饱食 {int(pet.hunger)} · 心情 {int(pet.mood)} · "
              f"亲密 {int(pet.intimacy)}")
     footer = f"现在 {world.phase()} · 天气{sky}"
-    return show_inventory(pet, items=items, title="物品栏",
-                          stats=stats, footer=footer)
+    return show_inventory(pet, items=items, coin_items=coin_items,
+                          ammo_items=[], stats=stats, footer=footer)
 
 
 def _about_icon(path, box=None):
