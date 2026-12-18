@@ -59,6 +59,8 @@ CASES = [
     ("掉落物物理/平台碰撞", "test_loot_physics.py"),
     ("统一 60Hz 模拟时钟", "test_simclock.py"),
     ("怪物图鉴记录", "test_bestiary.py"),
+    ("原版表情菜单与气泡", "test_emotes.py"),
+    ("图鉴原版风格面板", "test_bestiary_ui.py"),
 ]
 
 

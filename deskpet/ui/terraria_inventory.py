@@ -831,14 +831,25 @@ def show_inventory(pet=None, items=None, coin_items=None, ammo_items=None,
                     state["notice"] = ("已存入附近箱子" if n
                                        else "附近没有可存放物品的箱子")
                 elif btn == "bestiary":
-                    book = getattr(pet, "bestiary", None)
-                    if book is None:
-                        state["notice"] = "怪物图鉴：还没有记录"
-                    else:
-                        state["notice"] = ("怪物图鉴（%d 种）：%s" % (
-                            book.discovered(), book.summary()))[:64]
+                    # 原版点击背包图鉴按钮：关闭背包并打开 UIBestiaryTest
+                    state["in_local"] = False
+                    close()
+                    try:
+                        from deskpet.ui import terraria_bestiary
+                        pet.root.after(10, lambda p=pet: terraria_bestiary.show_bestiary(p))
+                    except Exception:
+                        pass
+                    return
                 elif btn == "emotes":
-                    state["notice"] = "表情：桌宠尚未开放"
+                    # 原版点击背包表情按钮：关闭背包并打开 UIEmotesMenu
+                    state["in_local"] = False
+                    close()
+                    try:
+                        from deskpet.ui import terraria_emotes
+                        pet.root.after(10, lambda p=pet: terraria_emotes.show_emotes(p))
+                    except Exception:
+                        pass
+                    return
             finally:
                 state["in_local"] = False
             refresh()

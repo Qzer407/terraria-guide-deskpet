@@ -293,6 +293,83 @@ class LootSystem:
             return out
         return self._default_surfaces_below(cx, from_bottom)
 
+    def _solid_rects_near(self, dot):
+        """原版实心瓦片近似：返回掉落物周围带底边的窗口矩形 (top,left,right,bottom)。
+
+        只有真实窗口（4 元组且 bottom 有限）才有侧壁；旧的 3 元组平台/整条地面线
+        保持「只有顶面」语义，不影响滚出边缘掉落的既有行为。
+        """
+        cx = dot.x + dot.size / 2.0
+        bottom = dot.y + dot.size
+        out = []
+        if callable(self.surface_provider):
+            for s in self._surfaces(cx, bottom):
+                if math.isfinite(s[3]) and s[3] > s[0] + 0.5 and s[2] > s[1] + 0.5:
+                    out.append(s)
+            return out
+        # 真实桌面：在物品四周采样命中的顶层窗口；任务栏/桌面/自身窗口不算障碍
+        pts = (
+            (dot.x - 1.0, dot.y + dot.size * 0.5),
+            (dot.x + dot.size + 1.0, dot.y + dot.size * 0.5),
+            (cx, dot.y + dot.size - 1.0),
+            (cx, dot.y + 1.0),
+        )
+        seen = set()
+        for px, py in pts:
+            try:
+                hwnd = win32.top_window_at(int(px), int(py))
+                if not hwnd:
+                    continue
+                cls = win32.window_class(hwnd)
+                if cls in ("Progman", "WorkerW", "Shell_TrayWnd",
+                           "Shell_SecondaryTrayWnd"):
+                    continue
+                if win32.owns_window(hwnd):
+                    continue
+                rect = win32.window_rect(hwnd)
+            except Exception:
+                continue
+            if not rect:
+                continue
+            left, top, right, bot = (float(rect[0]), float(rect[1]),
+                                     float(rect[2]), float(rect[3]))
+            if right <= left or bot <= top:
+                continue
+            key = (left, top, right, bot)
+            if key in seen:
+                continue
+            if not (left - 0.5 <= px <= right + 0.5 and top - 0.5 <= py <= bot + 0.5):
+                continue
+            seen.add(key)
+            out.append((top, left, right, bot))
+        return out
+
+    def _resolve_side_collision(self, dot, old_x):
+        """水平移动后撞到窗口侧壁：贴边并把 vx 归零（TileCollision 同轴归零）。"""
+        rects = self._solid_rects_near(dot)
+        if not rects:
+            return
+        size = dot.size
+        top_y, bot_y = dot.y, dot.y + size
+        for top, left, right, bottom in rects:
+            # 站在顶面上（或已高于顶面）不算侧壁；只有与窗口竖直范围相交才算
+            if bot_y <= top + 0.5 or top_y >= bottom - 0.5:
+                continue
+            x0, x1 = dot.x, dot.x + size
+            if x1 <= left + 0.01 or x0 >= right - 0.01:
+                continue
+            # 用移动前的水平位置判断从哪一侧撞入
+            old_x1 = old_x + size
+            if old_x1 <= left + 0.5:
+                dot.x = left - size
+            elif old_x >= right - 0.5:
+                dot.x = right
+            elif (x0 + x1) * 0.5 < (left + right) * 0.5:
+                dot.x = left - size
+            else:
+                dot.x = right
+            dot.vx = 0.0
+
     def _resolve_floor(self, dot, cx, bottom):
         """返回 (floor_bottom, platform_rect) ；滚动越过平台边会自动落到下一层。"""
         fn = self.surface_provider
@@ -302,14 +379,16 @@ class LootSystem:
                 return top, dot.platform_rect
             # 滚出平台：从旧平台面往下找最近一层（窗口顶 / 任务栏）
             cands = [s for s in self._surfaces(cx, top + 0.5)
-                     if s[0] > top + 0.5]
+                     if s[0] > top + 0.5
+                     and s[1] - 0.5 <= cx <= s[2] + 0.5]
             if cands:
                 ntop, nl, nr = min(cands, key=lambda s: s[0])[:3]
                 return ntop, (nl, nr, ntop)
             return float(dot.floor_bottom), None
         if callable(fn):
             cands = [s for s in self._surfaces(cx, bottom)
-                     if s[0] >= bottom - 0.5]
+                     if s[0] >= bottom - 0.5
+                     and s[1] - 0.5 <= cx <= s[2] + 0.5]
             if cands:
                 ntop, nl, nr = min(cands, key=lambda s: s[0])[:3]
                 return ntop, (nl, nr, ntop)
@@ -343,8 +422,10 @@ class LootSystem:
             else:
                 floor = float(sy)
             if self.surface_provider is not None:
-                cands = [s for s in self._surfaces(x + size / 2.0, sy)
-                         if s[0] >= sy - 0.5]
+                dcx = x + size / 2.0
+                cands = [s for s in self._surfaces(dcx, sy)
+                         if s[0] >= sy - 0.5
+                         and s[1] - 0.5 <= dcx <= s[2] + 0.5]
                 if cands:
                     ntop, nl, nr = min(cands, key=lambda s: s[0])[:3]
                     floor = ntop
@@ -568,7 +649,7 @@ class LootSystem:
                     dot.vx = 0.0
                 old_x = dot.x
                 dot.x += dot.vx * k
-                # 屏幕左右边界当作实心墙：原版 Collision.TileCollision 撞墙把 velocity.X 归零
+                # 屏幕边界与窗口侧壁（原版实心格；被挡轴速度立即归零）
                 min_x = vl + 2.0
                 max_x = vr - dot.size - 2.0
                 if dot.x < min_x:
@@ -577,6 +658,8 @@ class LootSystem:
                 elif dot.x > max_x:
                     dot.x = max_x
                     dot.vx = 0.0
+                else:
+                    self._resolve_side_collision(dot, old_x)
                 # 找到当前位置脚下的平台面（窗口顶 / 任务栏 / 整条地面线）
                 cx = dot.x + dot.size / 2.0
                 bottom = dot.y + dot.size

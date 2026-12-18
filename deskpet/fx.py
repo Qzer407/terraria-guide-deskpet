@@ -17,6 +17,7 @@ from __future__ import annotations
 from deskpet import timebase
 
 import math
+import os
 import random
 import time
 
@@ -260,8 +261,116 @@ def _sleep_image(width: int) -> Image.Image:
     return im
 
 
+# ---------------- 原版表情气泡（EmoteBubble） ---------------- #
+# 原版 MakeLocalPlayerEmote(emoteId) → NewBubble(..., 360)，即 360 tick = 6 秒；
+# 气泡画在玩家头顶，比例 1 游戏像素 = k 桌面像素。
+# 气泡底框来自 151 个原版界面图标逐像素多数投票还原的「空白原版气泡」
+# （bubble_template.png，32×26）；表情内容用 Wiki 原版 Emote_*.gif 的两个
+# 原版帧，位置与原版截图裁出的 icon 首帧逐像素一致（居中 x, y-2）。
+# 原版 EmoteBubble.Update 每 8 tick 切一帧、lifeTime 360 tick；此处照搬。
+_EMOTE_BUBBLE_LIFE = 360.0 / 60.0
+_EMOTE_FRAME_SEC = 8.0 / 60.0
+_EMOTE_IMG: dict = {}
+
+
+def _emote_frames(eid: int, k: float):
+    """返回该表情按原版气泡框合成后的全部帧（按 k 最近邻放大）。"""
+    key = (int(eid), round(float(k), 3))
+    frames = _EMOTE_IMG.get(key)
+    if frames is not None:
+        return frames
+    base_dir = os.path.join(pet_paths.UI_DIR, "emotes")
+    tpl = Image.open(os.path.join(base_dir, "bubble_template.png")).convert("RGBA")
+    gif = Image.open(os.path.join(base_dir, "%03d.gif" % int(eid)))
+    out = []
+    try:
+        n = max(1, int(getattr(gif, "n_frames", 1)))
+    except Exception:
+        n = 1
+    for i in range(n):
+        try:
+            gif.seek(i)
+        except Exception:
+            pass
+        fr = gif.convert("RGBA")
+        comp = tpl.copy()
+        ox = (tpl.width - fr.width) // 2
+        oy = (tpl.height - fr.height) // 2 - 2
+        if 0 <= ox and 0 <= oy and ox + fr.width <= tpl.width and oy + fr.height <= tpl.height:
+            comp.alpha_composite(fr, (ox, oy))
+        if abs(float(k) - 1.0) > 1e-6:
+            w = max(1, int(round(comp.width * float(k))))
+            h = max(1, int(round(comp.height * float(k))))
+            comp = comp.resize((w, h), Image.NEAREST)
+        out.append(comp)
+    if not out:
+        out = [tpl]
+    _EMOTE_IMG[key] = out
+    return out
+
+
+def clear_emote_bubble(pet):
+    st = getattr(pet, "emote_bubble_state", None)
+    if st is not None:
+        try:
+            pet.canvas.delete(st["item"])
+        except Exception:
+            pass
+        pet.emote_bubble_state = None
+
+
+def emote_bubble(pet, eid: int):
+    """在玩家头顶显示原版表情气泡 6 秒（重复调用会替换上一个）。"""
+    clear_emote_bubble(pet)
+    now = timebase.now()
+    frames = _emote_frames(eid, pet.k)
+    photos = [ImageTk.PhotoImage(pet._to_photo(im)) for im in frames]
+    w, _h = pet._win_size()
+    art = pet.art_size()
+    y = pet._win_size()[1] - art + 3.0 * pet.k
+    item = pet.canvas.create_image(w / 2.0, y, image=photos[0], anchor="s")
+    pet.emote_bubble_state = {
+        "item": item, "photo": photos[0], "photos": photos,
+        "frame_idx": 0, "start": now, "eid": int(eid),
+        "until": now + _EMOTE_BUBBLE_LIFE,
+    }
+    try:
+        pet.canvas.tag_raise(item)
+    except Exception:
+        pass
+    return item
+
+
+def _step_emote_bubble(pet):
+    st = getattr(pet, "emote_bubble_state", None)
+    if st is None:
+        return
+    now = timebase.now()
+    if now >= st["until"]:
+        clear_emote_bubble(pet)
+        return
+    photos = st.get("photos") or [st.get("photo")]
+    if len(photos) > 1:
+        idx = int(max(0.0, now - st.get("start", now)) / _EMOTE_FRAME_SEC) % len(photos)
+        if idx != st.get("frame_idx"):
+            st["frame_idx"] = idx
+            try:
+                pet.canvas.itemconfigure(st["item"], image=photos[idx])
+            except Exception:
+                pass
+    w, _h = pet._win_size()
+    art = pet.art_size()
+    y = pet._win_size()[1] - art + 3.0 * pet.k
+    try:
+        pet.canvas.coords(st["item"], w / 2.0, y)
+        pet.canvas.tag_raise(st["item"])
+    except Exception:
+        pass
+
+
 def step(pet, dt):
     """推进一帧：活着的挪位置、到期的从画布上删掉。"""
+    _step_emote_bubble(pet)
     alive = []
     k = dt * 25.0          # 旧速度是按 40ms 一帧写的
     now = timebase.now()

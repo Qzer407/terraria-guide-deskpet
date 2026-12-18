@@ -56,7 +56,7 @@ def main_():
     _clear(p)
 
     # ---- 3) 水平初速度：落地后按 0.95/tick 摩擦滚动直至 <0.1 停下 ----
-    sysm.surface_provider = None
+    sysm.surface_provider = lambda cx, bottom: []
     d = sysm.drop(250, ground, "coin", vx=1.0, vy=0.0)
     xs = []
     vx_expected = 1.0
@@ -98,6 +98,23 @@ def main_():
     check_true("滚出后水平位置越过窗口右边", d.x + d.size / 2.0 > win_right)
     _clear(p)
 
+    # ---- 4.5) 窗口侧壁碰撞：贴着窗口右侧向左滚/落应被挡在 right 外侧 ----
+    sysm.surface_provider = lambda cx, bottom: [
+        (300.0, 100.0, 400.0, 520.0), (600.0, 0.0, 2000.0, 700.0)]
+    d = sysm.drop(430, 320, "coin", vx=-2.0, vy=0.0)
+    hit_wall = False
+    for _ in range(200):
+        sysm._step_tick()
+        if d.vx == 0.0 and abs(d.x - 400.0) < 0.01:
+            hit_wall = True
+    check_true("侧壁挡住掉落物（左边贴在窗口右侧 x=400）", hit_wall,
+               "x=%.2f vx=%.3f" % (d.x, d.vx))
+    check_true("侧壁不穿入窗口内部", d.x >= 400.0 - 1e-6, "x=%.2f" % d.x)
+    check_true("贴墙后继续落到地面并停稳",
+               abs(d.y + d.size - 600.0) < 1e-6 and d.vy == 0.0,
+               "bottom=%.2f vy=%.2f" % (d.y + d.size, d.vy))
+    _clear(p)
+
     # ---- 5) 重力上限 7 px/tick ----
     sysm.drop(50, 5000, "coin", floor_bottom=9000.0)
     d = sysm.dots[-1]
@@ -117,7 +134,7 @@ def main_():
     check("贴住左边界内侧", d.x, vl + 2.0, 1e-6)
     _clear(p)
 
-    sysm.surface_provider = None
+    sysm.surface_provider = lambda cx, bottom: []
     close(p)
 
 

@@ -108,6 +108,22 @@ class Buffs:
                 out[k] = float(v)
         return out
 
+    def weapon_knockback(self, base, summon: bool = False) -> float:
+        """原版 Player.GetWeaponKnockback(Item sItem, float KnockBack)。
+
+        原版 Player.cs L61625-61629：只有召唤武器（sItem.summon）才把
+        `KnockBack += minionKB`；Well Fed 的 minion_kb = +0.5，非召唤武器
+        不受影响。桌宠没有召唤武器系统，这里提供同口径接口给召唤/小兵类
+        调用方消费，避免 minion_kb 只是死数据。
+        """
+        try:
+            kb = float(base)
+        except (TypeError, ValueError, OverflowError):
+            kb = 0.0
+        if summon and self.has(WELL_FED):
+            kb += float(WELL_FED_STATS["minion_kb"])
+        return kb
+
     def to_state(self) -> dict:
         # JSON 键必须是字符串；读回时 _clean_type 会转回 int
         return {str(k): int(v) for k, v in self.active.items() if v > 0}

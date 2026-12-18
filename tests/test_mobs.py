@@ -129,6 +129,12 @@ def main():
                "偏差 %s" % (", ".join(off) or "无掉落"))
     check_true("新怪收场后会被判为走完", m.gone(timebase.now()))
 
+    # 前面新怪掉的钱可能已经触发了自动寻路（run），后面 w2 是相对此刻的 p.x
+    # 生成、ai 射程用相对 dx 判定；先把寻路停掉，否则人一直往硬币那头跑，
+    # 会把 w2 甩出 400 射程，测试偶发假红（不是向导 AI 不射）。
+    p.loot_sys.target = None
+    p._auto_walk = False
+    p.set_mode("idle")
     # ---------- 4. 走路的怪 ----------
     walker = mobs.MobSpec(
         key="demo_walk",

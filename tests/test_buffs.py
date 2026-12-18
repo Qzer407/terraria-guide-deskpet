@@ -109,6 +109,16 @@ def main():
         check_true("Well Fed 实际提升桌宠移动速度 20%",
                    abs(p._speed() / base_speed - 1.20) < 1e-6,
                    "%.2f -> %.2f" % (base_speed, p._speed()))
+        # 原版 Player.GetWeaponKnockback：只有召唤武器消耗 minionKB +0.5
+        check_true("Well Fed minion_kb 由召唤武器击退接口消费 +0.5",
+                   abs(p.buffs.weapon_knockback(3.0, summon=True) - 3.5) < 1e-9
+                   and abs(p.buffs.weapon_knockback(3.0, summon=False) - 3.0) < 1e-9,
+                   "summon=%.2f normal=%.2f" % (
+                       p.buffs.weapon_knockback(3.0, summon=True),
+                       p.buffs.weapon_knockback(3.0, summon=False)))
+        p.buffs.remove(26)
+        check_true("无 Well Fed 时召唤击退不虚加",
+                   abs(p.buffs.weapon_knockback(3.0, summon=True) - 3.0) < 1e-9)
     finally:
         try:
             sfx._backend = old_backend

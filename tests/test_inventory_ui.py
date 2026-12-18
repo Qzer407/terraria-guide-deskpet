@@ -146,11 +146,11 @@ def main():
                    and p.inventory.main[12] is None
                    and st["notice"] == "已整理", str(p.inventory.main[:12]))
 
-        # 图鉴 / 表情按钮可点（桌宠未开放，给提示）
-        ex, ey = center(btns["emotes"])
-        click_xy(ex, ey)
-        check_true("表情按钮点击给出未开放提示",
-                   "表情" in st["notice"], st["notice"])
+        # 表情/图鉴按钮点击会关闭背包并打开原版面板（详见 test_emotes / test_bestiary_ui）；
+        # 这里只确认两个按钮仍在原版坐标且尺寸 30×30
+        check_true("表情/图鉴按钮保留原版 30×30 坐标",
+                   btns["emotes"][2:] == (30, 30)
+                   and btns["bestiary"][2:] == (30, 30))
 
         # 关闭清空垃圾桶并存档
         p.inventory.move_to_trash(("main", 0))  # 把苹果扔进垃圾桶
