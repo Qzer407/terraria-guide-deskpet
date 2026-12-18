@@ -400,18 +400,43 @@ def toggle_autostart(pet):
 # --------------------------------------------------------------------------- #
 # 对话框
 # --------------------------------------------------------------------------- #
+def _status_icon(path, ui, max_h=28):
+    """状态面板物品图标：保留原版像素比例，只把超过 max_h 的大图缩到统一行高。"""
+    try:
+        img = _about_icon(path)
+        if img is None:
+            return None
+        limit = max(1, int(round(max_h * max(1.0, float(ui or 1.0)))))
+        if img.height > limit:
+            w = max(1, int(round(img.width * limit / float(img.height))))
+            img = img.resize((w, limit), Image.NEAREST)
+        return img
+    except Exception:
+        return None
+
+
 def show_status(pet):
     left = pet.rain_left() if hasattr(pet, "rain_left") else 0.0
     if left > 0:
         sky = "下雨（手动，还剩 %d 秒）" % int(round(left))
     else:
         sky = world.weather()
+    ui = max(1.0, float(getattr(pet, "ui", 1.0) or 1.0))
+    chips = [
+        [(_status_icon(paths.COPPER_COIN, ui), str(int(pet.coins))),
+         (_status_icon(paths.APPLE, ui), str(int(pet.apples))),
+         (_status_icon(paths.BASS, ui), str(int(pet.fish))),
+         (_status_icon(paths.WOODEN_CRATE, ui), str(int(pet.crates)))],
+        [(_status_icon(paths.STONE_BLOCK, ui), str(int(pet.stones))),
+         (_status_icon(paths.COPPER_ORE, ui), str(int(pet.ores))),
+         (_status_icon(paths.TOMBSTONE_ITEM, ui),
+          str(int(getattr(pet, "tombstones", 0))))],
+    ]
     return show_dialog(
         pet, "状态",
-        f"饱食 {int(pet.hunger)} · 心情 {int(pet.mood)} · 亲密 {pet.intimacy}\n"
-        f"金币 {pet.coins} 枚 · 苹果 {pet.apples} 个 · 鱼 {pet.fish} 条\n"
-        f"石块 {pet.stones} 块 · 铜矿 {pet.ores} 块 · 墓碑 {int(getattr(pet, 'tombstones', 0))} 块 · 木匣 {pet.crates} 个\n"
-        f"现在 {world.phase()} · 天气{sky}")
+        f"饱食 {int(pet.hunger)} · 心情 {int(pet.mood)} · 亲密 {int(pet.intimacy)}",
+        chips=chips,
+        footer=f"现在 {world.phase()} · 天气{sky}")
 
 
 def _about_icon(path, box=None):

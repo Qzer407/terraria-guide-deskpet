@@ -168,6 +168,12 @@ def main():
         check_true("随机生成面板是原版风格自绘面板",
                    isinstance(sp, widgets.SpawnPanel)
                    and (sp.W, sp.H) == (236, 214))
+        sp_bottom = [r for r in sp._rects if r[4][0] == "btn"]
+        check_true("随机生成面板底部按钮统一 60×28",
+                   len(sp_bottom) == 3 and
+                   all(r[2] - r[0] == 60 and r[3] - r[1] == 28
+                       for r in sp_bottom),
+                   str([(r[4], r[2]-r[0], r[3]-r[1]) for r in sp_bottom]))
         spawn_base = theme.make_panel(236, 214).tobytes()
         sp_fills0 = {sp._canvas.itemcget(i, "text"):
                      sp._canvas.itemcget(i, "fill")
@@ -204,6 +210,12 @@ def main():
         check_true("自定义大小面板是原版风格自绘面板",
                    isinstance(scp, widgets.ScalePanel)
                    and (scp.W, scp.H) == (216, 126))
+        sc_close = [r for r in scp._rects if r[4] == ("close",)]
+        check_true("自定义大小面板关闭按钮统一 60×28",
+                   len(sc_close) == 1 and
+                   sc_close[0][2] - sc_close[0][0] == 60 and
+                   sc_close[0][3] - sc_close[0][1] == 28,
+                   str(sc_close))
 
         class _K:
             def __init__(self, keysym, char=""):
@@ -245,6 +257,12 @@ def main():
         check_true("老板键面板是原版风格自绘面板",
                    isinstance(hk, widgets.HotkeyPanel)
                    and (hk.W, hk.H) == (284, 148))
+        hk_bottom = hk._rects
+        check_true("老板键面板底部按钮统一 60×28",
+                   len(hk_bottom) == 3 and
+                   all(r[2] - r[0] == 60 and r[3] - r[1] == 28
+                       for r in hk_bottom),
+                   str([(r[4], r[2]-r[0], r[3]-r[1]) for r in hk_bottom]))
         p._close_hotkey_panel()
 
         # 弹窗
@@ -255,6 +273,22 @@ def main():
                  if d._canvas.type(i) == "text"] if hasattr(d, "_canvas") else []
         check_true("状态弹窗返回原版风格窗口",
                    d is not None and bool(d.winfo_exists()))
+        st_texts = []
+        if d is not None and d.winfo_exists():
+            scv = d.winfo_children()[0]
+            st_texts = [scv.itemcget(i, "text") for i in scv.find_all()
+                        if scv.type(i) == "text"]
+        check_true("状态弹窗用物品图标代替物品名称文字",
+                   bool(st_texts) and
+                   not any(w in " ".join(st_texts)
+                           for w in ("金币", "苹果", "鱼", "石块", "铜矿",
+                                     "墓碑", "木匣", "枚", "个", "条", "块"))
+                   and all(actions._status_icon(path, 1.0) is not None
+                           for path in (
+                               paths.COPPER_COIN, paths.APPLE, paths.BASS,
+                               paths.WOODEN_CRATE, paths.STONE_BLOCK,
+                               paths.COPPER_ORE, paths.TOMBSTONE_ITEM)),
+                   str(st_texts))
         has_esc = bool(d is not None and d.bind("<Escape>"))
         if d is not None:
             d.destroy()

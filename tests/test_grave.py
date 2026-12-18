@@ -236,7 +236,8 @@ def main():
                % (_x, _y, _ty, _ty + p.grave.h, _vb))
     check_true("怪停手、朝最近一边离场", mob is not None and mob.leaving,
                "leaving=%s" % (getattr(mob, "leaving", None),))
-    check("复活等待 30 秒", 30.0, og.GUIDE_REVIVE_SECONDS, 0.01, "s")
+    check("复活等待 10 秒（原版经典 GetRespawnTime 600 tick）", 10.0,
+          og.GUIDE_REVIVE_SECONDS, 0.01, "s")
 
     check_true("死后射箭 AI 停手", not p.battle.ai.can_act,
                "can_act=%s mode=%s" % (p.battle.ai.can_act, p.mode))

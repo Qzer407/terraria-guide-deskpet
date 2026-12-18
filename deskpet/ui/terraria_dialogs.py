@@ -90,11 +90,14 @@ def _icon_image(obj, ui):
 
 def show_dialog(pet=None, title: str = "", text: str = "", *,
                 warn: bool = False, modal: bool = False, root=None,
-                icon_name: str = "chat.png", items=None, footer: str = ""):
+                icon_name: str = "chat.png", items=None, footer: str = "",
+                chips=None):
     """打开泰拉瑞亚原版风格信息弹窗；返回 Toplevel。
 
     items: 可选的原版素材图标行 `[{"icons": [贴图名或 PIL 图], "text": "..."}]`，
     图标与文字并排，正文自动按剩余宽度折行；footer 为底部弱化文字。
+    chips: 可选的图标+短文本流式行 `[[(图标, "12"), ...], ...]`，用于状态面板的
+    物品图标计数（图标代替物品名称文字）。
     """
     if root is None:
         root = getattr(pet, "root", None)
@@ -150,21 +153,66 @@ def show_dialog(pet=None, title: str = "", text: str = "", *,
         })
     footer_lines = _wrap_lines(footer, body_font, max_text_w) if footer else []
 
+    # ---- 图标+数字流式行（状态面板物品计数） ----
+    chip_gap = sc(14)
+    chip_icon_text_gap = sc(4)
+    chip_row_gap = sc(6)
+    chip_rows = []
+    for row in (chips or []):
+        built = []
+        for pair in row:
+            if not pair or len(pair) < 2:
+                continue
+            ic = _icon_image(pair[0], ui)
+            if ic is None:
+                continue
+            label = str(pair[1])
+            built.append((ic, label, body_font.measure(label)))
+        if built:
+            chip_rows.append(built)
+    chip_row_widths = [
+        sum(ic.width + chip_icon_text_gap + tw for ic, _t, tw in row)
+        + chip_gap * (len(row) - 1)
+        for row in chip_rows]
+    chip_row_heights = [
+        max([line_h] + [ic.height for ic, _t, _w in row])
+        for row in chip_rows]
+
     body_w = max([body_font.measure(ln) for ln in lines]
                  + [icon_w + gap_x + r["text_w"] for r in item_rows]
+                 + chip_row_widths
                  + [body_font.measure(ln) for ln in footer_lines]
                  + [sc(180)])
     W = max(sc(270), pad * 2 + body_w + sc(8))
     plain_h = len(lines) * line_h
+    chips_h = (sum(chip_row_heights)
+               + chip_row_gap * max(0, len(chip_rows) - 1))
     items_h = sum(r["h"] for r in item_rows) + item_gap * max(0, len(item_rows) - 1)
-    gap_after_plain = sc(10) if lines and item_rows else 0
+    gap_after_plain = sc(10) if lines and (item_rows or chip_rows) else 0
+    gap_chips_items = sc(10) if chip_rows and item_rows else 0
     footer_h = (sc(12) + len(footer_lines) * line_h) if footer_lines else 0
-    H = (header_h + sc(12) + plain_h + gap_after_plain + items_h + footer_h
+    H = (header_h + sc(12) + plain_h + gap_after_plain + chips_h
+         + gap_chips_items + items_h + footer_h
          + sc(14) + btn_h + sc(12))
     x, y = _clamp_center(root, W, H, pet)
 
     body_top = header_h + sc(12)
     ty = body_top + plain_h + gap_after_plain
+    chip_positions = []
+    cur = ty
+    for ri, row in enumerate(chip_rows):
+        row_h = chip_row_heights[ri]
+        cx = pad
+        row_pos = []
+        for ic, label, tw in row:
+            iy = cur + (row_h - ic.height) // 2
+            tx = cx + ic.width + chip_icon_text_gap
+            row_pos.append((ic, cx, iy, label, tx, cur + row_h // 2))
+            cx += ic.width + chip_icon_text_gap + tw + chip_gap
+        chip_positions.append(row_pos)
+        cur += row_h + (chip_row_gap if ri < len(chip_rows) - 1 else 0)
+    if chip_rows:
+        ty = cur + gap_chips_items
     item_positions = []
     for row in item_rows:
         row_top = ty
@@ -223,6 +271,9 @@ def show_dialog(pet=None, title: str = "", text: str = "", *,
         _paste(bg, sep, pad, header_h - sep.height // 2)
         btn_bg = theme.button_bg(btn_w, btn_h, state["hover"], ui)
         _paste(bg, btn_bg, btn_x, btn_y)
+        for row_positions in chip_positions:
+            for ic, ix, iy, _label, _tx, _tcy in row_positions:
+                _paste(bg, ic, ix, iy)
         for _row, _row_top, icon_positions in item_positions:
             for ic, px, py in icon_positions:
                 _paste(bg, ic, px, py)
@@ -240,6 +291,12 @@ def show_dialog(pet=None, title: str = "", text: str = "", *,
                                   fill="#f4f4f4", anchor="w",
                                   thickness=max(1, sc(1)))
             ty_text += line_h
+        for row_positions in chip_positions:
+            for _ic, _ix, _iy, label, tx, tcy in row_positions:
+                if label:
+                    theme.canvas_text(canvas, tx, tcy, label, body_font,
+                                      fill="#f4f4f4", anchor="w",
+                                      thickness=max(1, sc(1)))
         for row, row_top, _icon_positions in item_positions:
             row_lines = row["lines"]
             text_top = row_top + max(

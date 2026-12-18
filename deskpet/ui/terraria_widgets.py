@@ -24,6 +24,12 @@ def _paste(dst, src, x, y):
     dst.alpha_composite(src.crop((x0 - x, y0 - y, x1 - x, y1 - y)), (x0, y0))
 
 
+# 三个小面板底部按钮统一尺寸（以老板键面板底部按钮为准）。
+PANEL_BTN_W = 60
+PANEL_BTN_H = 28
+PANEL_BTN_FONT = 13
+
+
 class _TerrariaPanel(tk.Toplevel):
     """无边框透明角 Toplevel + Canvas 的公共底座。"""
 
@@ -165,9 +171,9 @@ class SpawnPanel(_TerrariaPanel):
             y = sc(44) + i * sc(30)
             self._add_rect(sc(4), y, self.W - 2 * sc(4), sc(30), ("row", kind))
         top = sc(177)
-        for kind, x, w in (("all_on", 12, 62), ("all_off", 80, 74),
-                           ("close", 162, 62)):
-            self._add_rect(sc(x), top, sc(w), sc(28), ("btn", kind))
+        for kind, x in (("all_on", 12), ("all_off", 88), ("close", 164)):
+            self._add_rect(sc(x), top, sc(PANEL_BTN_W), sc(PANEL_BTN_H),
+                           ("btn", kind))
 
     def _proxy_toggle(self, kind):
         self.pet.toggle_spawn(kind)
@@ -223,9 +229,8 @@ class SpawnPanel(_TerrariaPanel):
 
         _paste(bg, sep, sc(10), sc(168) - sep.height // 2)
         top = sc(177)
-        for kind, x, w in (("all_on", 12, 62), ("all_off", 80, 74),
-                           ("close", 162, 62)):
-            bimg = theme.button_bg(sc(w), sc(28),
+        for kind, x in (("all_on", 12), ("all_off", 88), ("close", 164)):
+            bimg = theme.button_bg(sc(PANEL_BTN_W), sc(PANEL_BTN_H),
                                    self._hover == ("btn", kind), ui)
             _paste(bg, bimg, sc(x), top)
 
@@ -234,7 +239,7 @@ class SpawnPanel(_TerrariaPanel):
 
         title_font = self._font(15, True)
         row_font = self._font(14)
-        btn_font = self._font(13)
+        btn_font = self._font(PANEL_BTN_FONT, True)
         theme.canvas_text(canvas, sc(14), sc(19), "随机生成", title_font,
                           fill="#f4f4f4", anchor="w", thickness=max(1, sc(1)))
         for i, (kind, label) in enumerate(self.pet.SPAWN_KINDS):
@@ -246,9 +251,9 @@ class SpawnPanel(_TerrariaPanel):
             theme.canvas_text(canvas, sc(12), y, label, row_font,
                               fill=fill, anchor="w",
                               thickness=max(1, sc(1)))
-        for text, x, w in (("全选", 12, 62), ("全不选", 80, 74),
-                           ("关闭", 162, 62)):
-            theme.canvas_text(canvas, sc(x + w / 2.0), top + sc(14), text,
+        for text, x in (("全选", 12), ("全不选", 88), ("关闭", 164)):
+            theme.canvas_text(canvas, sc(x + PANEL_BTN_W / 2.0),
+                              top + sc(PANEL_BTN_H / 2.0), text,
                               btn_font, fill="#f4f4f4", anchor="center",
                               thickness=max(1, sc(1)))
 
@@ -261,17 +266,17 @@ class ScalePanel(_TerrariaPanel):
     LOGICAL_H = 126
 
     # 紧凑排版：标题 / 分隔线 32 / 中间一行（± 32×36 + 读数框 112×36）
-    # / 分隔线 84 / 关闭 64×24。读数框里只显示系数数值本身。
+    # / 分隔线 84 / 关闭 60×28（与老板键面板底部按钮统一）。读数框里只显示系数数值本身。
     ROW_Y = 40
     ROW_H = 36
     BTN_W = 32
     BOX_X = 52
     BOX_W = 112
     PLUS_X = 172
-    CLOSE_X = 140
+    CLOSE_X = (LOGICAL_W - PANEL_BTN_W) // 2
     CLOSE_Y = 90
-    CLOSE_W = 64
-    CLOSE_H = 24
+    CLOSE_W = PANEL_BTN_W
+    CLOSE_H = PANEL_BTN_H
     SEP2_Y = 84
 
     def __init__(self, pet, x, y, step: float, lo: float, hi: float):
@@ -453,7 +458,7 @@ class ScalePanel(_TerrariaPanel):
         title_font = self._font(15, True)
         val_font = self._font(16, True)
         btn_font = self._font(16, True)
-        close_font = self._font(12)
+        close_font = self._font(PANEL_BTN_FONT, True)
         theme.canvas_text(canvas, sc(14), sc(18), "自定义大小", title_font,
                           fill="#f4f4f4", anchor="w", thickness=max(1, sc(1)))
         if self._editing:
@@ -517,14 +522,10 @@ class HotkeyPanel(_TerrariaPanel):
 
     def _build_rects(self):
         sc = self.sc
-        self._rects = [
-            (sc(12), sc(self.BTN_Y), sc(12 + 62), sc(self.BTN_Y + 28),
-             ("edit",)),
-            (sc(146), sc(self.BTN_Y), sc(146 + 60), sc(self.BTN_Y + 28),
-             ("save",)),
-            (sc(212), sc(self.BTN_Y), sc(212 + 60), sc(self.BTN_Y + 28),
-             ("cancel",)),
-        ]
+        self._rects = []
+        for kind, x in (("edit", 12), ("save", 112), ("cancel", 212)):
+            self._add_rect(sc(x), sc(self.BTN_Y), sc(PANEL_BTN_W),
+                           sc(PANEL_BTN_H), (kind,))
 
     def start_record(self):
         self.pet._hk_recording = True
@@ -593,9 +594,8 @@ class HotkeyPanel(_TerrariaPanel):
                                    s=ui)
         _paste(bg, frame, sc(14), sc(self.BOX_Y))
         _paste(bg, sep, sc(10), sc(self.SEP2_Y) - sep.height // 2)
-        for kind, x, w in (("edit", 12, 62), ("save", 146, 60),
-                           ("cancel", 212, 60)):
-            bimg = theme.button_bg(sc(w), sc(28),
+        for kind, x in (("edit", 12), ("save", 112), ("cancel", 212)):
+            bimg = theme.button_bg(sc(PANEL_BTN_W), sc(PANEL_BTN_H),
                                    self._hover == (kind,), ui)
             _paste(bg, bimg, sc(x), sc(self.BTN_Y))
 
@@ -605,7 +605,7 @@ class HotkeyPanel(_TerrariaPanel):
         title_font = self._font(15, True)
         key_font = self._font(14, True)
         hint_font = self._font(9)
-        btn_font = self._font(13)
+        btn_font = self._font(PANEL_BTN_FONT, True)
         theme.canvas_text(canvas, sc(14), sc(17), "老板键（一键隐藏 / 显示）",
                           title_font, fill="#f4f4f4", anchor="w",
                           thickness=max(1, sc(1)))
@@ -619,8 +619,8 @@ class HotkeyPanel(_TerrariaPanel):
             theme.canvas_text(canvas, W // 2, sc(self.BOX_Y + 32), hint_text,
                               hint_font, fill="#b8c0d6", anchor="center",
                               thickness=max(1, sc(1)))
-        for text, x, w in (("修改", 12, 62), ("保存", 146, 60),
-                           ("取消", 212, 60)):
-            theme.canvas_text(canvas, sc(x + w / 2.0), sc(self.BTN_Y + 14), text,
+        for text, x in (("修改", 12), ("保存", 112), ("取消", 212)):
+            theme.canvas_text(canvas, sc(x + PANEL_BTN_W / 2.0),
+                              sc(self.BTN_Y + PANEL_BTN_H / 2.0), text,
                               btn_font, fill="#f4f4f4", anchor="center",
                               thickness=max(1, sc(1)))

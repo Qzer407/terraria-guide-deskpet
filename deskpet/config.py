@@ -229,9 +229,9 @@ ARROW_DMG = BOW_DMG + ARROW_AMMO_DMG
 CRIT_CHANCE = 0.04
 CRIT_MULT = 2.0
 
-# 向导死亡后隔多久复活（秒）。原版城镇 NPC 重生需有合适空房、且向导要白天（非死亡当天早晨），
-# 是条件触发、无固定秒数；旧指南称约 2 分钟。桌宠无房屋/昼夜条件，取 30 秒计时简化。
-GUIDE_REVIVE_SECONDS = 30.0
+# 玩家死亡后隔多久复活（秒）。原版 Player.GetRespawnTime：经典单人不打 Boss 600 tick
+# / 60 = 10 秒（专家 ×1.5 = 900 tick，多人 Boss 附近 +600 tick）；桌宠为经典模式取 10 秒。
+GUIDE_REVIVE_SECONDS = 10.0
 # 复活后的重生无敌帧：原版非 PvP 3 秒（180 tick），PvP 5 秒（300 tick）；桌宠为 PvE 取 3 秒。
 # 来源：ronlab《Invincibility frame》重生档、teemo 系统拆解表 Respawn 180/300 tick。
 REVIVE_INVULN = 3.0
