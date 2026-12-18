@@ -17,6 +17,7 @@ import math
 
 from PIL import Image, ImageDraw
 
+import deskpet.appearances as appearances
 import deskpet.character as character
 import deskpet.paths as paths
 import deskpet.player_rig as player_rig
@@ -124,10 +125,24 @@ def all_forms() -> list:
 
 
 def form_ok(key: str) -> bool:
-    return key in FORMS or key in skin_forms()
+    return (key in FORMS or key in skin_forms()
+            or appearances.has_form(key))
 
 
 def sheet(form: str = "ash") -> Image.Image:
+    if appearances.is_form(form):
+        # 「我的外观」档案：和文件夹分层皮肤共用原版 26 帧预合成表
+        prof = appearances.character_for_form(form)
+        if prof is not None and player_rig.custom_available():
+            if form not in _SHEETS:
+                out = Image.new("RGBA", (FW, FH * N_FRAMES), (0, 0, 0, 0))
+                for i in range(N_FRAMES):
+                    im = player_rig.character_frame(prof, i, eye_frame=0)
+                    if im is not None:
+                        out.alpha_composite(im, (0, i * FH))
+                _SHEETS[form] = out
+            return _SHEETS[form]
+        form = "ash"
     if form not in FORMS:
         # 原版玩家分层档案的文件夹皮肤：按 26 帧预合成一张兼容旧接口的帧表
         prof = skins.profile(form)
@@ -154,7 +169,9 @@ def sheet(form: str = "ash") -> Image.Image:
 
 
 def _appearance_for(form: str = "ash"):
-    """当前皮肤对应的原版玩家档案：玩家皮肤取面板角色，文件夹分层皮肤取 skin.json。"""
+    """当前皮肤对应的原版玩家档案：自定义外观档案 / 玩家皮肤 / 文件夹分层皮肤。"""
+    if appearances.is_form(form):
+        return appearances.character_for_form(form)
     if form == "ash":
         return character.current()
     if form in FORMS:
@@ -163,10 +180,13 @@ def _appearance_for(form: str = "ash"):
 
 
 def _custom_active(form: str = "ash") -> bool:
-    # 「玩家」皮肤：面板创建过自定义外观才启用；霜色/赤岩是独立旧配色。
+    # 「我的外观」char:<id>：注册表里有档案就启用原版玩家分层。
+    # 「玩家」皮肤：旧低层入口/兼容逻辑用 current().custom；霜色/赤岩是独立旧配色。
     # 文件夹皮肤：skin.json 带 character 档案则走同一套原版玩家分层。
     if not player_rig.custom_available():
         return False
+    if appearances.is_form(form):
+        return appearances.character_for_form(form) is not None
     if form == "ash":
         return bool(getattr(character.current(), "custom", False))
     if form in FORMS:
@@ -193,6 +213,8 @@ def invalidate_appearance() -> None:
     _SLEEP_FRAMES.clear()
     _HANDS.clear()
     _MOUTHS.clear()
+    for k in [k for k in _SHEETS if appearances.is_form(k)]:
+        _SHEETS.pop(k, None)
 
 
 def invalidate_skins() -> None:

@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-from harness import check_true as check, finish, pet
+from harness import check_true as check, close, finish, pet
 
 from PIL import Image
 import deskpet.art as art
@@ -97,17 +97,23 @@ def main():
         im = art.render("ash", 22, size=120, flip=flip, axe=True)
         check("斧 22 渲染非空 flip=%s" % flip, im.getbbox() is not None, str(im.size))
 
-    # ---- 菜单文案：一级「皮肤」，玩家/霜色/赤岩在皮肤子菜单 ----
+    # ---- 菜单文案：一级「皮肤」；子菜单：玩家/霜色/赤岩 → 我的外观 → 分隔线 → 创建外观… ----
     p = pet()
-    labels = []
-    for i in range(p.menu.index("end") + 1):
-        try:
-            labels.append(p.menu.entrycget(i, "label"))
-        except Exception:
-            pass
+    labels = [e["label"] for e in p.menu.entries]
     check("一级菜单是「皮肤」", "皮肤" in labels and "配色" not in labels, str(labels[:6]))
     forms = [label for _key, label in art.all_forms() if not _key.startswith("skin:")]
     check("皮肤里有玩家/霜色/赤岩", forms == ["玩家", "霜色", "赤岩"], str(forms))
+    skin_entry = next((e for e in p.menu.entries if e["label"] == "皮肤"), None)
+    skin_menu = skin_entry.get("menu") if skin_entry else None
+    skin_items = [(e["type"], e["label"]) for e in skin_menu.entries] if skin_menu else []
+    check("皮肤子菜单：内置三款 + 我的外观",
+          skin_items[:4] == [("radiobutton", "玩家"), ("radiobutton", "霜色"),
+                             ("radiobutton", "赤岩"), ("command", "我的外观")],
+          str(skin_items[:4]))
+    check("我的外观后是分隔线与创建外观…",
+          skin_items[4:] == [("separator", ""), ("command", "创建外观…")]
+          and len(skin_items) == 6, str(skin_items[4:]))
+    close(p)
 
     finish()
 

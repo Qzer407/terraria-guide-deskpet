@@ -16,7 +16,9 @@ import time
 
 from PIL import Image, ImageTk
 
+import deskpet.appearances as appearances
 import deskpet.art as pet_art
+import deskpet.character as character
 import deskpet.paths as paths
 import deskpet.world as world
 from deskpet import scaling, store
@@ -200,25 +202,81 @@ def wake(pet, reason=""):
 
 
 def switch_form(pet, key: str, announce: bool = True):
-    """换皮肤：玩家/霜色/赤岩三款内置皮肤 + assets/skins 下的自定义皮肤。
+    """换皮肤/外观：内置三款、我的外观 `char:<id>`、兼容旧文件夹皮肤 `skin:*`。
 
-    保存过的角色外观（发型/肤色/衣服/体型/名字）不随皮肤切换被清掉；旧做法在选
-    内置皮肤时重置 Character，会把面板里创建好的玩家外观覆盖成默认预设。
+    内置皮肤各自用独立默认预设，不会覆盖已保存的外观档案；外观档案保存在
+    AppearanceStore 里，切换只改激活项、最近游玩时间并同步渲染层 registry。
     """
     if key == pet.form or not pet_art.form_ok(key):
         return
-    pet.form = key
-    pet.form_var.set(key)
-    # 外观缓存随皮肤切换失效；内置皮肤下是否套自定义外观由 art._custom_active 判断。
-    pet_art.invalidate_appearance()
-    pet.clips.clear()
-    pet.sprite_item and pet.canvas.delete(pet.sprite_item)
-    pet.sprite_item = None
-    pet.state["form"] = key
+    store_app = getattr(pet, "appearances", None)
+    if appearances.is_form(key):
+        if store_app is None:
+            return
+        pid = appearances.id_from_form(key)
+        prof = store_app.get(pid) if pid is not None else None
+        if prof is None:
+            return
+        flush = getattr(pet, "_flush_appearance_playtime", None)
+        if callable(flush):
+            flush()
+        store_app.active_id = pid
+        store_app.touch_play(pid)
+        store_app.sync_registry()
+        ch = prof["character"].copy().sanitize()
+        ch.custom = True
+        if hasattr(pet, "_set_form_state"):
+            pet._set_form_state(key, ch, custom=True)
+        else:
+            pet.character = ch
+            character.set_current(ch)
+            pet.form = key
+            if hasattr(pet, "form_var"):
+                pet.form_var.set(key)
+            pet.state["form"] = key
+            pet_art.invalidate_appearance()
+            pet.clips.clear()
+            if getattr(pet, "sprite_item", None) is not None:
+                pet.canvas.delete(pet.sprite_item)
+                pet.sprite_item = None
+        if hasattr(pet, "_appearance_t0"):
+            pet._appearance_t0 = timebase.now()
+    else:
+        flush = getattr(pet, "_flush_appearance_playtime", None)
+        if callable(flush):
+            flush()
+        if store_app is not None:
+            store_app.active_id = None
+        ch = character.Character.default(
+            key if key in pet_art.FORMS else "ash", custom=False).sanitize()
+        if hasattr(pet, "_set_form_state"):
+            pet._set_form_state(key, ch, custom=False)
+        else:
+            pet.character = ch
+            character.set_current(ch)
+            pet.form = key
+            if hasattr(pet, "form_var"):
+                pet.form_var.set(key)
+            pet.state["form"] = key
+            pet_art.invalidate_appearance()
+            pet.clips.clear()
+            if getattr(pet, "sprite_item", None) is not None:
+                pet.canvas.delete(pet.sprite_item)
+                pet.sprite_item = None
+        if hasattr(pet, "_appearance_t0"):
+            pet._appearance_t0 = timebase.now()
     # 换色特效：一圈光点 + 短暂抖动
-    pet.set_mode("transform", 0.75)
-    pet.spawn_sparks(10)
-    pet._prebake()
+    if hasattr(pet, "_form_effects"):
+        pet._form_effects()
+    else:
+        pet.set_mode("transform", 0.75)
+        pet.spawn_sparks(10)
+        pet._prebake()
+    try:
+        store.save(pet)
+    except Exception:
+        pass
+    return True
 
 
 # --------------------------------------------------------------------------- #

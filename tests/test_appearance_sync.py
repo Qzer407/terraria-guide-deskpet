@@ -32,8 +32,9 @@ def main():
         check("原版眼皮层可加载", lid is not None and lid.getbbox() is not None,
               str(lid.getbbox() if lid else None))
 
-        # 切内置皮肤不应把面板创建好的角色外观重置掉
-        p = pet()
+        # 保存角色创建独立外观档案；切内置皮肤不丢档案，切回可恢复
+        p = pet(hidden=True)
+        p.boss_api.set_hidden(True)
         try:
             draft = character.Character.default("ash", custom=True)
             draft.hair = 12
@@ -41,24 +42,41 @@ def main():
             draft.name = "测试玩家"
             p.apply_character(draft)
             pump(p, 0.2)
-            check("保存角色后回到玩家形态", p.form == "ash", p.form)
+            pid = p.appearances.active_id
+            check("保存角色后进入我的外观档案", bool(pid) and p.form == f"char:{pid}",
+                  f"{pid} {p.form}")
+            check("我的外观档案登记进渲染注册表",
+                  art.form_ok(p.form) and art._custom_active(p.form) is True,
+                  p.form)
+            prof_before = p.appearances.get(pid)
+            check("档案保存发型/体型/名字",
+                  prof_before["character"].hair == 12
+                  and prof_before["character"].skin_variant == 4
+                  and prof_before["character"].name == "测试玩家",
+                  str(prof_before["character"].to_dict()["hair"]))
             p.switch_form("snow", announce=False)
-            check("切霜色不丢发型", p.character.hair == 12, str(p.character.hair))
-            check("切霜色不丢体型", p.character.skin_variant == 4, str(p.character.skin_variant))
-            check("切霜色不丢角色名", p.character.name == "测试玩家", p.character.name)
-            check("当前角色仍为自定义", character.current().custom is True)
-            check("玩家外观只作用于「玩家」皮肤", art._custom_active("ash") is True, "ash")
-            check("霜色皮肤不被玩家外观覆盖", art._custom_active("snow") is False, "snow")
-            check("赤岩皮肤不被玩家外观覆盖", art._custom_active("peach") is False, "peach")
-            snow_custom = art.render(form="snow", frame_index=0, size=64).tobytes()
-            character.current().custom = False
-            art.invalidate_appearance()
+            check("切到霜色后 form 为 snow 且不再激活档案", p.form == "snow"
+                  and p.appearances.active_id is None, str(p.appearances.active_id))
+            check("霜色用独立内置配色而非玩家外观", p.character.custom is False
+                  and p.character.hair != 12,
+                  f"custom={p.character.custom} hair={p.character.hair}")
+            check("霜色皮肤不启用自定义分层",
+                  art._custom_active("snow") is False and
+                  art._custom_active("ash") is False, "snow/ash")
+            check("切内置皮肤不丢我的外观档案",
+                  p.appearances.get(pid) is not None
+                  and p.appearances.get(pid)["character"].hair == 12,
+                  str(len(p.appearances.profiles)))
             snow_plain = art.render(form="snow", frame_index=0, size=64).tobytes()
-            character.current().custom = True
-            art.invalidate_appearance()
-            check("霜色渲染与原旧配色一致", snow_custom == snow_plain, "snow 未走自定义分层")
-            p.switch_form("ash", announce=False)
-            check("切回玩家恢复自定义", p.character.hair == 12, str(p.character.hair))
+            check("霜色渲染走内置帧表", bool(snow_plain) and
+                  art._appearance_for("snow") is None, "snow")
+            p.switch_form(f"char:{pid}", announce=False)
+            check("切回我的外观恢复发型/名字",
+                  p.form == f"char:{pid}" and p.character.hair == 12
+                  and p.character.name == "测试玩家",
+                  f"{p.form} hair={p.character.hair} name={p.character.name}")
+            check("切回后我的外观重新启用分层",
+                  art._custom_active(p.form) is True, p.form)
         finally:
             close(p)
 

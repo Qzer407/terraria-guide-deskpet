@@ -456,12 +456,20 @@ def set_hsl_component(hsl, which: int, value: float):
 # 视图
 # --------------------------------------------------------------------------- #
 class CharacterCreatorPanel:
-    def __init__(self, pet):
+    def __init__(self, pet, create_new: bool = False, on_cancel=None,
+                 return_to_select: bool = False):
         self.pet = pet
         self.origin_root = pet.root
         self.scale = max(1.0, float(getattr(pet, "ui", 1.0)))
-        base = getattr(pet, "character", None) or character.Character.default(
-            getattr(pet, "form", "ash"))
+        self.create_new = bool(create_new)
+        self.return_to_select = bool(return_to_select) and self.create_new
+        self.on_cancel = on_cancel if callable(on_cancel) else None
+        if self.create_new:
+            # 原版 New：UICharacterCreation(new Player()) —— 全新默认角色
+            base = character.Character.default("ash", custom=True)
+        else:
+            base = getattr(pet, "character", None) or character.Character.default(
+                getattr(pet, "form", "ash"))
         self.draft = base.copy().sanitize()
         self.draft.custom = True
         self.page = CAT_INFO
@@ -483,7 +491,7 @@ class CharacterCreatorPanel:
         self.voice_play_count = 0
         self.mouse_xy = (0.0, 0.0)
         # 原版新角色 _lastSelectedHairstyle=null；编辑已保存的自定义角色则视为已选
-        self.hair_chosen = bool(getattr(base, "custom", False))
+        self.hair_chosen = bool(getattr(base, "custom", False)) and not self.create_new
         self._old_male_for_voice_auto_switch = bool(self.draft.male)
         # 原版 Click_Naming → UIVirtualKeyboard（allowEmpty=True, maxLength=20）
         self.player_name = str(getattr(base, "name", "") or "")
@@ -629,7 +637,15 @@ class CharacterCreatorPanel:
             pass
 
     def cancel(self):
+        if self._closed:
+            return
+        cb = self.on_cancel
         self.close()
+        if cb is not None:
+            try:
+                cb()
+            except Exception:
+                pass
 
     def save(self):
         if self._closed:
@@ -640,7 +656,16 @@ class CharacterCreatorPanel:
         draft.voice_variant = int(self.voice_variant)
         draft.voice_pitch = round((self.pitch_pos - 0.5) * 2.0, 4)
         try:
-            self.pet.apply_character(draft)
+            if self.create_new and hasattr(self.pet, "create_appearance"):
+                if self.return_to_select:
+                    try:
+                        self.pet.create_appearance(draft, return_to_select=True)
+                    except TypeError:
+                        self.pet.create_appearance(draft)
+                else:
+                    self.pet.create_appearance(draft)
+            else:
+                self.pet.apply_character(draft)
         finally:
             self.close()
 
@@ -1980,7 +2005,8 @@ class CharacterCreatorPanel:
                        x + (w - icon.width) // 2, y + (h - icon.height) // 2)
 
 
-def open_panel(pet):
+def open_panel(pet, create_new: bool = False, on_cancel=None,
+               return_to_select: bool = False):
     """打开外观面板；已有面板先关掉再开。"""
     old = getattr(pet, "_char_creator_panel", None)
     if old is not None:
@@ -1988,6 +2014,8 @@ def open_panel(pet):
             old.close()
         except Exception:
             pass
-    panel = CharacterCreatorPanel(pet)
+    panel = CharacterCreatorPanel(pet, create_new=create_new,
+                                  on_cancel=on_cancel,
+                                  return_to_select=return_to_select)
     pet._char_creator_panel = panel
     return panel

@@ -27,6 +27,7 @@ import deskpet.config as og
 import deskpet.hotkey as hotkey
 import deskpet.input_hook as input_hook
 import deskpet.art as pet_art
+import deskpet.appearances as appearances
 import deskpet.character as character
 import deskpet.win32 as win32
 from deskpet import (action_priority, boss_hotkey, crash, death_text, fx, loot,
@@ -288,16 +289,35 @@ class DeskPet:
         self.drag_grab = (0, 0)
         self.press_pos = (0, 0)
         self.follow = state_schema.safe_bool(state.get("follow", False), False)
+        # 多外观档案（皮肤 → 我的外观）：先建表并同步给渲染层，再由 form 决定激活项
+        self.appearances = appearances.AppearanceStore.from_state(state)
+        self.appearances.sync_registry()
         form = state.get("form", "ash")
         self.form = pet_art.LEGACY_FORMS.get(form, form) if isinstance(form, str) else "ash"
-        if not pet_art.form_ok(self.form):
-            self.form = "ash"      # 皮肤文件夹被删了：退回向导
-        # 角色外观（原版创建角色面板）：发色/肤色/衣服颜色/发型/衣服体型
-        self.character = character.Character.from_dict(state.get("character"))
-        # 老存档没有 character 字段：按当前皮肤给一套默认预设，不打开自定义
-        if "character" not in state:
-            self.character = character.Character.default(self.form if self.form in pet_art.FORMS else "ash")
+        if appearances.is_form(self.form):
+            pid = appearances.id_from_form(self.form)
+            if pid is None or not self.appearances.has(pid):
+                self.form = "ash"      # 外观档案被删/坏 id：退回内置玩家
+        elif not pet_art.form_ok(self.form):
+            self.form = "ash"          # 皮肤文件夹被删了：退回向导
+        # 老存档把 custom 角色迁移成了外观 1：当时停在 ash 就恢复成该外观
+        if (self.form == "ash" and self.appearances.legacy_migrated_id
+                and self.appearances.has(self.appearances.legacy_migrated_id)):
+            self.form = appearances.form_for(self.appearances.legacy_migrated_id)
+        if appearances.is_form(self.form):
+            pid = appearances.id_from_form(self.form)
+            self.appearances.active_id = pid
+            prof = self.appearances.get(pid)
+            self.character = prof["character"].copy().sanitize()
+            self.character.custom = True
+        else:
+            self.appearances.active_id = None
+            # 内置皮肤各自独立，使用自己的默认配色预设，不套用自定义外观
+            self.character = character.Character.default(
+                self.form if self.form in pet_art.FORMS else "ash",
+                custom=False)
         character.set_current(self.character)
+        self._appearance_t0 = timebase.now()
         self.sprite = sprite.SpriteView(self)
         self.particles = []
         self.food_item = None
@@ -1653,29 +1673,138 @@ class DeskPet:
     def switch_form(self, key: str, announce: bool = True):
         actions.switch_form(self, key, announce)
 
-    def open_character_creator(self):
-        """打开原版创建角色风格的外观面板（发型/肤色/衣服）。"""
-        from deskpet.ui import char_creation
-        char_creation.open_panel(self)
+    def open_my_appearances(self):
+        """皮肤 →「我的外观」：打开原版 UICharacterSelect 风格的角色选择面板。"""
+        self._flush_appearance_playtime()
+        self.appearances.sync_registry()
+        from deskpet.ui import character_select
+        return character_select.open_panel(self)
 
-    def apply_character(self, ch):
-        """外观面板点「保存」：切到玩家全身分层外观，清缓存并写档。"""
-        self.character = ch.copy().sanitize()
-        self.character.custom = True
+    def create_appearance(self, ch=None, return_to_select: bool = False):
+        """「创建外观…」/ 选择面板的「新建」：新建一个独立外观档案。
+
+        不传 `ch` 时打开原版创建角色面板；`return_to_select=True` 时取消会回到
+        角色选择面板（从「我的外观」点新建）。面板保存后回调本方法并传入 ch。
+        """
+        if ch is not None:
+            if not return_to_select:
+                return self.apply_character(ch, create_new=True)
+            # 选择面板「新建」：原版创建完回到选择玩家列表，不立刻替换正在显示的外观
+            draft = ch.copy().sanitize()
+            draft.custom = True
+            prof = self.appearances.create(draft, name=draft.name)
+            self.appearances.sync_registry()
+            store.save(self)
+            self.open_my_appearances()
+            return prof
+        self._flush_appearance_playtime()
+        from deskpet.ui import char_creation
+        on_cancel = self.open_my_appearances if return_to_select else None
+        return char_creation.open_panel(
+            self, create_new=True, on_cancel=on_cancel,
+            return_to_select=return_to_select)
+
+    def open_character_creator(self):
+        """兼容旧入口：打开原版创建角色风格面板（新建外观）。"""
+        return self.create_appearance()
+
+    def _set_form_state(self, form: str, ch, custom: bool = False):
+        """统一切换当前形态/角色数据并清掉外观缓存（不写档、不播特效）。"""
+        ch = ch.copy().sanitize()
+        ch.custom = bool(custom)
+        self.character = ch
         character.set_current(self.character)
-        # 保存角色后回到「玩家」内置形态；否则在文件夹皮肤下自定义分层不会被启用。
-        self.form = "ash"
+        self.form = form
         if hasattr(self, "form_var"):
-            self.form_var.set("ash")
+            try:
+                self.form_var.set(form)
+            except Exception:
+                pass
+        self.state["form"] = form
         pet_art.invalidate_appearance()
-        self.clips.clear()
-        if self.sprite_item is not None:
-            self.canvas.delete(self.sprite_item)
+        try:
+            self.clips.clear()
+        except Exception:
+            pass
+        if getattr(self, "sprite_item", None) is not None:
+            try:
+                self.canvas.delete(self.sprite_item)
+            except Exception:
+                pass
             self.sprite_item = None
-        store.save(self)
+
+    def _form_effects(self):
         self.set_mode("transform", 0.75)
         self.spawn_sparks(10)
         self._prebake()
+
+    def _flush_appearance_playtime(self):
+        """把当前激活外观自上次记账以来的在线时长累加到档案（store.save 钩子）。"""
+        now = timebase.now()
+        t0 = getattr(self, "_appearance_t0", None)
+        self._appearance_t0 = now
+        store_app = getattr(self, "appearances", None)
+        if store_app is None or t0 is None:
+            return
+        pid = store_app.active_id
+        if pid and store_app.has(pid) and self.form == appearances.form_for(pid):
+            dt = now - t0
+            if dt > 0:
+                store_app.add_play_seconds(pid, dt)
+
+    def apply_character(self, ch, create_new: bool = False, profile_id=None):
+        """创建/更新外观档案并切换到它（兼容旧调用：不传参数时首次创建）。"""
+        ch = ch.copy().sanitize()
+        ch.custom = True
+        target = None
+        if profile_id is not None:
+            target = self.appearances.get(profile_id)
+        elif not create_new and self.appearances.active_id:
+            target = self.appearances.get(self.appearances.active_id)
+        if target is None:
+            prof = self.appearances.create(ch, name=ch.name)
+        else:
+            prof = target
+            if not ch.name:
+                ch.name = prof["character"].name or appearances.default_profile_name(prof["id"])
+            self.appearances.update_character(prof["id"], ch)
+        pid = prof["id"]
+        self._flush_appearance_playtime()
+        self.appearances.active_id = pid
+        self.appearances.touch_play(pid)
+        self.appearances.sync_registry()
+        self._appearance_t0 = timebase.now()
+        self._set_form_state(appearances.form_for(pid), prof["character"],
+                             custom=True)
+        store.save(self)
+        self._form_effects()
+
+    def remove_appearance(self, pid):
+        """删除外观；若删的是当前激活外观则退回内置「玩家」并写档。"""
+        try:
+            if isinstance(pid, bool):
+                return False
+            pid_int = int(pid)
+        except (TypeError, ValueError, OverflowError):
+            return False
+        if pid_int <= 0 or not self.appearances.has(str(pid_int)):
+            return False
+        form = appearances.form_for(pid_int)
+        was_active = self.form == form
+        if was_active:
+            self._flush_appearance_playtime()
+        if not self.appearances.delete(str(pid_int)):
+            return False
+        self.appearances.sync_registry()
+        if was_active:
+            self.appearances.active_id = None
+            self._appearance_t0 = timebase.now()
+            self._set_form_state("ash", character.Character.default("ash", custom=False))
+            store.save(self)
+            self._form_effects()
+        else:
+            store.save(self)
+        return True
 
     def feed(self):
         self.gate.hold("player", 8.0)

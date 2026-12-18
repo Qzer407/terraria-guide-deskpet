@@ -101,6 +101,23 @@ def sanitize_state(raw) -> dict:
         out["scale_name"] = "小"
     if "character" in out and not isinstance(out["character"], dict):
         out["character"] = None
+    # 多外观档案：坏类型清成 None（AppearanceStore 会回退老 character 迁移）
+    if "characters" in out:
+        if isinstance(out["characters"], (list, tuple)):
+            out["characters"] = [x for x in out["characters"]
+                                 if isinstance(x, dict)]
+        else:
+            out["characters"] = None
+    if "active_character_id" in out:
+        v = out["active_character_id"]
+        if isinstance(v, bool) or not isinstance(v, (str, int)):
+            out["active_character_id"] = None
+        else:
+            s = str(v).strip()
+            out["active_character_id"] = s if s.isdigit() else None
+    if "next_character_id" in out:
+        out["next_character_id"] = safe_int(out["next_character_id"], 1,
+                                            lo=1, hi=999999)
 
     if "hotkey" in out:
         out["hotkey"] = hotkey.normalize(out.get("hotkey"))

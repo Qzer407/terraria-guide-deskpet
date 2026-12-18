@@ -69,7 +69,8 @@ def texture(name: str) -> Image.Image:
         return got
     path = None
     for folder in (getattr(paths, "UI_DIR", ""),
-                   getattr(paths, "PLAYER_UI_DIR", "")):
+                   getattr(paths, "PLAYER_UI_DIR", ""),
+                   getattr(paths, "PLAYER_SELECT_UI_DIR", "")):
         if not folder:
             continue
         cand = os.path.join(folder, name)

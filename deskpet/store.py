@@ -62,6 +62,12 @@ def load():
 def save(pet):
     """原子写入存档，并保留一份上一版备份。返回是否成功。"""
     try:
+        flush = getattr(pet, "_flush_appearance_playtime", None)
+        if callable(flush):
+            flush()
+    except Exception:
+        pass
+    try:
         from deskpet.timebase import now as _now
         pet.last_save = _now()
     except Exception:
@@ -96,6 +102,15 @@ def save(pet):
         # 复活点（上次睡觉位置）；None = 没睡过，复活时屏幕正中掉落
         "sleep_spawn": getattr(pet, "sleep_spawn", None),
     }
+    # 多外观档案（皮肤 → 我的外观）：characters 列表 + 当前激活 / 下一个 id
+    store_app = getattr(pet, "appearances", None)
+    if store_app is not None:
+        try:
+            data["characters"] = store_app.to_state()
+            data["active_character_id"] = store_app.active_id
+            data["next_character_id"] = int(store_app.next_id)
+        except Exception:
+            pass
     tmp_path = CONFIG_PATH + ".tmp"
     try:
         os.makedirs(CONFIG_DIR, exist_ok=True)

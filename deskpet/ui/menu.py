@@ -31,16 +31,18 @@ def build_menu(pet):
     pet.menu = TerrariaMenu(pet.root, owner=pet)
 
     # ---------- 皮肤 ----------
-    form_menu = _sub(pet, "皮肤")
+    t = _sub(pet, "皮肤")
     pet.form_var = tk.StringVar(value=pet.form)
-    # 向导只是内置的一款皮肤；其它内置皮肤 + assets/skins 下自己放的皮肤都在这张表里
-    for key, label in pet_art.all_forms():
-        form_menu.add_radiobutton(
-            label=label, value=key,
+    # 内置三款独立外观：玩家 / 霜色 / 赤岩
+    for key in pet_art.FORM_ORDER:
+        t.add_radiobutton(
+            label=pet_art.FORMS[key]["label"], value=key,
             variable=pet.form_var, command=lambda k=key: pet.switch_form(k))
-    form_menu.add_separator()
-    # 原版创建角色面板：换发型 / 肤色 / 衣服颜色 / 衣服体型
-    form_menu.add_command(label="角色外观…", command=pet.open_character_creator)
+    # 原版 UICharacterSelect：多外观列表（切换/收藏/重命名/删除/新建）
+    t.add_command(label="我的外观", command=pet.open_my_appearances)
+    t.add_separator()
+    # 原版创建角色面板：新建一个独立外观档案
+    t.add_command(label="创建外观…", command=pet.create_appearance)
     pet.menu.add_separator()
 
     # ---------- 动作 ----------

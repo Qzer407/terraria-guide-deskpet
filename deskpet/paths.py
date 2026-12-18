@@ -53,6 +53,8 @@ PLAYER_HAIR_ALT_DIR = os.path.join(PLAYER_DIR, "hair_alt")
 PLAYER_ARMOR_DIR = os.path.join(PLAYER_DIR, "armor")
 PLAYER_VARIANT_DIR = os.path.join(PLAYER_DIR, "variants")
 PLAYER_UI_DIR = os.path.join(PLAYER_DIR, "creation_ui")
+# 原版角色选择界面贴图（UICharacterSelect / UICharacterListItem 用到的 button_* / divider 等）
+PLAYER_SELECT_UI_DIR = os.path.join(PLAYER_DIR, "select_ui")
 # 原版通用 UI 贴图（Images/UI、Inventory_Back、Settings_Toggle 等，逐文件取自原版）
 UI_DIR = os.path.join(ASSETS, "ui", "terraria")
 # 原版字体：Andy Bold（英文字体/背包堆叠数字）、Droid Sans Fallback（官方中文 MouseText 字体）
