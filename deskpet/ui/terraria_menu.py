@@ -288,7 +288,7 @@ class TerrariaMenu:
             entry = row["entry"]
             cy = row["top"] + row["h"] // 2
             # 原版 UIKeybindingToggleListItem：常态 Color.Silver，悬停 Color.White；
-            # 选中态只由右侧 Settings_Toggle 实心/空心帧表示，不再用金黄文字。
+            # 选中态只由右侧 Settings_Toggle 两帧（带中心点/实心）表示，不再用金黄文字。
             fill = (theme.WHITE_HEX if row["idx"] == self._hover
                     else theme.SILVER_HEX)
             theme.canvas_text(canvas, tx, cy, entry.get("label", ""),

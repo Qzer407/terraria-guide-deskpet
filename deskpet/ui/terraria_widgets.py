@@ -240,7 +240,7 @@ class SpawnPanel(_TerrariaPanel):
         for i, (kind, label) in enumerate(self.pet.SPAWN_KINDS):
             y = sc(44) + i * sc(30) + sc(15)
             # 原版 UIKeybindingToggleListItem：常态 Silver，悬停 White；
-            # 选中态只由右侧开关图标实心/空心表示。
+            # 选中态只由右侧开关图标（带中心点帧/实心帧）表示。
             fill = (theme.WHITE_HEX if self._hover == ("row", kind)
                     else theme.SILVER_HEX)
             theme.canvas_text(canvas, sc(12), y, label, row_font,

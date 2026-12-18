@@ -12,7 +12,7 @@
 | `icon_next.png` | `UI/IconNext.png` | 16×16 | 右键菜单级联子菜单箭头 |
 | `inner_panel_background.png` | `UI/InnerPanelBackground.png` | 24×27 | 自定义大小读数框 / 老板键按键框底色 |
 | `settings_inputs_border.png` | `UI/Settings_Inputs_Border.png` | 66×32 | 自定义大小读数框 / 老板键按键框描边 |
-| `settings_toggle.png` | `UI/Settings_Toggle.png` | 30×14（左帧 x=0、右帧 x=16，各 14×14） | 勾选框与单选框（左帧空心=关/未选，右帧实心=开/选中；原版设置行固定 `Color.White` 绘制，不随悬停变色） |
+| `settings_toggle.png` | `UI/Settings_Toggle.png` | 30×14（左帧 x=0、右帧 x=16，各 14×14） | 勾选框与单选框（菜单实机验收：已选=带中心点左帧，未选=实心白右帧；固定 `Color.White` 绘制，不随悬停变色） |
 | `settings_panel.png` | `UI/Settings_Panel.png` | 8×30 | 原版设置行底条（九宫格 2px 边框：常态 `_color*180/255`，悬停完整 `_color`；文字 Silver→White） |
 
 主面板底、边框、分隔线复用仓库已有的 `assets/characters/player/creation_ui/` 原版贴图：

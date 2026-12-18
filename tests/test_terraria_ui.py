@@ -49,15 +49,15 @@ def main():
     check_true("分隔线尺寸正确", sep.width == 120 and sep.height >= 4)
     t0 = theme.toggle_image(False, 1.0)
     t1 = theme.toggle_image(True, 1.0)
-    check_true("开关两帧 14x14 且不同（选中=右帧实心 / 未选=左帧空心）",
+    check_true("开关两帧 14x14 且不同（已选=带中心点左帧 / 未选=实心白右帧）",
                t0.size == (14, 14) and t1.size == (14, 14)
                and t0.tobytes() != t1.tobytes())
-    check_true("选中实心帧中心不透明、未选空心帧中心透明",
-               t1.getpixel((7, 7))[3] == 255 and t0.getpixel((7, 7))[3] == 0)
+    check_true("已选帧中心透明带圆点、未选帧中心不透明实心",
+               t1.getpixel((7, 7))[3] == 0 and t0.getpixel((7, 7))[3] == 255)
     check_true("开关贴图与原版设置行一致始终纯白（不随悬停变暗/变亮）",
                theme.toggle_image(True, 1.0, hover=False).tobytes()
                == theme.toggle_image(True, 1.0, hover=True).tobytes()
-               and t1.getpixel((7, 7))[0] >= 240)
+               and t0.getpixel((7, 7))[0] >= 240)
     check_true("没有全局 PhotoImage 列表", not hasattr(theme, "_PHOTO_REFS"))
     row_n = theme.settings_row(120, 30, False, s=1.0)
     row_h = theme.settings_row(120, 30, True, s=1.0)
@@ -128,18 +128,25 @@ def main():
         # 原版 UIKeybindingToggleListItem 布局：文字在左、开关贴图在最右侧
         from tkinter import BooleanVar as _BV
         v_side = _BV(master=root, value=True)
+        v_side_off = _BV(master=root, value=False)
         m_side = TerrariaMenu(root, owner=p)
         m_side.add_checkbutton(label="测试开关", variable=v_side)
+        m_side.add_checkbutton(label="测试关闭", variable=v_side_off)
         m_side._compute_layout()
         bg_side = m_side._render_background(None)
         cy_side = m_side._layout[0]["top"] + m_side._layout[0]["h"] // 2
-        cx_right = m_side._width - m_side._row_x - 10 - 7
-        px_right = bg_side.getpixel((cx_right, cy_side))
+        cy_side_off = m_side._layout[1]["top"] + m_side._layout[1]["h"] // 2
+        icon_left = m_side._width - m_side._row_x - 10 - 14
+        px_right = bg_side.getpixel((icon_left + 3, cy_side))
+        px_center = bg_side.getpixel((icon_left + 7, cy_side))
+        px_off_center = bg_side.getpixel((icon_left + 7, cy_side_off))
         px_left = bg_side.getpixel((17, cy_side))
-        check_true("勾选图标在行最右侧（选中实心白），左侧不再是图标列",
-                   px_right[3] > 200 and sum(px_right[:3]) > 650
+        check_true("勾选图标在行最右侧（已选=白圈带中心点、未选=实心白），左侧不再是图标列",
+                   sum(px_right[:3]) > 650 and sum(px_center[:3]) < 300
+                   and sum(px_off_center[:3]) > 650
                    and sum(px_left[:3]) < 300,
-                   "right=%s left=%s" % (px_right, px_left))
+                   "ring=%s center=%s off=%s left=%s" % (
+                       px_right, px_center, px_off_center, px_left))
         # 勾选 / 命令调度：独立菜单，不碰桌宠状态
         from tkinter import BooleanVar
         v = BooleanVar(master=root, value=False)

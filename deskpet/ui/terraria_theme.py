@@ -257,11 +257,11 @@ def make_separator(width: int, rgb=SEPARATOR_RGB, alpha: int = SEPARATOR_ALPHA,
 
 
 def toggle_image(on: bool, ui, hover: bool = True) -> Image.Image:
-    """原版 Settings_Toggle.png：30×14，左帧(0,0)关(空心)、右帧(16,0)开(实心)，各 14×14。
+    """原版 Settings_Toggle.png：30×14，左帧(0,0)带中心圆点、右帧(16,0)实心白，各 14×14。
 
+    菜单实机验收口径：已选 = 带中心圆点的左帧，未选 = 实心白右帧。
     原版 `UIKeybindingToggleListItem.DrawSelf` 里开关贴图始终用 Color.White
-    绘制（悬停只影响行底色和文字颜色），所以选中态永远是扎眼的实心亮白方块，
-    不再按悬停把未选中项提亮或把选中项压成 Silver（那样肉眼容易看成反了）。
+    绘制（悬停只影响行底色和文字颜色），所以两帧都固定纯白，不随悬停变色。
     `hover` 仅为兼容调用方保留，不再改变贴图颜色。
     """
     s = max(1.0, float(ui or 1.0))
@@ -270,19 +270,19 @@ def toggle_image(on: bool, ui, hover: bool = True) -> Image.Image:
     if got is not None:
         return got
     tex = texture("settings_toggle.png")
-    crop = (16, 0, 30, 14) if on else (0, 0, 14, 14)
+    crop = (0, 0, 14, 14) if on else (16, 0, 30, 14)
     frame = tex.crop(crop)
     size = (sc(s, 14), sc(s, 14))
     if frame.size != size:
         frame = frame.resize(size, Image.NEAREST)
-    # 原版设置行贴图固定 Color.White；选中/未选只由实心/空心两帧区分。
+    # 原版设置行贴图固定 Color.White；选中/未选只由两帧区分。
     frame = tint_rgba(frame, (255, 255, 255), 255)
     _TOGGLE_CACHE[key] = frame
     return frame
 
 
 def radio_image(on: bool, ui, hover: bool = True) -> Image.Image:
-    """单选同样用原版 Settings_Toggle 两帧：未选空心、已选实心。"""
+    """单选同样用原版 Settings_Toggle 两帧：已选带中心圆点、未选实心白。"""
     return toggle_image(on, ui, hover=hover)
 
 
