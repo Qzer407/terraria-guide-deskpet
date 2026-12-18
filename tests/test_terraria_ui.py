@@ -167,14 +167,15 @@ def main():
         pump(p, 0.08)
         check_true("随机生成面板是原版风格自绘面板",
                    isinstance(sp, widgets.SpawnPanel)
-                   and (sp.W, sp.H) == (236, 214))
+                   and (sp.W, sp.H) == (284, 214))
         sp_bottom = [r for r in sp._rects if r[4][0] == "btn"]
-        check_true("随机生成面板底部按钮统一 60×28",
+        check_true("随机生成面板底部按钮统一 60×28 且 x=12/112/212",
                    len(sp_bottom) == 3 and
                    all(r[2] - r[0] == 60 and r[3] - r[1] == 28
-                       for r in sp_bottom),
-                   str([(r[4], r[2]-r[0], r[3]-r[1]) for r in sp_bottom]))
-        spawn_base = theme.make_panel(236, 214).tobytes()
+                       for r in sp_bottom)
+                   and [r[0] for r in sp_bottom] == [12, 112, 212],
+                   str([(r[4], r[0], r[2]-r[0], r[3]-r[1]) for r in sp_bottom]))
+        spawn_base = theme.make_panel(284, 214).tobytes()
         sp_fills0 = {sp._canvas.itemcget(i, "text"):
                      sp._canvas.itemcget(i, "fill")
                      for i in sp._canvas.find_all()
@@ -203,18 +204,19 @@ def main():
         pump(p, 0.06)
         check_true("小面板移出后清除悬停高亮", sp._hover is None)
         check_true("悬停不污染小面板底图缓存",
-                   theme.make_panel(236, 214).tobytes() == spawn_base)
+                   theme.make_panel(284, 214).tobytes() == spawn_base)
         p._close_spawn_panel()
         scp = p.open_scale_panel(400, 300)
         pump(p, 0.08)
         check_true("自定义大小面板是原版风格自绘面板",
                    isinstance(scp, widgets.ScalePanel)
-                   and (scp.W, scp.H) == (216, 126))
+                   and (scp.W, scp.H) == (284, 126))
         sc_close = [r for r in scp._rects if r[4] == ("close",)]
-        check_true("自定义大小面板关闭按钮统一 60×28",
+        check_true("自定义大小面板关闭按钮统一 60×28 且居中",
                    len(sc_close) == 1 and
                    sc_close[0][2] - sc_close[0][0] == 60 and
-                   sc_close[0][3] - sc_close[0][1] == 28,
+                   sc_close[0][3] - sc_close[0][1] == 28 and
+                   sc_close[0][0] == 112,
                    str(sc_close))
 
         class _K:
@@ -258,11 +260,15 @@ def main():
                    isinstance(hk, widgets.HotkeyPanel)
                    and (hk.W, hk.H) == (284, 148))
         hk_bottom = hk._rects
-        check_true("老板键面板底部按钮统一 60×28",
+        check_true("老板键面板底部按钮统一 60×28 且 x=12/112/212",
                    len(hk_bottom) == 3 and
                    all(r[2] - r[0] == 60 and r[3] - r[1] == 28
-                       for r in hk_bottom),
-                   str([(r[4], r[2]-r[0], r[3]-r[1]) for r in hk_bottom]))
+                       for r in hk_bottom)
+                   and [r[0] for r in hk_bottom] == [12, 112, 212],
+                   str([(r[4], r[0], r[2]-r[0], r[3]-r[1]) for r in hk_bottom]))
+        check_true("三个小面板宽度统一为 284",
+                   sp.W == scp.W == hk.W == 284,
+                   "spawn=%d scale=%d hotkey=%d" % (sp.W, scp.W, hk.W))
         p._close_hotkey_panel()
 
         # 弹窗
