@@ -51,18 +51,29 @@ def main():
         check_true("食物粒子来自原版 Dust 284 + 苹果染色（带 food_dust 标记）",
                    all(q.get("photo") is not None for q in dust)
                    and all("vx" in q and "vy" in q for q in dust))
-        check_true("动画中途还没结算 buff/苹果",
-                   p.buffs.remaining(26) == 0 and p.apples == 3
-                   and p.mode == "eat")
-        pump(p, 0.25)
-        check_true("17 tick 吃完：施加 Well Fed 18000 tick",
-                   p.buffs.remaining(26) > 17900
-                   and p.buffs.remaining(26) <= 18000
-                   and p.mode != "eat",
-                   "rem=%s mode=%s" % (p.buffs.remaining(26), p.mode))
-        check_true("吃完扣掉 1 个苹果", p.apples == 2)
-        check_true("吃完播放 Item2 映射的 eat 音效",
+        check_true("起手同一 tick 就结算 Well Fed / 扣苹果（原版 ItemCheck 起手结算）",
+                   p.buffs.remaining(26) > 17900 and p.apples == 2
+                   and p.mode == "eat",
+                   "rem=%s apples=%s mode=%s" % (p.buffs.remaining(26), p.apples, p.mode))
+        check_true("起手播放 Item2 映射的 eat 音效",
                    any(str(s).endswith("eat.wav") for s in sounds), str(sounds))
+        n_sounds_at_start = sum(1 for s in sounds if str(s).endswith("eat.wav"))
+        pump(p, 0.25)
+        check_true("17 tick 动画播完回待机（不再二次结算）",
+                   p.mode != "eat" and p.buffs.remaining(26) > 17900
+                   and p.apples == 2,
+                   "rem=%s mode=%s apples=%s" % (p.buffs.remaining(26), p.mode, p.apples))
+        check_true("动画结束不再重复播音效",
+                   sum(1 for s in sounds if str(s).endswith("eat.wav"))
+                   == n_sounds_at_start, str(sounds))
+        # 起手结算后被打断：效果与扣苹果都不回滚（原版 Player.ItemCheck 已加 Buff/扣物品）
+        p.buffs = buffs.Buffs()
+        p.apples = 2
+        p.feed()
+        p.set_mode("idle")
+        check_true("起手后被打断仍保留 Well Fed 且已扣苹果",
+                   p.buffs.remaining(26) > 17900 and p.apples == 1,
+                   "rem=%s apples=%s" % (p.buffs.remaining(26), p.apples))
         # 60Hz 真实递减
         r0 = p.buffs.remaining(26)
         pump(p, 0.5)
@@ -70,7 +81,9 @@ def main():
         check_true("模拟运行中 Well Fed 按 60Hz 真实递减",
                    20 <= (r0 - r1) <= 45, "%d -> %d" % (r0, r1))
         # 再吃一次刷新回 18000（不叠加超过 18000）
+        p.buffs = buffs.Buffs({"26": 5000})
         p.apples = 2
+        p.set_mode("idle")
         p.feed()
         pump(p, 0.35)
         check_true("再吃一个刷新回 18000 而不叠加",

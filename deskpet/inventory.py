@@ -9,7 +9,9 @@
   1 铂金 = 100 金（`Utils.CoinsSplit` / `CoinsCombineStacks`）；
 * 垃圾桶只保留 1 格，关闭背包时清空（原版行为）；
 * 左键选中槽位再点另一格 = 交换；右键把物品放进垃圾桶 / 从垃圾桶换回；
-* 「整理」合并同类堆叠并按类别排序；「快速堆叠」把分散的同种堆叠并到已有堆里。
+* 「整理」：原版 ItemSorting.SortInventory()——保留快捷栏 0..9 不动，
+  只整理主背包 10..49，并把钱币/弹药各自归并进 50..57 的专用槽；
+  原版「快速堆叠」是把物品送到附近箱子/存钱罐，桌宠没有箱子时不吞物品（no-op）。
 
 所有读写都走本模块，UI 只负责把 `main/coins/ammo/trash` 画出来并调用这些方法。
 """
@@ -33,13 +35,17 @@ COMMON_MAX_STACK = 9999
 # 原版钱币堆叠上限（Item.cs 钱币 SetDefaults: maxStack = 100）
 COIN_MAX_STACK = 100
 
-COIN_IDS = ("copper_coin", "silver_coin", "gold_coin", "platinum_coin")
+# 原版槽位 50..53 从上到下是铂金/金/银/铜（ItemSorting.SortCoins: 铂金先填 50）。
+COIN_IDS = ("platinum_coin", "gold_coin", "silver_coin", "copper_coin")
 COIN_VALUES = {
     "copper_coin": 1,
     "silver_coin": 100,
     "gold_coin": 10000,
     "platinum_coin": 1000000,
 }
+# 铜/银/金 maxStack=100；铂金在 Item.cs case 74 没覆写 maxStack，走 CommonMaxStack=9999。
+PLATINUM_MAX_STACK = COMMON_MAX_STACK
+COIN_LAYOUT_VERSION = "terraria_slots_v1"
 COIN_SLOT_BY_ID = {item_id: idx for idx, item_id in enumerate(COIN_IDS)}
 AMMO_IDS = ("wooden_arrow",)
 
@@ -88,7 +94,7 @@ ITEMS: dict[str, ItemDef] = {
                          max_stack=COIN_MAX_STACK, group=GROUP_COIN,
                          category="coin"),
     "platinum_coin": ItemDef("platinum_coin", "铂金币", paths.PLATINUM_COIN,
-                             max_stack=COIN_MAX_STACK, group=GROUP_COIN,
+                             max_stack=PLATINUM_MAX_STACK, group=GROUP_COIN,
                              category="coin"),
 }
 
@@ -174,7 +180,8 @@ class Inventory:
             except (TypeError, ValueError, OverflowError):
                 continue
             if count > 0:
-                out[i] = {"id": item_id, "count": min(count, COIN_MAX_STACK)}
+                cap = ITEMS[item_id].max_stack
+                out[i] = {"id": item_id, "count": min(count, cap)}
         return out
 
     @staticmethod
@@ -189,7 +196,21 @@ class Inventory:
         """从存档恢复。没有 inventory 字段时按旧计数迁移，不丢老存档物品。"""
         raw = state.get("inventory") if isinstance(state, dict) else None
         if isinstance(raw, dict) and isinstance(raw.get("main"), (list, tuple)):
-            return cls(raw.get("main"), raw.get("coins"), raw.get("ammo"),
+            coin_raw = raw.get("coins")
+            if (isinstance(coin_raw, (list, tuple))
+                    and raw.get("coin_layout") != COIN_LAYOUT_VERSION):
+                # 旧版桌宠把铜币放第 0 格；迁移到原版槽位顺序（铂金 0 → 铜 3）。
+                remapped = [None] * COIN_SIZE
+                if len(coin_raw) == 4 and not any(
+                        isinstance(e, dict) and e.get("id") in COIN_SLOT_BY_ID
+                        and COIN_SLOT_BY_ID[e["id"]] == i
+                        for i, e in enumerate(coin_raw)):
+                    # 明确是旧顺序 [铜, 银, 金, 铂]
+                    for old_i, e in enumerate(coin_raw):
+                        if isinstance(e, dict):
+                            remapped[3 - old_i] = e
+                    coin_raw = remapped
+            return cls(raw.get("main"), coin_raw, raw.get("ammo"),
                        raw.get("trash"))
         inv = cls()
         legacy = legacy or {}
@@ -213,6 +234,7 @@ class Inventory:
         return {
             "main": [dict(s) if s else None for s in self.main],
             "coins": [dict(s) if s else None for s in self.coins],
+            "coin_layout": COIN_LAYOUT_VERSION,
             "ammo": [dict(s) if s else None for s in self.ammo],
             "trash": dict(self.trash) if self.trash else None,
         }
@@ -333,8 +355,8 @@ class Inventory:
         if d.group == GROUP_COIN:
             i = COIN_SLOT_BY_ID[item_id]
             s = self.coins[i]
-            room = COIN_MAX_STACK - (s["count"] if s else 0)
-            return room >= min(count, COIN_MAX_STACK)
+            room = d.max_stack - (s["count"] if s else 0)
+            return room >= min(count, d.max_stack)
         target = self.ammo if d.group == GROUP_AMMO else self.main
         room = 0
         for s in target:
@@ -402,20 +424,34 @@ class Inventory:
                 total += COIN_VALUES.get(s["id"], 0) * int(s.get("count", 0))
         return total
 
-    def set_coin_value(self, value: int):
-        """按铜币总额重填四格钱币槽（从大面额往下贪心，每格最多 100）。"""
+    @staticmethod
+    def _coins_split(value: int) -> list:
+        """原版 Utils.CoinsSplit：铂/金/银/铜按 100 进制取位（铜100封顶、铂9999）。"""
         try:
             v = max(0, int(value))
         except (TypeError, ValueError, OverflowError):
             v = 0
-        self.coins = [None] * COIN_SIZE
-        for i in range(COIN_SIZE - 1, -1, -1):
-            item_id = COIN_IDS[i]
-            unit = COIN_VALUES[item_id]
-            n = min(COIN_MAX_STACK, v // unit)
-            if n > 0:
-                self.coins[i] = {"id": item_id, "count": int(n)}
-                v -= n * unit
+        out = [None] * COIN_SIZE
+        # COIN_IDS 顺序 铂(0), 金(1), 银(2), 铜(3)
+        pt = min(PLATINUM_MAX_STACK, v // 1000000)
+        if pt > 0:
+            out[0] = {"id": "platinum_coin", "count": int(pt)}
+        v %= 1000000
+        gold = (v // 10000) % 100
+        if gold > 0:
+            out[1] = {"id": "gold_coin", "count": int(gold)}
+        v %= 10000
+        silver = (v // 100) % 100
+        if silver > 0:
+            out[2] = {"id": "silver_coin", "count": int(silver)}
+        v %= 100
+        if v > 0:
+            out[3] = {"id": "copper_coin", "count": int(v)}
+        return out
+
+    def set_coin_value(self, value: int):
+        """按铜币总额重填四格钱币槽（原版槽位 0 铂 → 3 铜）。"""
+        self.coins = self._coins_split(value)
         self._changed()
 
     def sync_legacy(self, pet):
@@ -480,65 +516,37 @@ class Inventory:
             self._changed()
         return old
 
-    # ---------------- 整理 / 快速堆叠 ---------------- #
-    @staticmethod
-    def _merge_group(arr):
-        """把同种物品的未满堆叠并到靠前的堆里，返回合并的件数。"""
-        moved = 0
-        for i, s in enumerate(arr):
-            if not s:
-                continue
-            d = ITEMS.get(s["id"])
-            if d is None:
-                continue
-            cap = d.max_stack
-            for j in range(i + 1, len(arr)):
-                t = arr[j]
-                if not t or t.get("id") != s["id"]:
-                    continue
-                room = cap - s["count"]
-                if room <= 0:
-                    break
-                take = min(room, t["count"])
-                s["count"] += take
-                t["count"] -= take
-                moved += take
-                if t["count"] <= 0:
-                    arr[j] = None
-        return moved
-
+    # ---------------- 整理 / 快速堆叠（对齐原版 ItemSorting） ---------------- #
     def quick_stack(self) -> int:
-        """快速堆叠：把分散的同类堆叠并到一起（没有箱子时的等价整理）。
+        """原版 QuickStacking.QuickStackToNearbyInventories：把物品送进附近箱子/存钱罐。
 
-        原版按钮在有附近箱子时把物品送进箱子；桌宠没有箱子系统，
-        因此只做背包内的同类合并，不改变槽位顺序、不丢物品。
+        桌宠目前没有箱子、存钱罐或虚空袋，因此原版语义下就是无处可送（no-op）。
+        以前「把背包内部同类合并」是自创行为，会悄悄改动玩家摆好的槽位，已移除。
         """
-        moved = 0
-        moved += self._merge_group(self.main)
-        moved += self._merge_group(self.ammo)
-        moved += self._merge_group(self.coins)
-        if moved:
-            self._changed()
-        return moved
+        return 0
 
     def sort(self) -> bool:
-        """整理：合并同类堆叠，按原版物品类别顺序稳定排序。"""
-        # 先收集主背包所有内容，按类别 + 物品 id 排序
-        entries = []
-        for idx, s in enumerate(self.main):
-            if s:
-                entries.append((idx, s["id"], int(s["count"])))
-        if not entries and not any(self.main):
-            return False
-        # 统计每种物品总数，重新按上限切堆
+        """原版 ItemSorting.SortInventory()。
+
+        * 快捷栏 main[0..9] 不参与整理（原版 ignore 参数 0..9）；
+        * 主背包 10..49 合并同类、按类别顺序稳定排进 10..49；
+        * 钱币槽按总额重拆为原版面额顺序（槽 0 铂金 → 槽 3 铜）；
+        * 弹药槽合并同类、向前压缩（原版 ClearAmmoSlotSpaces / FillAmmoFromInventory）。
+        """
+        old_main = [dict(s) if s else None for s in self.main]
+        old_coins = [dict(s) if s else None for s in self.coins]
+        old_ammo = [dict(s) if s else None for s in self.ammo]
+
+        # 主背包：只统计 10..49，快捷栏 0..9 原样保留
         totals: dict[str, int] = {}
-        for _idx, item_id, count in entries:
-            totals[item_id] = totals.get(item_id, 0) + count
+        for s in self.main[10:]:
+            if s:
+                totals[s["id"]] = totals.get(s["id"], 0) + int(s["count"])
         ordered_ids = sorted(
             totals,
             key=lambda iid: (_CATEGORY_ORDER.get(ITEMS[iid].category, 99),
                              ITEMS[iid].name, iid))
-        new_main = []
+        new_main = list(self.main[:10])
         for item_id in ordered_ids:
             left = totals[item_id]
             cap = ITEMS[item_id].max_stack
@@ -547,13 +555,34 @@ class Inventory:
                 new_main.append({"id": item_id, "count": take})
                 left -= take
         new_main.extend([None] * (MAIN_SIZE - len(new_main)))
-        changed = new_main != self.main
-        self.main = new_main
-        # 钱币 / 弹药各自按固定槽位合并，不跨槽移动
-        merged = self._merge_group(self.coins) + self._merge_group(self.ammo)
-        if changed or merged:
+        self.main = new_main[:MAIN_SIZE]
+
+        # 钱币：同 SortCoins()，按总值重新拆分面额（铂金超 9999 才需要额外堆，桌宠 4 槽内拆分）
+        coin_total = sum(COIN_VALUES.get(s["id"], 0) * int(s.get("count", 0))
+                         for s in self.coins if s)
+        self.coins = self._coins_split(coin_total)
+
+        # 弹药：同 ClearAmmoSlotSpaces，合并并贴近槽 0
+        ammo_totals: dict[str, int] = {}
+        for s in self.ammo:
+            if s:
+                ammo_totals[s["id"]] = ammo_totals.get(s["id"], 0) + int(s["count"])
+        new_ammo = []
+        for item_id in sorted(ammo_totals):
+            left = ammo_totals[item_id]
+            cap = ITEMS[item_id].max_stack
+            while left > 0 and len(new_ammo) < AMMO_SIZE:
+                take = min(cap, left)
+                new_ammo.append({"id": item_id, "count": take})
+                left -= take
+        new_ammo.extend([None] * (AMMO_SIZE - len(new_ammo)))
+        self.ammo = new_ammo[:AMMO_SIZE]
+
+        if (self.main != old_main or self.coins != old_coins
+                or self.ammo != old_ammo):
             self._changed()
-        return changed or merged > 0
+            return True
+        return False
 
     def is_empty(self) -> bool:
         return not any(self.main) and not any(self.coins) and not any(self.ammo)

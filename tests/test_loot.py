@@ -196,7 +196,7 @@ def main_():
     right = art.render(form="ash", size=64, flip=True, eat_row=0)
     check_true("吃东西支持左右朝向", left.tobytes() != right.tobytes())
 
-    # ---------- 8. 投喂流程：动画结束才结算、扣苹果；中途打断不结算 ----------
+    # ---------- 8. 投喂流程：起手同 tick 结算、扣苹果；动画继续 17 tick ----------
     p.apples = 3
     p.hunger = 40.0
     p.mood = 50.0
@@ -205,19 +205,22 @@ def main_():
     p.feed()
     check_true("投喂切到 eat 且时长=17tick",
                p.mode == "eat" and abs((p.mode_until - p.mode_t0) - og.EAT_TIME) < 1e-3)
-    check_true("点击瞬间不结算（原版播完才生效）",
-               p.hunger == 40.0 and p.mood == 50.0 and p.apples == 3)
+    check_true("点击瞬间已按原版起手结算（Well Fed/苹果-1）",
+               abs(p.hunger - 66.0) < 1e-6 and abs(p.mood - 58.0) < 1e-6
+               and p.intimacy == 1 and p.apples == 2,
+               "hunger=%.1f mood=%.1f apples=%d" % (p.hunger, p.mood, p.apples))
     check_true("苹果不再走独立画布图层（画进玩家立绘）", p.food_item is None)
     pump(p, 0.12)
-    check_true("0.12s 仍在吃动画中", p.mode == "eat" and p.hunger == 40.0,
-               "mode=%s hunger=%.1f" % (p.mode, p.hunger))
+    check_true("0.12s 仍在吃动画中且不重复结算",
+               p.mode == "eat" and abs(p.hunger - 66.0) < 1e-6 and p.apples == 2,
+               "mode=%s hunger=%.1f apples=%d" % (p.mode, p.hunger, p.apples))
     pump(p, 0.30)
-    check_true("17 tick 后回 idle 并结算",
+    check_true("17 tick 后回 idle，数值保持",
                p.mode == "idle" and abs(p.hunger - 66.0) < 1e-6
                and abs(p.mood - 58.0) < 1e-6 and p.intimacy == 1 and p.apples == 2,
                "mode=%s hunger=%.1f mood=%.1f apples=%d"
                % (p.mode, p.hunger, p.mood, p.apples))
-    # 中途打断：接管时按方向键 → 不结算、不扣苹果
+    # 中途打断：原版起手已结算并扣苹果，打断只掐动画不回滚物品
     p.hunger = 40.0
     p.mood = 50.0
     p.apples = 2
@@ -232,8 +235,9 @@ def main_():
         time.sleep(0.004)
     p.keys.discard(input_hook.VK_D)
     p.takeover = False
-    check_true("吃东西被方向键打断：不结算不扣苹果",
-               p.mode != "eat" and p.hunger == 40.0 and p.apples == 2,
+    check_true("吃东西被方向键打断：动画结束但起手效果保留",
+               p.mode != "eat" and abs(p.hunger - 66.0) < 1e-6
+               and p.apples == 1,
                "mode=%s hunger=%.1f apples=%d" % (p.mode, p.hunger, p.apples))
 
     # ---------- 9. 掉落物种类结算齐全 ----------

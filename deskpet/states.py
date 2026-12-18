@@ -218,17 +218,8 @@ def state_timed(pet, t, dt, ground_y):
                 if random.random() < og.FOOD_DUST_CHANCE:
                     fx.food_dust(pet, 1)
             pet._eat_dust_ticks = upto
-        # 原版苹果 useAnimation=17 tick：动画播完才结算效果并回到待机
-        if not getattr(pet, "_eat_done", False) and t - pet.mode_t0 >= og.EAT_TIME - 1e-4:
-            pet._apply_food() if hasattr(pet, "_apply_food") else None
-            if not getattr(pet, "_eat_done", False):
-                # 兜底：没有门面方法时直接结算（测试桩 / 精简场景）
-                pet._eat_done = True
-                pet.hunger = min(100.0, pet.hunger + 26)
-                pet.mood = min(100.0, pet.mood + 8)
-                pet.intimacy += 1
-                if pet.apples > 0:
-                    pet.apples -= 1
+        # 原版效果/扣物品已在起手 tick 结算（actions.feed → _apply_food），
+        # 这里只负责播放 17 tick 动画，时间到回待机，不再二次结算。
         if pet.mode_until and t > pet.mode_until:
             pet.set_mode("idle")
         return

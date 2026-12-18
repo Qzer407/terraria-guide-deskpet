@@ -59,22 +59,25 @@ def feed(pet):
     if not _awake(pet):
         return
     # 原版苹果 DefaultToFood：useAnimation=useTime=17 tick（17/60 秒）；
-    # 吃东西动画（useStyle==2 前后臂 4 档伸缩 + 苹果随 itemLocation 逐档靠近 +
-    # 结束才结算食用效果/消耗物品）完全由 sprite/art/player_rig 的原版链路画，
-    # 不再另起画布图层 food_item，也不再播自创 10 帧咀嚼序列。
+    # Player.ItemCheck_StartActualUse 在起手同一 tick 播 Item2 音效，
+    # Player.ItemCheck 同 tick 执行 ItemTimeIsZero && itemAnimation>0 分支：
+    # AddBuff(26, 18000) + 扣物品，动画再继续播完 17 tick（不是播完才结算）。
+    if pet.mode == "eat":
+        return
     pet.set_mode("eat", og.EAT_TIME)
     pet._eat_done = False
     pet._eat_dust_ticks = 0
     if pet.food_item:
         pet.canvas.delete(pet.food_item)
         pet.food_item = None
+    # 起手即结算（音效 / Well Fed / 扣苹果），被打断也不回滚——与原版一致。
+    pet._apply_food()
 
 
 def apply_food(pet):
-    """原版在 useStyle==2 动画结束、消耗苹果时给 Well Fed(26)/饥饿结算。
+    """原版起手结算：SoundID.Item2 + Well Fed(26, 18000) + 扣苹果。
 
-    桌宠没有 buff 系统，沿用原有三项数值映射（饥饿 +26 / 心情 +8 / 亲密 +1），
-    但结算时机改成和原版一致：动画播完才生效并扣苹果，中途被打断不生效。
+    桌宠沿用原有三项数值映射（饥饿 +26 / 心情 +8 / 亲密 +1）。
     """
     if getattr(pet, "_eat_done", False):
         return

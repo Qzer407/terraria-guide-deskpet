@@ -109,6 +109,14 @@ def main_():
                "max_vy=%.3f" % max_v)
     _clear(p)
 
+    # ---- 6) 撞屏幕边：原版 TileCollision 把被挡轴速度归零，不是 *0.8 缓停 ----
+    vl, _vt, _vr, _vb = __import__("deskpet.win32", fromlist=["x"]).virtual_screen()
+    d = sysm.drop(vl + 2.0, ground, "coin", vx=-5.0, vy=0.0)
+    sysm._step_tick()
+    check_true("撞左边界后 vx 立即归零", d.vx == 0.0, "vx=%.3f" % d.vx)
+    check("贴住左边界内侧", d.x, vl + 2.0, 1e-6)
+    _clear(p)
+
     sysm.surface_provider = None
     close(p)
 

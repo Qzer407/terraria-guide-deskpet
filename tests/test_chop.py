@@ -144,15 +144,18 @@ def main():
     check("地上收干净了", not p.loot_sys.dots)
 
     # ---- 4 喂食吃存货 ----
-    # 原版 useTime=17 tick：点击后先播 17 tick 吃动画，播完才扣苹果/结算
+    # 原版 ItemCheck：起手同一 tick 扣物品 + AddBuff(Well Fed)，动画再播 17 tick
     before = p.apples
     p.feed()
-    pump(p, 0.1)
-    check("喂食先播吃动画、不提前扣苹果",
-          p.mode == "eat" and p.apples == before,
+    check("喂食起手立刻扣苹果并进入吃动画",
+          p.mode == "eat" and p.apples == before - 1,
           "mode=%s apples %d -> %d" % (p.mode, before, p.apples))
+    pump(p, 0.1)
+    check("0.1s 仍在吃动画中且苹果不重复扣",
+          p.mode == "eat" and p.apples == before - 1,
+          "mode=%s %d -> %d" % (p.mode, before, p.apples))
     pump(p, 0.4)
-    check("17 tick 吃完消耗一个苹果",
+    check("17 tick 后动画结束回待机",
           p.mode != "eat" and p.apples == before - 1,
           "mode=%s %d -> %d" % (p.mode, before, p.apples))
     pump(p, 1.6)

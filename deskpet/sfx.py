@@ -182,8 +182,7 @@ def _voice_path_for(variant: int, rng=random) -> str | None:
         d = paths.VOICE_FILES["hurt_default"]
         if os.path.isfile(d):
             return d
-        # 原版第 3 类语音素材（player_hit_default）暂未从公开原版 wav 镜像拿到；
-        # 留了 drop-in 路径，文件缺位时退回原版男声受伤素材，避免完全无声。
+        # 兜底：原版 player_hit_default.wav 缺失时退回男声受伤素材。
         choices = paths.VOICE_FILES["hurt_male"]
     else:
         choices = paths.VOICE_FILES["hurt_male"]

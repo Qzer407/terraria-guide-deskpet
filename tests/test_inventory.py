@@ -15,12 +15,38 @@ def main():
     check_true("初始 50 主格 + 4 钱币 + 4 弹药 + 空垃圾桶",
                len(inv.main) == 50 and len(inv.coins) == 4
                and len(inv.ammo) == 4 and inv.trash is None)
-    check_true("原版 CommonMaxStack=9999 与钱币 100 上限",
-               inventory.COMMON_MAX_STACK == 9999
+    check_true("原版槽位顺序：第 0 槽铂金、第 3 槽铜；CommonMaxStack=9999",
+               inventory.COIN_IDS == ("platinum_coin", "gold_coin",
+                                      "silver_coin", "copper_coin")
+               and inventory.COMMON_MAX_STACK == 9999
                and inventory.ITEMS["apple"].max_stack == 9999
+               and inventory.ITEMS["platinum_coin"].max_stack == 9999
                and inventory.ITEMS["copper_coin"].max_stack == 100)
-
-    # 堆叠与满包拒收
+    coins = Inventory()
+    check_true("铜币进钱币第 3 槽", coins.add("copper_coin", 12) == 12
+               and coins.coins[3] == {"id": "copper_coin", "count": 12}
+               and coins.coin_value() == 12)
+    check_true("银币进第 2 槽", coins.add("silver_coin", 2) == 2
+               and coins.coins[2] == {"id": "silver_coin", "count": 2}
+               and coins.coin_value() == 212)
+    coins.add("copper_coin", 150)
+    check_true("铜币单格上限 100，溢出被拒",
+               coins.coins[3]["count"] == 100 and coins.coin_value() == 300)
+    big_pt = Inventory.add(coins, "platinum_coin", 500)
+    check_true("铂金币按原版可叠到 9999（不是 100）",
+               big_pt == 500 and coins.coins[0]["count"] == 500,
+               str(coins.coins[0]))
+    coins.set_coin_value(1234567)
+    check_true("set_coin_value 按原版槽位/100 进制拆分：铂/金/银/铜",
+               coins.coins == [
+                   {"id": "platinum_coin", "count": 1},
+                   {"id": "gold_coin", "count": 23},
+                   {"id": "silver_coin", "count": 45},
+                   {"id": "copper_coin", "count": 67},
+               ] and coins.coin_value() == 1234567, str(coins.coins))
+    check_true("钱币槽不接受非对应面额",
+               not coins.swap(("coin", 0), ("coin", 1))
+               and coins.coins[0]["id"] == "platinum_coin")
     added = inv.add("apple", 10005)
     check_true("超过单格上限自动拆成两堆", added == 10005
                and inv.main[0] == {"id": "apple", "count": 9999}
@@ -36,29 +62,6 @@ def main():
                and full.add("apple", 2) == 0)
     check_true("主背包满时同种满堆也不能再加",
                full.add("stone", 1) == 0)
-
-    # 钱币：100 进制、固定面额槽
-    coins = Inventory()
-    check_true("铜币进钱币第 0 槽", coins.add("copper_coin", 12) == 12
-               and coins.coins[0] == {"id": "copper_coin", "count": 12}
-               and coins.coin_value() == 12)
-    check_true("银币进第 1 槽", coins.add("silver_coin", 2) == 2
-               and coins.coins[1] == {"id": "silver_coin", "count": 2}
-               and coins.coin_value() == 212)
-    coins.add("copper_coin", 150)
-    check_true("钱币槽单格上限 100，溢出被拒",
-               coins.coins[0]["count"] == 100 and coins.coin_value() == 300)
-    coins.set_coin_value(1234567)
-    check_true("set_coin_value 按原版 100 进制贪心拆分",
-               coins.coins == [
-                   {"id": "copper_coin", "count": 67},
-                   {"id": "silver_coin", "count": 45},
-                   {"id": "gold_coin", "count": 23},
-                   {"id": "platinum_coin", "count": 1},
-               ] and coins.coin_value() == 1234567, str(coins.coins))
-    check_true("钱币槽不接受非对应面额",
-               not coins.swap(("coin", 0), ("coin", 1))
-               and coins.coins[0]["id"] == "copper_coin")
 
     # 弹药槽
     inv.add("wooden_arrow", 75)
@@ -85,32 +88,36 @@ def main():
     check_true("关闭背包清空垃圾桶（原版行为）",
                old["id"] == "apple" and a.trash is None and a.count("apple") == 0)
 
-    # 整理 / 快速堆叠
+    # 整理 / 快速堆叠：对齐原版 ItemSorting / QuickStacking
     b = Inventory()
     b.main[3] = {"id": "stone", "count": 40}
     b.main[7] = {"id": "apple", "count": 10}
     b.main[10] = {"id": "stone", "count": 60}
     b.main[20] = {"id": "apple", "count": 5}
     moved = b.quick_stack()
-    check_true("快速堆叠合并同类且保留槽位顺序",
-               moved == 65 and b.main[3] == {"id": "stone", "count": 100}
-               and b.main[7] == {"id": "apple", "count": 15}
-               and b.main[10] is None and b.main[20] is None,
-               "moved=%d %s" % (moved, [b.main[i] for i in (3, 7, 10, 20)]))
-    b2 = Inventory()
-    b2.main[2] = {"id": "apple", "count": 9990}
-    b2.main[9] = {"id": "apple", "count": 20}
-    moved2 = b2.quick_stack()
-    check_true("快速堆叠把满堆旁的零头并进已有未满堆",
-               moved2 == 9 and b2.main[2]["count"] == 9999
-               and b2.main[9] == {"id": "apple", "count": 11},
-               "moved=%d %s" % (moved2, b2.main[9]))
-    b.main[10] = {"id": "stone", "count": 60}
+    check_true("快速堆叠：没有箱子/存钱罐时 no-op，不私自合并背包",
+               moved == 0 and b.main[3]["count"] == 40
+               and b.main[7]["count"] == 10
+               and b.main[10]["count"] == 60 and b.main[20]["count"] == 5,
+               "moved=%d" % moved)
     b.sort()
-    check_true("整理后同类相邻且按类别排序（食物在材料前）",
-               b.main[0]["id"] == "apple" and b.main[1]["id"] == "stone"
-               and b.main[2] is None and b.main[0]["count"] == 15
-               and b.main[1]["count"] == 160, str(b.main[:3]))
+    check_true("整理保留快捷栏 0..9 不动（原版 ignore 0..9）",
+               b.main[3] == {"id": "stone", "count": 40}
+               and b.main[7] == {"id": "apple", "count": 10},
+               str((b.main[3], b.main[7])))
+    check_true("整理只排 10..49：食物在材料前且同类合堆",
+               b.main[10]["id"] == "apple" and b.main[10]["count"] == 5
+               and b.main[11]["id"] == "stone" and b.main[11]["count"] == 60
+               and b.main[12] is None, str(b.main[10:13]))
+    b.coins[0] = {"id": "platinum_coin", "count": 1}
+    b.coins[2] = {"id": "silver_coin", "count": 3}
+    b.coins[3] = {"id": "copper_coin", "count": 250}
+    b.sort()
+    check_true("整理按原版 SortCoins 重拆钱币槽（铂/金/银/铜顺序）",
+               b.coins == [{"id": "platinum_coin", "count": 1}, None,
+                           {"id": "silver_coin", "count": 5},
+                           {"id": "copper_coin", "count": 50}],
+               str(b.coins))
 
     # 存档 / 老存档迁移
     state = {"inventory": a.to_state()}
@@ -127,8 +134,23 @@ def main():
                and mig.count_main("stone") == 3
                and mig.count_main("copper_ore") == 5
                and mig.count_main("tombstone") == 1
-               and mig.coins[0]["count"] == 5 and mig.coins[1]["count"] == 2
+               and mig.coins[2]["count"] == 2 and mig.coins[3]["count"] == 5
                and mig.coin_value() == 205, str(mig.coins))
+    # 旧存档（铜币在第 0 格）自动迁移到原版铂→铜槽位
+    legacy_inv = Inventory.from_state({"inventory": {
+        "main": [], "coins": [{"id": "copper_coin", "count": 5},
+                              {"id": "silver_coin", "count": 2},
+                              {"id": "gold_coin", "count": 1},
+                              {"id": "platinum_coin", "count": 3}],
+        "ammo": []}})
+    check_true("旧版铜→铂槽位存档迁移为铂→铜",
+               legacy_inv.coins[0] == {"id": "platinum_coin", "count": 3}
+               and legacy_inv.coins[1] == {"id": "gold_coin", "count": 1}
+               and legacy_inv.coins[2] == {"id": "silver_coin", "count": 2}
+               and legacy_inv.coins[3] == {"id": "copper_coin", "count": 5},
+               str(legacy_inv.coins))
+    check_true("存档写入 coin_layout 版本，往返不重排",
+               restored.to_state().get("coin_layout") == inventory.COIN_LAYOUT_VERSION)
     check_true("坏 inventory JSON 自动回退旧计数迁移",
                Inventory.from_state({"inventory": {"main": "bad"},
                                      "apples": 2}, legacy={"apples": 2})
@@ -139,6 +161,7 @@ def main():
                  {"id": "apple", "count": -3},
                  {"id": "apple", "count": 99999}],
         "coins": [{"id": "gold_coin", "count": 5}, None, None, None],
+        "coin_layout": inventory.COIN_LAYOUT_VERSION,
         "ammo": [{"id": "stone", "count": 2}],
         "trash": {"id": "apple", "count": 1},
     }})

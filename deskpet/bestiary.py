@@ -1,6 +1,27 @@
 # -*- coding: utf-8 -*-
-"""怪物图鉴记录：按怪物 key 累计击杀数，随存档持久化（桌宠自建玩法，非原版图鉴 UI）。"""
+"""怪物图鉴记录：击杀数 + 原版 CommonEnemyUICollectionInfoProvider 解锁分级。
+
+原版 1.4.5.8（CommonEnemyUICollectionInfoProvider.GetUnlockStateByKillCount）：
+普通敌怪以旗帜所需击杀数（CommonEnemy 默认 50）为满级，
+* 0 → NotKnownAtAll_0
+* >=1 → CanShowPortraitOnly_1
+* >= full/5 (10) → CanShowStats_2
+* >= full/2 (25) → CanShowDropsWithoutDropRates_3
+* >= full (50) → CanShowDropsWithDropRates_4
+桌宠没有原版图鉴 UI 与掉落率表，但分级/阈值与原版一致。
+"""
 from __future__ import annotations
+
+# ItemID.Sets.DefaultKillsForBannerNeeded 的默认值
+FULL_KILLS = 50
+
+UNLOCK_NAMES = (
+    "未发现",
+    "仅肖像",
+    "可看属性",
+    "可看掉落（无掉率）",
+    "可看掉落与掉率",
+)
 
 LABELS = {
     "slime": "蓝史莱姆",
@@ -37,13 +58,32 @@ class Bestiary:
     def discovered(self) -> int:
         return len(self.kills)
 
+    def unlock_state(self, key: str, full_kills: int = FULL_KILLS) -> int:
+        """原版 GetUnlockStateByKillCount（0..4），quickUnlock=False。"""
+        n = self.count(key)
+        full = max(1, int(full_kills))
+        if n >= full:
+            return 4
+        if n >= full // 2:
+            return 3
+        if n >= full // 5:
+            return 2
+        if n >= 1:
+            return 1
+        return 0
+
+    def unlock_name(self, key: str, full_kills: int = FULL_KILLS) -> str:
+        st = self.unlock_state(key, full_kills)
+        return UNLOCK_NAMES[max(0, min(len(UNLOCK_NAMES) - 1, st))]
+
     def summary(self) -> str:
         if not self.kills:
             return "还没有记录，打败怪物后会自动登记"
         parts = []
         for key, n in sorted(self.kills.items(), key=lambda kv: (-kv[1], kv[0])):
             label = LABELS.get(key, key)
-            parts.append("%s×%d" % (label, n))
+            parts.append("%s×%d〔%s〕" % (label, n,
+                                         self.unlock_name(key)))
         return "、".join(parts)
 
     def to_state(self) -> dict:

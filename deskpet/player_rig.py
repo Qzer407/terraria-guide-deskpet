@@ -773,14 +773,21 @@ def hand_pixel(pose_col: int) -> tuple[float, float] | None:
     cy = sum(ys) / float(len(ys)) if ys else (y0 + y1) / 2.0
     return ((best_x + 0.5) / FW, (cy + 0.5) / FH)
 
-# 原版 Player_0_0 站立头层（帧行 6）的固定面部几何：
-# 头部 bbox (12,12)-(30,30)，眼白层 1 在 (20,20)-(24,24)，脸部前突在 y=24..25 的 x=24..29。
-# 原版玩家没有嘴部图层 / 独立嘴骨架，也不存在吃东西动作；桌宠投喂时把原版苹果
-# 对到这个由原版头层推导出的固定嘴位，而不是用帧 0/19 差分（自定义外观差分还会把
-# 手臂像素算进去）。
-MOUTH_PIXEL = (24.5, 25.5)
+# 原版 Player.MouthPosition（Terraria/Player.cs L4243-4265）：
+#   spinningpoint = (direction * 8, gravDir * -4)
+#   MouthPosition = RotatedRelativePoint(MountedCenter) + spinningpoint.RotatedBy(fullRotation)
+# 站立（gravDir=1, fullRotation=0）时：
+#   MountedCenter 在 40x56 帧坐标 = (20, 31)（hitbox 20x42 居中）
+#   朝右 dir=+1 → (28, 27)；朝左镜像为 (12, 27)。
+# 食物粒子（Player.ItemCheck_EmitFoodParticles L48408）与手持物位置都直接吃
+# 这个 MouthPosition，不再用帧 0/19 差分或自算脸部像素。
+MOUTH_FRAME_CENTER = (20.0, 31.0)
 
 
-def mouth_pixel() -> tuple[float, float]:
-    """原版玩家嘴部固定锚点（40x56 帧内像素坐标，原生朝右）。"""
-    return MOUTH_PIXEL
+def mouth_pixel(direction: int = 1) -> tuple[float, float]:
+    """原版 MouthPosition 在 40x56 帧内的像素坐标（站立朝上）。"""
+    cx, cy = MOUTH_FRAME_CENTER
+    return (round(cx + 8.0 * (1 if direction >= 0 else -1), 6), round(cy - 4.0, 6))
+
+
+MOUTH_PIXEL = mouth_pixel(1)  # (28.0, 27.0)，保留名字兼容旧测试

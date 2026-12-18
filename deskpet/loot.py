@@ -35,7 +35,7 @@ import deskpet.scaling as scaling
 
 ITEM_FRICTION_X = 0.95        # WorldItem.Update L1025 velocity.X *= 0.95f
 ITEM_FRICTION_STOP = 0.1      # L1026 |vx| < 0.1 → vx = 0
-ITEM_WALL_FRICTION_X = 0.8    # L1032 撞墙后 velocity.X *= 0.8f（桌宠撞屏幕边时用）
+# 撞到实心格：Collision.TileCollision 把被挡轴的 velocity 归零（L1235 → ApplyMovement）
 from deskpet import visibility as visibility_mod
 from deskpet import sfx
 from deskpet import win32
@@ -225,7 +225,8 @@ class LootSystem:
             except Exception:
                 rect = None
             if rect is not None and abs(rect[1] - sy) <= max(1.5, 1.0 * pet.k):
-                return (float(rect[0]), float(rect[2]), float(rect[1]))
+                return (float(rect[0]), float(rect[2]), float(rect[1]),
+                        float(rect[3]))
         return None
 
     def _default_surfaces_below(self, cx, from_bottom):
@@ -237,7 +238,7 @@ class LootSystem:
             return out
         task_top = float(wr[3])
         if task_top >= from_bottom - 0.5:
-            out.append((task_top, float(wr[0]), float(wr[2])))
+            out.append((task_top, float(wr[0]), float(wr[2]), float(wr[3])))
         y = from_bottom + 2.0
         for _ in range(8):
             if y >= task_top:
@@ -267,7 +268,8 @@ class LootSystem:
                 y = max(y + 2.0, float(rect[3]) + 2.0)
                 continue
             if rect[0] <= cx <= rect[2] and rect[1] >= from_bottom - 1.0:
-                out.append((float(rect[1]), float(rect[0]), float(rect[2])))
+                out.append((float(rect[1]), float(rect[0]), float(rect[2]),
+                            float(rect[3])))
             y = max(y + 2.0, float(rect[3]) + 2.0)
         return out
 
@@ -282,9 +284,12 @@ class LootSystem:
             for s in raw or []:
                 if isinstance(s, dict):
                     out.append((float(s["top"]), float(s["left"]),
-                                float(s["right"])))
+                                float(s["right"]),
+                                float(s.get("bottom", float("inf")))))
                 elif isinstance(s, (list, tuple)) and len(s) >= 3:
-                    out.append((float(s[0]), float(s[1]), float(s[2])))
+                    bottom = float(s[3]) if len(s) >= 4 else float("inf")
+                    out.append((float(s[0]), float(s[1]), float(s[2]),
+                                bottom))
             return out
         return self._default_surfaces_below(cx, from_bottom)
 
@@ -292,21 +297,21 @@ class LootSystem:
         """返回 (floor_bottom, platform_rect) ；滚动越过平台边会自动落到下一层。"""
         fn = self.surface_provider
         if dot.platform_rect is not None:
-            left, right, top = dot.platform_rect
+            left, right, top = dot.platform_rect[:3]
             if left <= cx <= right:
                 return top, dot.platform_rect
             # 滚出平台：从旧平台面往下找最近一层（窗口顶 / 任务栏）
             cands = [s for s in self._surfaces(cx, top + 0.5)
                      if s[0] > top + 0.5]
             if cands:
-                ntop, nl, nr = min(cands, key=lambda s: s[0])
+                ntop, nl, nr = min(cands, key=lambda s: s[0])[:3]
                 return ntop, (nl, nr, ntop)
             return float(dot.floor_bottom), None
         if callable(fn):
             cands = [s for s in self._surfaces(cx, bottom)
                      if s[0] >= bottom - 0.5]
             if cands:
-                ntop, nl, nr = min(cands, key=lambda s: s[0])
+                ntop, nl, nr = min(cands, key=lambda s: s[0])[:3]
                 return ntop, (nl, nr, ntop)
         return float(dot.floor_bottom), None
 
@@ -341,7 +346,7 @@ class LootSystem:
                 cands = [s for s in self._surfaces(x + size / 2.0, sy)
                          if s[0] >= sy - 0.5]
                 if cands:
-                    ntop, nl, nr = min(cands, key=lambda s: s[0])
+                    ntop, nl, nr = min(cands, key=lambda s: s[0])[:3]
                     floor = ntop
                     platform_rect = (nl, nr, ntop)
         else:
@@ -563,15 +568,15 @@ class LootSystem:
                     dot.vx = 0.0
                 old_x = dot.x
                 dot.x += dot.vx * k
-                # 屏幕左右边界当作墙：贴上就停住水平速度（原版撞墙 X*=0.8 后停下）
+                # 屏幕左右边界当作实心墙：原版 Collision.TileCollision 撞墙把 velocity.X 归零
                 min_x = vl + 2.0
                 max_x = vr - dot.size - 2.0
                 if dot.x < min_x:
                     dot.x = min_x
-                    dot.vx *= ITEM_WALL_FRICTION_X
+                    dot.vx = 0.0
                 elif dot.x > max_x:
                     dot.x = max_x
-                    dot.vx *= ITEM_WALL_FRICTION_X
+                    dot.vx = 0.0
                 # 找到当前位置脚下的平台面（窗口顶 / 任务栏 / 整条地面线）
                 cx = dot.x + dot.size / 2.0
                 bottom = dot.y + dot.size

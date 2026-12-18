@@ -828,15 +828,15 @@ def show_inventory(pet=None, items=None, coin_items=None, ammo_items=None,
                     state["notice"] = "已整理" if changed else "已经是整理好的"
                 elif btn == "quickstack":
                     n = inv.quick_stack()
-                    state["notice"] = ("合并了 %d 件堆叠" % n if n
-                                       else "没有可合并的堆叠")
+                    state["notice"] = ("已存入附近箱子" if n
+                                       else "附近没有可存放物品的箱子")
                 elif btn == "bestiary":
                     book = getattr(pet, "bestiary", None)
                     if book is None:
                         state["notice"] = "怪物图鉴：还没有记录"
                     else:
-                        state["notice"] = "怪物图鉴（%d 种）：%s" % (
-                            book.discovered(), book.summary())
+                        state["notice"] = ("怪物图鉴（%d 种）：%s" % (
+                            book.discovered(), book.summary()))[:64]
                 elif btn == "emotes":
                     state["notice"] = "表情：桌宠尚未开放"
             finally:

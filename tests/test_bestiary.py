@@ -21,6 +21,20 @@ def main_():
     check_true("from_state 清洗非法与零值",
                b2.discovered() == 1 and b2.count("nymph") == 3)
     check_true("to_state 往返", bestiary.Bestiary(b2.to_state()).count("nymph") == 3)
+    # 原版 CommonEnemyUICollectionInfoProvider 解锁阈值：1 / 10 / 25 / 50
+    b3 = bestiary.Bestiary()
+    seen = []
+    for k in range(0, 51):
+        if k:
+            b3.record("slime")
+        if k in (0, 1, 9, 10, 24, 25, 49, 50):
+            seen.append((k, b3.unlock_state("slime")))
+    check_true("图鉴解锁分级对齐原版 0/1/10/25/50",
+               seen == [(0, 0), (1, 1), (9, 1), (10, 2), (24, 2),
+                        (25, 3), (49, 3), (50, 4)], str(seen))
+    check_true("summary 带原版解锁状态名称",
+               "仅肖像" in bestiary.Bestiary({"slime": 1}).summary()
+               and "可看掉落与掉率" in bestiary.Bestiary({"slime": 50}).summary(), "")
 
     p = pet(hidden=True, boss=True)
     try:

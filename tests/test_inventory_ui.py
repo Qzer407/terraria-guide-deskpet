@@ -121,30 +121,30 @@ def main():
                    and any(canvas.type(i) == "rectangle"
                            for i in canvas.find_all()))
 
-        # 快速堆叠
-        p.inventory.main[20] = {"id": "apple", "count": 9995}
-        # 先挪出一部分让苹果跨两堆：main[1]=4, main[20]=9999 -> 合并后 9999 + 4
+        # 快速堆叠：原版需要附近箱子/存钱罐；桌宠没有，应为 no-op 并提示
         p.inventory.main[1] = {"id": "apple", "count": 4}
         p.inventory.main[20] = {"id": "apple", "count": 9999}
         qx, qy = center(btns["quickstack"])
         click_xy(qx, qy)
-        check_true("快速堆叠按钮合并同类堆叠（后堆补满前堆直到 9999 上限）",
-                   p.inventory.main[1] == {"id": "apple", "count": 9999}
-                   and p.inventory.main[20] == {"id": "apple", "count": 4}
+        check_true("快速堆叠按钮：没有附近箱子时不改背包并给出原版语义提示",
+                   p.inventory.main[1] == {"id": "apple", "count": 4}
+                   and p.inventory.main[20] == {"id": "apple", "count": 9999}
                    and p.inventory.count_main("apple") == 10003
-                   and "合并" in st["notice"], st["notice"])
+                   and "附近没有" in st["notice"], st["notice"])
 
-        # 整理
+        # 整理：保留快捷栏 0..9（main[0] 石块 5 不动），只排 10..49
+        p.inventory.main = [None] * 50
         p.inventory.main[0] = {"id": "stone", "count": 5}
+        p.inventory.main[10] = {"id": "stone", "count": 3}
         p.inventory.main[30] = {"id": "apple", "count": 2}
         sx, sy = center(btns["sort"])
         click_xy(sx, sy)
-        check_true("整理按钮把食物排到材料前并压缩空槽",
-                   p.inventory.main[0]["id"] == "apple"
-                   and p.inventory.main[1]["id"] == "apple"
-                   and p.inventory.main[2]["id"] == "stone"
-                   and p.inventory.main[3] is None
-                   and st["notice"] == "已整理", str(p.inventory.main[:4]))
+        check_true("整理按钮保留快捷栏，10..49 食物排材料前并压缩空槽",
+                   p.inventory.main[0] == {"id": "stone", "count": 5}
+                   and p.inventory.main[10] == {"id": "apple", "count": 2}
+                   and p.inventory.main[11] == {"id": "stone", "count": 3}
+                   and p.inventory.main[12] is None
+                   and st["notice"] == "已整理", str(p.inventory.main[:12]))
 
         # 图鉴 / 表情按钮可点（桌宠未开放，给提示）
         ex, ey = center(btns["emotes"])

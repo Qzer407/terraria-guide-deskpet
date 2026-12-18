@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+import os
+
 from harness import check_true as check, finish, pet, pump, close
 
 import deskpet.art as art
@@ -155,6 +157,18 @@ def main():
               or art.mouth_point() == (1.0 - art._rig_point_canvas(*rig.MOUTH_PIXEL)[0],
                                        art._rig_point_canvas(*rig.MOUTH_PIXEL)[1]),
               str(art.mouth_point()))
+        from deskpet import player_rig as _pr
+        check("嘴部锚点按原版 Player.MouthPosition 公式：MountedCenter(20,31)+(8,-4)",
+              _pr.mouth_pixel(1) == (28.0, 27.0)
+              and _pr.mouth_pixel(-1) == (12.0, 27.0)
+              and art.mouth_point() == (
+                  1.0 - art._rig_point_canvas(28.0, 27.0)[0],
+                  art._rig_point_canvas(28.0, 27.0)[1]),
+              "px=%s mouth=%s" % (_pr.mouth_pixel(1), art.mouth_point()))
+        from deskpet import paths as _paths
+        check("原版第三类语音 player_hit_default.wav 已就位",
+              os.path.isfile(_paths.VOICE_FILES["hurt_default"]),
+              _paths.VOICE_FILES["hurt_default"])
     finally:
         character.set_current(character.Character.from_dict(saved))
         art.invalidate_appearance()
