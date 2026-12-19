@@ -59,6 +59,28 @@ def main():
     check_true("空中帧率更高", air_ms < ground_ms,
                "空中 %dms，地面 %dms" % (air_ms, ground_ms))
 
+    # ---------- 1c. 原版玩家水平移动：0.08 加速 / 0.2 减速 / 3.0 上限 ----------
+    p.vx_tick = 0.0
+    p.step_run_x(1, 1.0 / 60.0)
+    check("加速 1 tick", 0.08, p.vx_tick, 0.005, "px/tick")
+    for _ in range(9):
+        p.step_run_x(1, 1.0 / 60.0)
+    check("加速 10 tick", 0.80, p.vx_tick, 0.01, "px/tick")
+    for _ in range(30):
+        p.step_run_x(1, 1.0 / 60.0)
+    check("加速到顶", og.PLAYER_VMAX, p.vx_tick, 0.001, "px/tick")
+    p.step_run_x(0, 1.0 / 60.0)
+    check("地面松手减速 1 tick", 2.80, p.vx_tick, 0.01, "px/tick")
+    p.step_run_x(0, 1.0 / 60.0, on_ground=False)
+    check("空中松手减速减半", 2.70, p.vx_tick, 0.01, "px/tick")
+    p.vx_tick = 0.0
+    for _ in range(60):
+        p.step_run_x(1, 1.0 / 60.0)
+    check_true("跑/走同速，没有 1.6 倍加速", abs(p.vx_tick - 3.0) < 1e-6,
+               "vx_tick=%.3f RUN_BOOST=%.2f" % (p.vx_tick, og.RUN_BOOST))
+    p.vx_tick = 0.0
+    p.vx = 0.0
+
     # ---------- 2. 史莱姆抛物线 ----------
     p.takeover = True              # 关掉自动射箭，免得箭把它推走
     b = p.battle

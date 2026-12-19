@@ -94,12 +94,14 @@ def main_():
     tick(p, 0.25)
     press(p, input_hook.VK_A, 0.3)
     tick(p, 0.1)
-    still_walking = p.mode == "walk"
+    # 原版松手后按 runSlowdown=0.2 px/tick² 滑停，0.1s 时还在减速是正常的
     x_a = p.x
     tick(p, 0.5)
-    check_true("散步被打断后松手就站住",
-               not still_walking and p.mode == "idle" and abs(p.x - x_a) < 3.0,
-               "mode=%s，松手后又挪了 %.1f px" % (p.mode, p.x - x_a))
+    check_true("散步被打断后松手按原版减速停下",
+               p.mode == "idle" and abs(p.x - x_a) < 3.0
+               and abs(p.vx_tick) < 1e-4,
+               "mode=%s，松手后又挪了 %.1f px，vx_tick=%.3f"
+               % (p.mode, p.x - x_a, p.vx_tick))
 
     # ---- 接管里点左键射箭时，吃东西也得让路（test_loot 里已验，这里补摸头） ----
     p.set_mode("idle")

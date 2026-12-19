@@ -283,6 +283,7 @@ class DeskPet:
         self.mode_until = 0.0
         self.dir = 1
         self.vx = 0.0
+        self.vx_tick = 0.0       # 原版玩家水平速度（游戏 px/tick，Player.cs runAcceleration）
         self.vy = 0.0
         self.target_x = self.x
         # 原版 PlayerEyeHelper：每 tick 驱动眼皮帧（眨眼由它决定，不再随机计时）
@@ -774,6 +775,7 @@ class DeskPet:
         self.drag_grab = (event.x_root - self.x, event.y_root - self.y)
         self.press_pos = (event.x_root, event.y_root)
         self.vx = self.vy = 0.0
+        self.vx_tick = 0.0
 
     def on_drag(self, event):
         if self.takeover or not self.dragging:
@@ -839,6 +841,11 @@ class DeskPet:
         # 「动作在走」和「玩家按着方向键走出来的 walk」，别让一松手还顺着旧目标走
         if mode not in ("walk", "run", "turn"):
             self._auto_walk = False
+        # 站住 / 睡觉 / 摸摸头等原地动作：清掉残留水平速度，别边睡边滑行
+        if mode in ("idle", "sleep", "eat", "pet", "transform", "roll",
+                    "curl", "chop", "mine", "fish", "drag", "turn"):
+            self.vx_tick = 0.0
+            self.vx = 0.0
 
     def now(self):
         return timebase.now()
@@ -857,6 +864,53 @@ class DeskPet:
         Well Fed 原版 moveSpeed +20%（Player.cs L12626）。"""
         boost = 1.0 + self.buffs.stats().get("move_speed", 0.0)
         return og.v(og.TOWN_VMAX, self.zoom) * boost
+
+    def step_run_x(self, control, dt, on_ground: bool = True):
+        """按原版 Player.cs 水平移动逻辑走一小步（游戏 60Hz tick）。
+
+        - 加速：runAcceleration = 0.08 px/tick²（moveSpeed 加成同时乘给加速度与上限）
+        - 松手：地面 runSlowdown = 0.2 px/tick²，空中减半
+        - 反向：先按 runSlowdown 刹住反向速度，再按 runAcceleration 加速
+        - 上限：maxRunSpeed = 3.0 px/tick（moveSpeed 加成后 ×1.2 = 3.6）
+        """
+        try:
+            control = int(control)
+        except (TypeError, ValueError):
+            control = 0
+        control = -1 if control < 0 else (1 if control > 0 else 0)
+        boost = 1.0 + self.buffs.stats().get("move_speed", 0.0)
+        vmax = og.PLAYER_VMAX * boost
+        accel = og.PLAYER_RUN_ACCEL * boost
+        slow = og.PLAYER_RUN_SLOWDOWN
+        ticks = max(0.0, min(float(dt), 0.25)) * 60.0
+        v = float(getattr(self, "vx_tick", 0.0))
+        while ticks > 1e-9:
+            s = 1.0 if ticks >= 1.0 else ticks
+            ticks -= s
+            if control < 0 and v > -vmax:
+                if v > slow:
+                    v -= slow * s
+                v -= accel * s
+                if v < -vmax:
+                    v = -vmax
+            elif control > 0 and v < vmax:
+                if v < -slow:
+                    v += slow * s
+                v += accel * s
+                if v > vmax:
+                    v = vmax
+            elif control == 0:
+                sl = slow if on_ground else slow * 0.5
+                if v > sl:
+                    v -= sl * s
+                elif v < -sl:
+                    v += sl * s
+                else:
+                    v = 0.0
+            self.x += og.v(v, self.zoom) * s / 60.0
+        self.vx_tick = v
+        self.vx = og.v(v, self.zoom)
+        return self.x
 
     # ---------------- 战斗相关 ---------------- #
     def face_to(self, x):
@@ -1024,6 +1078,8 @@ class DeskPet:
         self.jz = 0.0
         self.jv = 0.0
         self.vy = 0.0
+        self.vx_tick = 0.0
+        self.vx = 0.0
         spot = getattr(self, "sleep_spawn", None)
         if isinstance(spot, dict):
             # 原版床设了出生点：按出生点所在显示器工作区夹取（支持多屏）。

@@ -91,9 +91,15 @@ PLAYER_VMAX = 3.0
 TOWN_VMAX = PLAYER_VMAX
 TOWN_ACCEL = 0.07       # [代码] num23 = 0.07f 加速度
 
-# 原版水平速度上限 = 1.6 × 基础速度（+60%）。来源：[wiki] Movement speed。
-# 以前这里写 2.0 是自造的「快走 2 倍」，原版没有这个倍率。
-RUN_BOOST = 1.6
+# 原版 Player.originalRunSpeed = 3f、runAcceleration = 0.08f、runSlowdown = 0.2f。
+# 来源：反编译 Player.cs L2508 / L2522 / L2524（移动逻辑 L20994-21305）。
+# 移动速度加成（Well Fed 等）同 L28732-28733：runAcceleration 与 maxRunSpeed 同乘 moveSpeed。
+PLAYER_RUN_ACCEL = 0.08
+PLAYER_RUN_SLOWDOWN = 0.2
+
+# 原版没有单独的「跑步 1.6 倍」：按下左右键最高就是 3 px/tick（180 px/s），
+# 跑/走只是动画状态；之前自造的 1.6 倍会让向导跑得比原版玩家快 60%。
+RUN_BOOST = 1.0
 
 # --------------------------------------------------------------------------- #
 # Fighter AI（宁芙 type 196）：Terraria.NPC.AI_003_Fighters

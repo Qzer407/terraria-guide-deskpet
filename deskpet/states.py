@@ -94,6 +94,10 @@ def tick_jump(pet, dt, ground_y):
 # --------------------------------------------------------------------------- #
 def state_idle(pet, t, dt, ground_y):
     """站着：先捡脚下的东西，其次去站窗口（默认关），最后才是自己瞎逛。"""
+    # 原版松手后按 runSlowdown 滑停（不会一帧瞬停），停下前保持落地
+    if abs(getattr(pet, "vx_tick", 0.0)) > 1e-4:
+        pet.step_run_x(0, dt, on_ground=True)
+        pet._place()
     fighting = pet.battle.active or pet.event.active
     gate = getattr(pet, "gate", None)
     # 有人占着更高优先级的活儿（玩家动作 / 打怪 / 挖碑 / 捡东西）就别自己找事做
@@ -137,29 +141,57 @@ def state_idle(pet, t, dt, ground_y):
 
 
 def state_walk(pet, t, dt, ground_y):
-    """走 / 跑同一套：朝 target_x 挪，到了就回 idle。"""
-    m = pet.mode
-    boost = og.RUN_BOOST if m == "run" else 1.0
-    # 走位（_fleeing）不再额外加速：跑起来是 1.6 倍速，看着像瞬移。
-    # 原版没有「起步再冲一段」的额外加成，这里也不加。
-    speed = pet._speed() * boost
+    """走 / 跑同一套：按原版玩家水平加速度/减速朝 target_x 走，到了就回 idle。
+
+    原版没有「跑 1.6 倍」，walk / run 的位移上限都是 3.0 px/tick；
+    区别只在动画状态。到点前会提前反向制动，免得按 0.2 px/tick² 的
+    原版减速冲过头。
+    """
     dx = pet.target_x - pet.x
-    if abs(dx) < 3:
+    v = float(getattr(pet, "vx_tick", 0.0))
+    sign = 1 if dx >= 0 else -1
+    slow = og.PLAYER_RUN_SLOWDOWN
+    boost = 1.0 + pet.buffs.stats().get("move_speed", 0.0)
+    reverse_decel = slow + og.PLAYER_RUN_ACCEL * boost
+
+    if abs(dx) < 2.0 and abs(v) < 0.25:
+        pet.vx_tick = 0.0
+        pet.vx = 0.0
         pet._fleeing = False
         pet.loot_sys.target = None
         pet.set_mode("idle")
         pet.next_wander = timebase.now() + random.uniform(6, 16)
         return
-    pet.dir = 1 if dx > 0 else -1
-    step = pet.dir * speed * dt
-    if abs(step) > abs(dx):
-        step = dx
+
+    vt = v * sign                       # 朝目标方向的速度（游戏 px/tick）
+    brake_dist = (vt * vt) / (2.0 * reverse_decel) if vt > 0.0 else 0.0
+    if abs(dx) <= brake_dist + 0.8:
+        # 快到目标：朝反方向按键制动（原版玩家松手/反向操作）
+        control = -sign if vt > 0.05 else 0
+    else:
+        control = sign
+    pet.dir = sign
     prev_x = pet.x
-    pet.x += step
+    pet.step_run_x(control, dt, on_ground=True)
+    # 贴近目标且速度已经很小：直接落点收步，避免亚像素来回抖
+    if abs(pet.target_x - pet.x) < 2.5 and abs(pet.vx_tick) < 0.6:
+        pet.x = pet.target_x
+        pet.vx_tick = 0.0
+        pet.vx = 0.0
     pet.y += (ground_y - pet.y) * min(1.0, dt * 12)
     pet._place()
+    if abs(pet.target_x - pet.x) < 2.0 and abs(pet.vx_tick) < 0.25:
+        pet.vx_tick = 0.0
+        pet.vx = 0.0
+        pet._fleeing = False
+        pet.loot_sys.target = None
+        pet.set_mode("idle")
+        pet.next_wander = timebase.now() + random.uniform(6, 16)
+        return
     # 兜底：顶到屏幕边或被夹住，一步都挪不动时别再原地踏步
     if abs(pet.x - prev_x) < 0.02 and (t - pet.mode_t0) > 0.5:
+        pet.vx_tick = 0.0
+        pet.vx = 0.0
         pet._fleeing = False
         pet.set_mode("idle")
         pet.next_wander = timebase.now() + random.uniform(6, 16)
@@ -353,8 +385,9 @@ def takeover(pet, t, dt, ground_y):
          - (1 if (input_hook.VK_A in keys or input_hook.VK_LEFT in keys) else 0)
     if ax:
         pet.dir = ax
-        # 手操就是原版玩家跑速 3 px/tick（PLAYER_VMAX）
-        pet.x += ax * og.v(og.PLAYER_VMAX, pet.zoom) * dt
+    # 手操与原版玩家同一条移动曲线：0.08 px/tick² 加速、0.2 px/tick² 减速、上限 3.0
+    if ax or abs(getattr(pet, "vx_tick", 0.0)) > 1e-4:
+        pet.step_run_x(ax, dt, on_ground=(pet.jz <= 0.5))
 
     # 竖直：v -= g·dt；落回地面时压一下（精确积分，30fps 下跳高才不会少算）
     landed_other = False
@@ -386,7 +419,7 @@ def takeover(pet, t, dt, ground_y):
         want = "jump"
     elif pet.mode == "land" and t - pet.mode_t0 < 0.18:
         want = "land"
-    elif ax:
+    elif ax or abs(getattr(pet, "vx_tick", 0.0)) > 0.05:
         want = "walk"
     else:
         want = "idle"
