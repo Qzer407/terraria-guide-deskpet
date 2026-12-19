@@ -125,7 +125,8 @@ class Arrows:
         if damage is None:
             damage = og.ARROW_DMG if team == "guide" else 0
         self.arrows.append({"x": ax, "y": ay, "vx": vx, "vy": vy,
-                            "item": item, "trav": 0.0, "team": team, "dmg": damage})
+                            "item": item, "trav": 0.0, "age": 0.0,
+                            "team": team, "dmg": damage})
 
     def shoot_at(self, hx, hy, tx, ty, team="guide", damage=None):
         """从 (hx,hy) 朝 (tx,ty) 直线射一箭，速度用原版箭速。"""
@@ -178,6 +179,7 @@ class Arrows:
                         break
                 if hit is not None:
                     break
+            a["age"] = a.get("age", 0.0) + dt
             a["trav"] += dist
             try:
                 canvas.coords(a["item"], a["x"] - vl, a["y"] - vt)
@@ -190,7 +192,10 @@ class Arrows:
                     pass
                 hit.on_hit(a["x"], a["y"], a.get("dmg", og.ARROW_DMG))
                 continue
-            if (a["trav"] > 2600 or a["x"] < vl - 200 or a["x"] > vl + vw + 200
+            # 原版 Projectile.timeLeft：生成 1200 tick（20 秒）后消失；
+# 桌宠再加一条舞台外裁剪，免得箭飞出屏幕后还白占一个画布图元
+            if (a["age"] * 60.0 >= og.ARROW_LIFE_TICKS
+                    or a["x"] < vl - 200 or a["x"] > vl + vw + 200
                     or a["y"] < vt - 200 or a["y"] > vt + vh + 200):
                 try:
                     canvas.delete(a["item"])

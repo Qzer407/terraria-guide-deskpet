@@ -47,15 +47,15 @@ def main():
                "CRIT_MULT=%.1f" % og.CRIT_MULT)
 
     # ---- 4. 结算顺序：先减防，暴击再翻倍（原版顺序） ----
-    # 非暴击：reduce_outgoing(9, 6) = 6
+    # 1.4.5.8：木弓 13 + 木箭 5 = 18 伤（Item.cs case 3480 / case 40 + PickAmmo）
     normal = og.reduce_outgoing(og.ARROW_DMG, 6)
-    check("非暴击 9 撞 6 防", 6, normal, 0, "点")
-    # 暴击：先减防 9 - ceil(6/2)=6，再 ×2 = 12（不是先翻倍 18 再减防）
+    check("非暴击 18 撞 6 防", 15, normal, 0, "点")
+    # 暴击：先减防 18 - ceil(6/2)=15，再 ×2 = 30（不是先翻倍 36 再减防）
     crit = og.reduce_outgoing(og.ARROW_DMG, 6) * og.CRIT_MULT
-    check("暴击 减防后翻倍 = 12", 12, crit, 0, "点")
-    # 暴击保底：减防后保底 1，暴击 ×2 = 2（不会出现 1 点的暴击）
+    check("暴击 减防后翻倍 = 30", 30, crit, 0, "点")
+    # 暴击保底：18 - ceil(16/2)=10，暴击 ×2 = 20
     crit_min = og.reduce_outgoing(og.ARROW_DMG, 16) * og.CRIT_MULT
-    check("暴击保底 2", 2, crit_min, 0, "点")
+    check("暴击减防后 = 20", 20, crit_min, 0, "点")
     info("木箭总伤", "ARROW_DMG=%d（弓 %d + 箭 %d）"
          % (og.ARROW_DMG, og.BOW_DMG, og.ARROW_AMMO_DMG))
 

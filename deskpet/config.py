@@ -137,20 +137,20 @@ SLIME_BIG_EVERY = 4          # [代码] 连跳 4 次来一次大跳（ai[0] 到 
 # --------------------------------------------------------------------------- #
 # 木弓 / 木箭
 # --------------------------------------------------------------------------- #
-BOW_USE = 30 * TICK     # [wiki] useTime 30 tick = 0.5 秒一箭
-BOW_SHOT_V = 6.1        # [wiki] 弓的射速；木弓击退 0（No knockback）
-ARROW_V = 3.0           # [wiki] 木箭射速；木箭击退 2（Very weak knockback）
-ARROW_V_TOTAL = BOW_SHOT_V + ARROW_V        # 9.1 px/tick = 546 游戏 px/s
+BOW_USE = 25 * TICK     # [代码] Item.cs case 3480：useTime = useAnimation = 25 tick
+BOW_SHOT_V = 6.6        # [代码] SetDefaults1(99) shootSpeed = 6.6f（case 3480 未覆盖）
+ARROW_V = 3.0           # [代码] Item.cs case 40：木箭 shootSpeed = 3.0f
+ARROW_V_TOTAL = BOW_SHOT_V + ARROW_V        # PickAmmo: speed += item.shootSpeed → 9.6 px/tick
 ARROW_LEN = 32          # [素材] wooden_arrow.png 就是 32 游戏像素长 = 0.57 倍身高
+ARROW_LIFE_TICKS = 1200  # [代码] Projectile.SetDefaults type 1 (Wooden Arrow): timeLeft = 1200
 
 # 箭画多长（游戏像素）：原版木箭 14x32（宽×高），按 1:1 贴；只影响画多大，不影响飞多快。
 ARROW_DRAW = 32
 
-# [估] 原版箭是受重力的（「小丑箭不受重力」正是因为其它箭都受）。
-# 但 1.4.5 里重力不是 Projectile 上的单一常量，而是散在各个 aiStyle 分支里，
-# 我没能从反编译结果里定位到木箭（aiStyle 1）那一支的确切数值。
-# 这里取 0.02 px/tick²（飞 0.5 秒下坠约 1 个身位）当可见的弱下坠，属估算值。
-ARROW_G = 0.02
+# [代码] Projectile.AI_001（木箭 aiStyle=1）逐行核对：整个分支不修改 velocity.Y，
+# 木箭没有重力（沿出手方向直线飞，直到命中或 timeLeft=1200 tick 结束）。
+# 旧值 0.02 是估算的「弱下坠」，与反编译源不符，已归零。
+ARROW_G = 0.0
 
 
 # --------------------------------------------------------------------------- #
@@ -233,9 +233,11 @@ BUNNY_CONTACT_DMG = 0       # 预留：兔子不主动攻击，暂无调用点
 # 兔子击退抗性 0%（全额被击退）；不掉币。血月变体（腐化/血腥兔 250/10/15/50%）未做。
 BUNNY_KB_RESIST = 0.0
 
-# 木弓基础伤害 4（terraria.tools / Kiwix《Bows》），木箭伤害 5（1.4.4，
-# terrariazenith《Wooden Arrow》、九游 1.4.4 箭表）；弓 + 箭合计单发 9 伤。
-BOW_DMG = 4
+# [代码] Item.cs 1.4.5.8：木弓 case 3480 调 SetDefaults1(99) 后覆盖 damage = 13、
+# useAnimation = useTime = 25、value = 10500；木箭 case 40 damage = 5、shootSpeed = 3.0。
+# 原版 Player.PickAmmo：Damage(弓) += num(箭) → 单发合计 13 + 5 = 18。
+# 旧值 4 + 5 = 9 来自旧版 wiki，1.4.5.8 木弓已加强，已按反编译源更新。
+BOW_DMG = 13
 ARROW_AMMO_DMG = 5
 ARROW_DMG = BOW_DMG + ARROW_AMMO_DMG
 

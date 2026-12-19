@@ -154,9 +154,9 @@ def main():
                  for a_, b in zip(trace, trace[1:]))
     v = vel[len(vel) // 2]
     check("箭初速", og.v(og.ARROW_V_TOTAL, zoom), v, og.v(og.ARROW_V_TOTAL, zoom) * 0.08, "px/s")
-    drop_expect = 0.5 * og.acc(og.ARROW_G, zoom) * dt * dt
-    check("箭下坠", drop_expect, a["y"] - y0, max(2.0, drop_expect * 0.8), "px",
-          "0.3s 内，很弱的弧线")
+    # Projectile.AI_001 木箭分支不改 velocity.Y：原版木箭是直线弹道，没有重力
+    check_true("箭不坠（原版 AI_001 无重力）", abs(a["y"] - y0) < 1.5,
+               "0.3s 位移 y %.1f -> %.1f，ARROW_G=%.3f" % (y0, a["y"], og.ARROW_G))
 
     # ---------- 4. 落地那一帧窗口就得挪到落点 ----------
     # 重构时把「掉落分支末尾无条件 _place()」写成了「还在空中才 _place()」：
