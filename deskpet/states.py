@@ -65,14 +65,17 @@ def tick_fall(pet, dt, ground_y, dust=True):
     return True
 
 
-def tick_jump(pet, dt, ground_y):
+def tick_jump(pet, dt, ground_y, holding=True):
     """腾空一帧。落回地面或半路踩到平台就切 land，返回 True 表示还在空中。"""
     h = pet._win_size()[1]
     prev_feet = pet.y + h
-    pet.jz, pet.jv = jump_step(pet.jz, pet.jv, dt, pet.zoom)
+    pet.jz, pet.jv, pet.jump_hold = jump_step(
+        pet.jz, pet.jv, dt, pet.zoom,
+        getattr(pet, "jump_hold", 0.0), holding)
     if pet.jz <= 0.0:
         pet.jz = 0.0
         pet.jv = 0.0
+        pet.jump_hold = 0.0
         if not pet._try_land_platform(prev_feet, ground_y + h):
             pet.y = ground_y
         pet.set_mode("land", LAND_ON_PLATFORM)
@@ -83,6 +86,7 @@ def tick_jump(pet, dt, ground_y):
     if pet.jv < 0.0 and pet._try_land_platform(prev_feet, new_y + h):
         pet.jz = 0.0
         pet.jv = 0.0
+        pet.jump_hold = 0.0
         pet.set_mode("land", LAND_ON_PLATFORM)
         return False
     pet.y = new_y
@@ -379,7 +383,8 @@ def takeover(pet, t, dt, ground_y):
     if pet._jump_queued:
         pet._jump_queued = False
         if pet.jz <= 0.5 and pet.mode != "drag":
-            pet.jv = og.v(og.JUMP_V_EQ, pet.zoom)
+            pet.jv = og.v(og.JUMP_V, pet.zoom)
+            pet.jump_hold = float(og.JUMP_HOLD)
 
     ax = (1 if (input_hook.VK_D in keys or input_hook.VK_RIGHT in keys) else 0) \
          - (1 if (input_hook.VK_A in keys or input_hook.VK_LEFT in keys) else 0)
@@ -393,10 +398,14 @@ def takeover(pet, t, dt, ground_y):
     landed_other = False
     if is_airborne(pet.jz, pet.jv):
         prev_feet = pet.y + h
-        pet.jz, pet.jv = jump_step(pet.jz, pet.jv, dt, pet.zoom)
+        pet.jz, pet.jv, pet.jump_hold = jump_step(
+            pet.jz, pet.jv, dt, pet.zoom,
+            getattr(pet, "jump_hold", 0.0),
+            holding=(input_hook.VK_SPACE in keys))
         if pet.jz <= 0.0:
             pet.jz = 0.0
             pet.jv = 0.0
+            pet.jump_hold = 0.0
             # 跳过界的时候正好落在一块标题栏 / 任务栏上就踩住它
             if pet._try_land_platform(prev_feet, ground_y + h):
                 landed_other = True
@@ -405,6 +414,7 @@ def takeover(pet, t, dt, ground_y):
             # 上升穿过平台、下落时踩到：就地站住
             pet.jz = 0.0
             pet.jv = 0.0
+            pet.jump_hold = 0.0
             landed_other = True
             pet.set_mode("land", 0.18)
 

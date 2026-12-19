@@ -12,6 +12,7 @@ from deskpet import timebase  # noqa: E402
 
 sys.path.insert(0, ROOT)
 
+from deskpet import body  # noqa: E402
 from deskpet import config as og  # noqa: E402
 from deskpet import states  # noqa: E402
 
@@ -34,6 +35,27 @@ def main():
         apex = max(apex, p.jz)
     expect = og.dist(og.JUMP_PEAK, zoom)
     check("向导跳高", expect, apex, expect * 0.05, "px")
+
+    # 原版 Player.cs 起跳：按住 controlJump 的 15 tick 匀速 -5.01 px/tick，
+    # 之后才吃 gravity 0.4；中途松键立刻下落（短跳）。
+    jz = 0.0
+    jv = body.jump_takeoff(1.0)
+    hold = float(og.JUMP_HOLD)
+    for _ in range(15):
+        jz, jv, hold = body.jump_step(jz, jv, 1.0 / 60.0, 1.0, hold, True)
+    check("起跳 15 tick 匀速上升 15×5.01", 75.15, jz, 0.02, "px")
+    full_peak = jz
+    for _ in range(60):
+        jz, jv, hold = body.jump_step(jz, jv, 1.0 / 60.0, 1.0, hold, True)
+        full_peak = max(full_peak, jz)
+    short = 0.0
+    sjz, sjv, sh = 0.0, body.jump_takeoff(1.0), float(og.JUMP_HOLD)
+    for _ in range(60):
+        sjz, sjv, sh = body.jump_step(sjz, sjv, 1.0 / 60.0, 1.0, sh, False)
+        short = max(short, sjz)
+    check_true("全跳约 100 游戏像素，松键是原版短跳", 98.0 < full_peak < 104.0
+               and short < full_peak * 0.5,
+               "full=%.2f short=%.2f" % (full_peak, short))
 
     # ---------- 1b. 跳跃分三段姿势，空中还加帧 ----------
     # 抛物线顶点那一帧位移不到半个像素，只靠位置动看着就是「卡了一帧」：

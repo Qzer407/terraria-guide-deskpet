@@ -360,6 +360,7 @@ class DeskPet:
         self.keys = set()
         self.jz = 0.0            # 离地高度
         self.jv = 0.0            # 竖直速度
+        self.jump_hold = 0.0     # 原版 jumpHeight 剩余保持 tick（15）
         self.attack_until = 0.0
         self.next_shot = 0.0
         self._jump_queued = False
@@ -772,6 +773,7 @@ class DeskPet:
         self.drag_moved = False
         self.jz = 0.0
         self.jv = 0.0
+        self.jump_hold = 0.0
         self.drag_grab = (event.x_root - self.x, event.y_root - self.y)
         self.press_pos = (event.x_root, event.y_root)
         self.vx = self.vy = 0.0
@@ -1077,6 +1079,7 @@ class DeskPet:
         self._hop = None
         self.jz = 0.0
         self.jv = 0.0
+        self.jump_hold = 0.0
         self.vy = 0.0
         self.vx_tick = 0.0
         self.vx = 0.0
@@ -1694,8 +1697,9 @@ class DeskPet:
     def _start_jump(self):
         self.jz = 0.0
         self.perch_sys.ignore_land = None   # 主动跳：上一块平台照样能落回去
-        # 原版基础跳高 6.27 格 = 100.33 游戏像素，换算成等效初速度（见 original.py）
+        # 原版 Player.cs：起跳 velocity.Y = -jumpSpeed(5.01)，jump = jumpHeight(15)
         self.jv = jump_takeoff(self.zoom)
+        self.jump_hold = float(og.JUMP_HOLD)
         self.set_mode("jump")
 
     # ---------------- 接管操控 ----------------
@@ -1727,6 +1731,7 @@ class DeskPet:
             self.next_wander = timebase.now() + random.uniform(6, 14)
         self.jz = 0.0
         self.jv = 0.0
+        self.jump_hold = 0.0
         # 站窗口上切接管就留在平台上，别先摔回地面再弹回去
         self.y = self._stand_y()
         self._place()

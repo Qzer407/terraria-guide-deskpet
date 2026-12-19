@@ -308,6 +308,7 @@ class PerchSystem:
         pet.vy = 0.0
         pet.jz = 0.0
         pet.jv = 0.0
+        pet.jump_hold = 0.0
         pet._place()
         pet.spawn_dust(3)
         return True
