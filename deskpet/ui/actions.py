@@ -476,12 +476,27 @@ def show_status(pet):
     stats = (f"饱食 {int(pet.hunger)} · 心情 {int(pet.mood)} · "
              f"亲密 {int(pet.intimacy)}")
     footer = f"现在 {world.phase()} · 天气{sky}"
+    max_hp = max(1, int(getattr(pet, "max_hp", og.GUIDE_MAX_HP)
+                        or og.GUIDE_MAX_HP))
+    hp = max(0, min(max_hp, int(getattr(pet, "hp", max_hp))))
+    max_mana = max(0, int(getattr(pet, "max_mana", og.PLAYER_BASE_MANA)
+                          or og.PLAYER_BASE_MANA))
+    mana = max(0, min(max_mana, int(getattr(pet, "mana", max_mana))))
+    try:
+        defense = int(round(og.GUIDE_DEFENSE
+                            + pet.buffs.stats().get("defense", 0.0)))
+    except Exception:
+        defense = int(og.GUIDE_DEFENSE)
+    vitals = {"hp": hp, "max_hp": max_hp, "mana": mana,
+              "max_mana": max_mana, "defense": defense}
     inv = getattr(pet, "inventory", None)
     if inv is not None:
         # 背包模型直接驱动 UI：槽位可交换 / 进垃圾桶 / 整理 / 快速堆叠
-        return show_inventory(pet, inventory=inv, stats=stats, footer=footer)
+        return show_inventory(pet, inventory=inv, stats=stats, footer=footer,
+                              vitals=vitals)
     return show_inventory(pet, items=items, coin_items=coin_items,
-                          ammo_items=[], stats=stats, footer=footer)
+                          ammo_items=[], stats=stats, footer=footer,
+                          vitals=vitals)
 
 
 def _about_icon(path, box=None):

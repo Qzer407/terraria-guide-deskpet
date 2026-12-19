@@ -378,6 +378,9 @@ class DeskPet:
         # 战斗生命：木套装玩家口径 100 HP、防御 3；归零进入死亡 → 墓碑 → 离场 → 复活
         self.max_hp = og.GUIDE_MAX_HP
         self.hp = self.max_hp
+        # 玩家魔力：原版初始 20（每颗魔力星 20），暂不参与施法，供原版背包面板显示。
+        self.max_mana = og.PLAYER_BASE_MANA
+        self.mana = self.max_mana
         # 动作优先级闸门：玩家动作 > 打怪 > 挖墓碑 > 拾取 > 自发动作。
         # 见 action_priority.py 顶部那张表；所有会「抢人」的来源都过它。
         self.gate = action_priority.Gate()

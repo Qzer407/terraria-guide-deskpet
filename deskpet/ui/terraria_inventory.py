@@ -51,6 +51,49 @@ STEP_SRC = 56.0
 ORIGIN = 20
 SIZE_LIMIT = 32.0
 
+# 装备 / 社交（时装）/ 染料 三列（Main.cs DrawInventory 59179-59324）。
+# 屏幕右侧锚定，列间距 47；默认经典角色显示 8 行 = 3 护甲 + 5 饰品
+# （恶魔之心/大师模式额外两行未解锁时不绘制，num19=8、num37=7）。
+EQUIP_TOP = 174
+EQUIP_RIGHT_MARGIN = 92       # 右列（实际装备）x = WIN_W - 92
+EQUIP_MIDDLE_MARGIN = 139     # 中列（社交/时装）x = WIN_W - 139
+EQUIP_DYE_MARGIN = 186        # 左列（染料）x = WIN_W - 186
+EQUIP_STEP = 56.0 * INVENTORY_SCALE
+EQUIP_ROWS = 8                # 3 护甲 + 5 配饰（原版默认经典槽数）
+EQUIP_ACCESSORY_YOFF = 4      # slot > 2 时下移 4
+EQUIP_TICK_X_MARGIN = 58      # 配饰可见勾选 x = WIN_W - 58
+EQUIP_TICK_YOFF = -2
+EQUIP_TICK_W, EQUIP_TICK_H = 16, 12
+EQUIP_PLACEHOLDER_SCALE = 32.0
+EQUIP_PLACEHOLDER_ALPHA = 0.35
+# 原版 ItemSlot.LoadoutSlotColors[0] 乘 Main.inventoryBack(220,220,220,220)
+# contexts 8/10 实际装备、9/11 社交、12 染料（ItemSlot.cs 365-371、3234-3295）。
+EQUIP_TINT = (43, 91, 55, 220)
+VANITY_TINT = (40, 91, 85, 220)
+DYE_TINT = (39, 73, 91, 220)
+# 防御盾牌：DrawDefenseCounter 中心 x = 染料列 x - 118 = WIN_W - 210，
+# y = 最后一行槽位中心（实际装备列第 8 行，y 偏移 4）。
+DEFENSE_CENTER_MARGIN = 210
+DEFENSE_SRC_W, DEFENSE_SRC_H = 52, 48   # Extra_58.png 3×2 帧（156×96）
+
+# 经典 HUD 红心 / 魔力星（Images/Heart.png、Images/Mana.png，原尺寸 22×22 / 22×24）
+# 每颗红心 = 20 生命、每颗魔力星 = 20 魔力（原版 statLifeMax/statManaMax 计量单位）。
+HUD_LIFE_PER_HEART = 20
+HUD_MANA_PER_STAR = 20
+HUD_HEART_W, HUD_HEART_H = 22, 22
+HUD_STAR_W, HUD_STAR_H = 22, 24
+HUD_HEART_STEP = 26
+HUD_STAR_STEP = 26
+HUD_HEARTS_PER_ROW = 10
+HUD_HEARTS_MAX = 10
+HUD_STARS_MAX = 10
+HUD_RIGHT_MARGIN = 20
+HUD_HEART_Y = 20
+HUD_STAR_Y = 74
+HUD_LABEL_GAP = 8
+HUD_LIFE_LABEL_DY = 14      # 生命数字在红心行下方，仍右对齐到面板右缘
+HUD_LABEL_BOX_LEFT = 590    # 标签不得越过背包右缘（弹药列止于 565）
+
 # 钱币 / 弹药栏（原版 Main.cs 59549-59584）
 COIN_SCALE = 0.6
 COIN_X = 497
@@ -79,9 +122,11 @@ BLOCK_REPLACE_Y = 44
 SIDE_ICON_SCALE = 0.9
 
 # 弹窗几何（逻辑像素，100% DPI）
-WIN_W = 585                # 原版弹药列右缘 565 + 右侧留白 20
-WIN_H = 356                # 原版背包底缘 308 + 底部状态条/关闭按钮区
-FOOTER_Y = 318
+# 宽 800：左背包（原版 0..565）+ 右侧装备三列（614..752）与原版 800 宽布局一致；
+# 高 612：装备第 8 行底缘 555 + 底部状态条/关闭按钮区。
+WIN_W = 800
+WIN_H = 612
+FOOTER_Y = 574
 BTN_W = 60
 BTN_H = 28
 BTN_RIGHT = 565
@@ -140,6 +185,35 @@ def _split_runs(text, cjk_font, latin_font):
     if cur:
         runs.append((cur, latin_font if cur_latin else cjk_font))
     return runs
+
+
+def _mixed_text_entries(text, x, y, cjk_font, latin_font, fill,
+                        anchor="la", spread=0.0):
+    """把中英混排文本拆成逐段 text_entries，保证中文走 Droid、数字走 ItemStack。"""
+    runs = _split_runs(str(text), cjk_font, latin_font)
+    if not runs:
+        return []
+    total_w = sum(font.getlength(run) for run, font in runs)
+    h, v = anchor[0], anchor[1]
+    if h == "m":
+        cx = x - total_w / 2.0
+    elif h == "r":
+        cx = x - total_w
+    else:
+        cx = x
+    ascent, descent = cjk_font.getmetrics()
+    if v == "m":
+        baseline = y + (ascent - descent) / 2.0
+    elif v == "s":
+        baseline = y
+    else:
+        baseline = y + ascent
+    out = []
+    pos = cx
+    for run, font in runs:
+        out.append((run, pos, baseline, font, fill, "ls", spread))
+        pos += font.getlength(run)
+    return out
 
 
 def _draw_mixed_text(draw_shadow, draw_main, text, x, y, cjk_font, latin_font,
@@ -228,6 +302,141 @@ def small_button_rects(ui=1.0):
                      size, size),
         "emotes": (theme.sc(dpi, EMOTE_X), theme.sc(dpi, EMOTE_Y),
                    size, size),
+    }
+
+
+# 三个装备列：本地 key、右侧边距、原版配装乘色、空槽占位图（Extra_54 3×7 图集列/行）、
+# 是否绘制配饰可见勾选（只有实际装备列 context 10 的 slot>2 有勾选）。
+_EQUIP_COLUMNS = (
+    ("dye", EQUIP_DYE_MARGIN, DYE_TINT, ((1, 0),) * EQUIP_ROWS, False),
+    ("vanity", EQUIP_MIDDLE_MARGIN, VANITY_TINT,
+     ((0, 1), (0, 3), (0, 5)) + ((2, 0),) * (EQUIP_ROWS - 3), False),
+    ("equip", EQUIP_RIGHT_MARGIN, EQUIP_TINT,
+     ((0, 0), (0, 2), (0, 4)) + ((2, 3),) * (EQUIP_ROWS - 3), True),
+)
+
+
+def equip_tick_rects(ui=1.0):
+    """实际装备列 5 个配饰槽右上角的可见性勾选区（原版 x=screenWidth-58）。"""
+    dpi = max(1.0, float(ui or 1.0))
+    x = theme.sc(dpi, WIN_W - EQUIP_TICK_X_MARGIN)
+    tw, th = theme.sc(dpi, EQUIP_TICK_W), theme.sc(dpi, EQUIP_TICK_H)
+    out = []
+    for row in range(3, EQUIP_ROWS):
+        y = theme.sc(dpi, int(EQUIP_TOP + EQUIP_TICK_YOFF
+                              + row * EQUIP_STEP))
+        y += theme.sc(dpi, EQUIP_ACCESSORY_YOFF)
+        out.append((x, y, tw, th))
+    return out
+
+
+def equipment_slots(ui=1.0):
+    """原版右侧装备 / 社交 / 染料三列的槽位清单（默认 8 行 = 3 护甲 + 5 配饰）。"""
+    dpi = max(1.0, float(ui or 1.0))
+    size = _slot_size(INVENTORY_SCALE, dpi)
+    ticks = equip_tick_rects(dpi)
+    tick_i = 0
+    out = []
+    for key, margin, tint, placeholders, has_tick in _EQUIP_COLUMNS:
+        x = theme.sc(dpi, WIN_W - margin)
+        for row in range(EQUIP_ROWS):
+            y = theme.sc(dpi, int(EQUIP_TOP + row * EQUIP_STEP))
+            if row > 2:
+                y += theme.sc(dpi, EQUIP_ACCESSORY_YOFF)
+            tick = None
+            if has_tick and row > 2:
+                tick = ticks[tick_i]
+                tick_i += 1
+            out.append({
+                "column": key,
+                "row": row,
+                "rect": (x, y, size, size),
+                "tint": tint,
+                "placeholder": placeholders[row],
+                "tick": tick,
+            })
+    return out
+
+
+def equip_slot_rects(ui=1.0):
+    """按列返回 8 行装备槽矩形：{'dye': [...], 'vanity': [...], 'equip': [...]}。"""
+    cols = {"dye": [], "vanity": [], "equip": []}
+    for spec in equipment_slots(ui):
+        cols[spec["column"]].append(spec["rect"])
+    return cols
+
+
+def defense_rect(ui=1.0):
+    """原版 DrawDefenseCounter 的中心点与盾牌绘制尺寸 (cx, cy, w, h)。"""
+    dpi = max(1.0, float(ui or 1.0))
+    equip = equip_slot_rects(dpi)["equip"]
+    last = equip[-1]
+    cx = theme.sc(dpi, WIN_W - DEFENSE_CENTER_MARGIN)
+    cy = last[1] + last[3] / 2.0
+    w = max(1, int(round(DEFENSE_SRC_W * INVENTORY_SCALE * dpi)))
+    h = max(1, int(round(DEFENSE_SRC_H * INVENTORY_SCALE * dpi)))
+    return (cx, cy, w, h)
+
+
+def vitals_layout(ui=1.0, hp=100, max_hp=100, mana=20, max_mana=20):
+    """原版 HUD 风格红心行 + 魔力星列的位置。
+
+    每颗红心 20 生命、每颗魔力星 20 魔力；红心在右上角从右往左排、最多 10 颗/行，
+    魔力星沿最右缘向下排，数字标签紧贴图标左侧（右对齐）。
+    """
+    dpi = max(1.0, float(ui or 1.0))
+    hp = max(0, int(hp))
+    max_hp = max(0, int(max_hp))
+    mana = max(0, int(mana))
+    max_mana = max(0, int(max_mana))
+    n_hearts = min(HUD_HEARTS_MAX,
+                   max(0, int(math.ceil(max_hp / float(HUD_LIFE_PER_HEART)))))
+    n_stars = min(HUD_STARS_MAX,
+                  max(0, int(math.ceil(max_mana / float(HUD_MANA_PER_STAR)))))
+    hw, hh = theme.sc(dpi, HUD_HEART_W), theme.sc(dpi, HUD_HEART_H)
+    sw, sh = theme.sc(dpi, HUD_STAR_W), theme.sc(dpi, HUD_STAR_H)
+    hstep, sstep = theme.sc(dpi, HUD_HEART_STEP), theme.sc(dpi, HUD_STAR_STEP)
+
+    hearts = []
+    if n_hearts:
+        total_w = (n_hearts - 1) * HUD_HEART_STEP + HUD_HEART_W
+        start_x = WIN_W - HUD_RIGHT_MARGIN - total_w
+        hy = theme.sc(dpi, HUD_HEART_Y)
+        for i in range(n_hearts):
+            hearts.append((theme.sc(dpi, start_x) + i * hstep, hy, hw, hh))
+    life_label_x = theme.sc(dpi, WIN_W - HUD_RIGHT_MARGIN)
+    life_label_y = theme.sc(dpi, HUD_HEART_Y + HUD_HEART_H
+                            + HUD_LIFE_LABEL_DY)
+    full_hearts = min(n_hearts, hp // HUD_LIFE_PER_HEART)
+    heart_rem = hp - full_hearts * HUD_LIFE_PER_HEART
+    heart_part = (heart_rem / float(HUD_LIFE_PER_HEART)
+                  if full_hearts < n_hearts and heart_rem > 0 else 0.0)
+
+    stars = []
+    star_x_logic = WIN_W - HUD_RIGHT_MARGIN - HUD_STAR_W
+    for i in range(n_stars):
+        stars.append((theme.sc(dpi, star_x_logic),
+                      theme.sc(dpi, HUD_STAR_Y) + i * sstep, sw, sh))
+    mana_label_x = theme.sc(dpi, star_x_logic - HUD_LABEL_GAP)
+    full_stars = min(n_stars, mana // HUD_MANA_PER_STAR)
+    star_rem = mana - full_stars * HUD_MANA_PER_STAR
+    star_part = (star_rem / float(HUD_MANA_PER_STAR)
+                 if full_stars < n_stars and star_rem > 0 else 0.0)
+
+    return {
+        "hearts": hearts,
+        "stars": stars,
+        "full_hearts": full_hearts,
+        "heart_part": heart_part,
+        "full_stars": full_stars,
+        "star_part": star_part,
+        "life_label_right": life_label_x,
+        "life_label_y": life_label_y,
+        "mana_label_right": mana_label_x,
+        "mana_label_y": theme.sc(dpi, HUD_STAR_Y + HUD_STAR_H / 2.0),
+        "hp": hp, "max_hp": max_hp,
+        "mana": mana, "max_mana": max_mana,
+        "n_hearts": n_hearts, "n_stars": n_stars,
     }
 
 
@@ -344,6 +553,72 @@ def _small_button_image(key, hover, ui):
     return img
 
 
+@lru_cache(maxsize=32)
+def _equipment_placeholder_image(cell, ui):
+    """Extra_54 3×7 空槽占位图（Frame 34×34 后宽高各 -2 → 32×32，0.85 缩放，
+    Color.White * 0.35 乘色；ItemSlot.Draw case 8..12）。"""
+    dpi = max(1.0, float(ui or 1.0))
+    try:
+        tex = theme.texture("equipment_icons.png")
+    except Exception:
+        return None
+    col, row = int(cell[0]), int(cell[1])
+    frame = tex.crop((col * 34, row * 34, col * 34 + 32, row * 34 + 32))
+    side = max(1, int(round(EQUIP_PLACEHOLDER_SCALE * INVENTORY_SCALE * dpi)))
+    if frame.size != (side, side):
+        frame = frame.resize((side, side), Image.NEAREST)
+    return _tint_rgba(frame, (89, 89, 89, 89))
+
+
+@lru_cache(maxsize=16)
+def _equipment_tick_image(ui):
+    """配饰可见性勾选 Inventory_Tick_On，Color.White * 0.7f（Alpha 178）。"""
+    dpi = max(1.0, float(ui or 1.0))
+    try:
+        tex = theme.texture("inventory_tick_on.png")
+    except Exception:
+        return None
+    size = (theme.sc(dpi, EQUIP_TICK_W), theme.sc(dpi, EQUIP_TICK_H))
+    if tex.size != size:
+        tex = tex.resize(size, Image.NEAREST)
+    return _tint_rgba(tex, (255, 255, 255, 178))
+
+
+@lru_cache(maxsize=16)
+def _defense_image(ui):
+    """DrawDefenseCounter 的 Extra_58 帧 (0,0) 52×48，按 inventoryScale 缩放。"""
+    dpi = max(1.0, float(ui or 1.0))
+    try:
+        tex = theme.texture("inventory_defense.png")
+    except Exception:
+        return None
+    frame = tex.crop((0, 0, DEFENSE_SRC_W, DEFENSE_SRC_H))
+    _cx, _cy, w, h = defense_rect(dpi)
+    if frame.size != (w, h):
+        frame = frame.resize((w, h), Image.NEAREST)
+    return frame
+
+
+@lru_cache(maxsize=16)
+def _hud_icon_image(name, w, h):
+    try:
+        tex = theme.texture(name)
+    except Exception:
+        return None
+    if tex.size != (int(w), int(h)):
+        tex = tex.resize((int(w), int(h)), Image.NEAREST)
+    return tex.convert("RGBA")
+
+
+def _paste_partial_icon(dst, icon, rect, fraction):
+    """按比例从底部裁出一部分图标（残血红心 / 残缺魔力星）。"""
+    x, y, w, h = rect
+    fraction = max(0.0, min(1.0, float(fraction)))
+    crop_h = max(1, int(round(h * fraction)))
+    part = icon.crop((0, h - crop_h, w, h))
+    _paste(dst, part, x, y + h - crop_h)
+
+
 def _paste(dst, src, x, y):
     x, y = int(round(x)), int(round(y))
     if x >= dst.width or y >= dst.height:
@@ -371,7 +646,7 @@ def _draw_texts(img, entries, shadow_alpha=190):
             sa = fill[3] if len(fill) > 3 else 255
             for dx, dy in ((-spread, 0), (spread, 0), (0, -spread), (0, spread)):
                 sd.text((x + dx, y + dy), str(text), font=font,
-                        fill=(0, 0, 0, sa))
+                        fill=(0, 0, 0, sa), anchor=anchor)
         md.text((x, y), str(text), font=font, fill=fill, anchor=anchor)
     img.alpha_composite(shadows)
     img.alpha_composite(mains)
@@ -416,7 +691,7 @@ def _draw_items_into(base, rects, entries, scale, ui, text_entries, drawn,
 
 
 def compose_inventory(ui, items=None, coin_items=None, ammo_items=None,
-                      trash_item=None, selected=-1):
+                      trash_item=None, selected=-1, vitals=None):
     """按原版主背包合成底图（不含底部状态条/关闭按钮）。
 
     items: 主背包 10×5 的物品 `[(贴图路径, 数量), ...]`；数量 <= 0 的槽位留空，
@@ -425,9 +700,21 @@ def compose_inventory(ui, items=None, coin_items=None, ammo_items=None,
     trash_item: 垃圾桶槽内的物品 `(贴图路径, 数量)` 或 None。
     selected: 当前快捷栏选中下标 0..9（-1 表示无）；原版主背包不画金框，
     只把该格左上角的快捷栏编号改为白色 Alpha200 并上移 2px。
+    vitals: 可选 dict `{hp, max_hp, mana, max_mana, defense}`；用于右上方
+    红心/魔力星与原版防御盾计数，缺省为满血 100/100、满魔 20/20、防御 3。
     """
     dpi = max(1.0, float(ui or 1.0))
     sc = lambda v: theme.sc(dpi, v)
+    v = dict(vitals or {})
+    max_hp = max(1, int(v.get("max_hp", 100) or 100))
+    hp = max(0, min(max_hp, int(v.get("hp", max_hp) if v.get("hp") is not None
+                                else max_hp)))
+    max_mana = max(0, int(v.get("max_mana", 20) if v.get("max_mana") is not None
+                          else 20))
+    mana = max(0, min(max_mana, int(v.get("mana", max_mana)
+                                     if v.get("mana") is not None else max_mana)))
+    defense = max(0, int(v.get("defense", 3) if v.get("defense") is not None
+                         else 3))
 
     rects = slot_rects(dpi)
     coin_rects = coin_slot_rects(dpi)
@@ -492,6 +779,58 @@ def compose_inventory(ui, items=None, coin_items=None, ammo_items=None,
         except Exception:
             pass
 
+    # ---- 装备 / 社交（时装）/ 染料三列（原版 Inventory_Back13 + 配装乘色） ----
+    equip_specs = equipment_slots(dpi)
+    equip_bg_cache = {}
+    tick_img = _equipment_tick_image(dpi)
+    for spec in equip_specs:
+        tint = tuple(spec["tint"])
+        bg = equip_bg_cache.get(tint)
+        if bg is None:
+            bg = _slot_texture("inventory_back13.png", slot_px, tint)
+            equip_bg_cache[tint] = bg
+        rx, ry, rw, rh = spec["rect"]
+        _paste(img, bg, rx, ry)
+        ph = _equipment_placeholder_image(tuple(spec["placeholder"]), dpi)
+        if ph is not None:
+            _paste(img, ph, rx + rw / 2.0 - ph.width / 2.0,
+                   ry + rh / 2.0 - ph.height / 2.0)
+        if spec["tick"] is not None and tick_img is not None:
+            _paste(img, tick_img, spec["tick"][0], spec["tick"][1])
+
+    # ---- 防御盾计数（DrawDefenseCounter，中心在染料列左侧） ----
+    def_cx, def_cy, _def_w, _def_h = defense_rect(dpi)
+    def_img = _defense_image(dpi)
+    if def_img is not None:
+        _paste(img, def_img, def_cx - def_img.width / 2.0,
+               def_cy - def_img.height / 2.0)
+
+    # ---- 原版 HUD 红心 / 魔力星 ----
+    vit = vitals_layout(dpi, hp, max_hp, mana, max_mana)
+    heart_tint = (110, 110, 110, 130)
+    for i, rect in enumerate(vit["hearts"]):
+        icon = _hud_icon_image("hud_heart.png", rect[2], rect[3])
+        if icon is None:
+            break
+        if i < vit["full_hearts"]:
+            _paste(img, icon, rect[0], rect[1])
+        else:
+            dim = _tint_rgba(icon, heart_tint)
+            _paste(img, dim, rect[0], rect[1])
+            if i == vit["full_hearts"] and vit["heart_part"] > 0:
+                _paste_partial_icon(img, icon, rect, vit["heart_part"])
+    for i, rect in enumerate(vit["stars"]):
+        icon = _hud_icon_image("hud_mana.png", rect[2], rect[3])
+        if icon is None:
+            break
+        if i < vit["full_stars"]:
+            _paste(img, icon, rect[0], rect[1])
+        else:
+            dim = _tint_rgba(icon, heart_tint)
+            _paste(img, dim, rect[0], rect[1])
+            if i == vit["full_stars"] and vit["star_part"] > 0:
+                _paste_partial_icon(img, icon, rect, vit["star_part"])
+
     texts = [TITLE_TEXT, COINS_TEXT, AMMO_TEXT]
     text_entries = []
 
@@ -518,6 +857,28 @@ def compose_inventory(ui, items=None, coin_items=None, ammo_items=None,
         line_h = _line_h(ref_font)
         hy = sc(84) + (line_h - line_h * ratio) / 2.0
         text_entries.append((label, sc(x), hy, hfont, txt_col, "la", 0))
+
+    # ---- 防御数字 + 红心/魔力数值 ----
+    def_num = str(int(defense))
+    def_font = _font(paths.FONT_ITEM_STACK,
+                     16.0 * PT_TO_PX * INVENTORY_SCALE * dpi)
+    text_entries.append((def_num, def_cx,
+                         def_cy + 2.0 * INVENTORY_SCALE * dpi,
+                         def_font, (255, 255, 255, 255), "mm", 2.0 * dpi))
+    texts.append(def_num)
+    vital_px = 14.0 * PT_TO_PX * dpi
+    vital_cjk = _font(paths.FONT_MOUSE_TEXT, vital_px)
+    vital_latin = _font(paths.FONT_ITEM_STACK, vital_px)
+    life_text = "生命 %d/%d" % (vit["hp"], vit["max_hp"])
+    mana_text = "魔力 %d/%d" % (vit["mana"], vit["max_mana"])
+    vital_spread = 1.0 * dpi
+    text_entries.extend(_mixed_text_entries(
+        life_text, vit["life_label_right"], vit["life_label_y"],
+        vital_cjk, vital_latin, (255, 255, 255, 255), "rm", vital_spread))
+    text_entries.extend(_mixed_text_entries(
+        mana_text, vit["mana_label_right"], vit["mana_label_y"],
+        vital_cjk, vital_latin, (255, 255, 255, 255), "rm", vital_spread))
+    texts.extend([life_text, mana_text])
 
     # ---- 快捷栏编号 1..0（ItemStack 0.85，位置 +(6,4)*0.85） ----
     # 原版 ItemSlot.Draw：
@@ -577,12 +938,19 @@ def compose_inventory(ui, items=None, coin_items=None, ammo_items=None,
         "texts": texts,
         "hotbar_styles": hotbar_styles,
         "selected": selected,
+        "equipment_slots": equip_specs,
+        "equip_rects": equip_slot_rects(dpi),
+        "equip_ticks": equip_tick_rects(dpi),
+        "defense": (def_cx, def_cy, _def_w, _def_h),
+        "vitals": dict(vit, defense=int(defense)),
         "W": W,
         "H": H,
         "slot_px": slot_px,
         "coin_px": coin_px,
         "grid_right": rects[-1][0] + rects[-1][2],
         "grid_bottom": rects[-1][1] + rects[-1][3],
+        "equip_bottom": max(r[1] + r[3] for cols in equip_slot_rects(dpi).values()
+                            for r in cols),
     }
 
 
@@ -763,7 +1131,7 @@ def _held_image_cached(path, count, cursor_scale, ui):
 
 
 def show_inventory(pet=None, items=None, coin_items=None, ammo_items=None,
-                   stats="", footer="", *, root=None, inventory=None,
+                   stats="", footer="", *, vitals=None, root=None, inventory=None,
                    on_change=None):
     """打开可交互的原版主背包窗口；返回 Toplevel。
 
@@ -839,13 +1207,16 @@ def show_inventory(pet=None, items=None, coin_items=None, ammo_items=None,
         sel_idx = int(inv.selected) if inv is not None else -1
         # 内容/选中快捷栏格变化时重合成；仅悬停变化直接复用。
         sig = (ui, stats, footer, state["notice"],
-               tuple(m_items), tuple(c_items), tuple(a_items), t_item, sel_idx)
+               tuple(m_items), tuple(c_items), tuple(a_items), t_item, sel_idx,
+               tuple(sorted((str(k), int(vv or 0))
+                            for k, vv in (vitals or {}).items())))
         if state.get("rebuild_sig") == sig and state["normal"] is not None:
             return
         state["rebuild_sig"] = sig
         state["gen"] += 1
         geom = compose_inventory(ui, m_items, c_items, a_items,
-                                 trash_item=t_item, selected=sel_idx)
+                                 trash_item=t_item, selected=sel_idx,
+                                 vitals=vitals)
         state["geom"] = geom
         base = geom["image"]
         normal = base.copy()

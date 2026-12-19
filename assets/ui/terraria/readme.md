@@ -27,6 +27,12 @@
 | `emotes_button.png` | `UI/Emotes.png` | 64×32（2 帧，去 2px 边框 → 30×30） | 原版表情按钮 `(534, 278, 30, 30)`，悬停取第 1 帧 |
 | `lock_1.png` | `Lock_1.png` | 50×22（2 帧，取第 0 帧，0.9 缩放） | 原版左侧快捷栏锁图标 `(0, 21)` |
 | `block_replace_0.png` | `UI/BlockReplace_0.png` | 72×22（3 帧，取第 0 帧，0.9 缩放） | 原版左侧方块替换图标 `(0, 44)` |
+| `equipment_icons.png` | `Extra_54.png` | 102×238（3×7 帧，每帧 34×34，减 2px 取 32×32，0.85 缩放，`Color.White*0.35`） | 原版装备/社交/染料空槽占位图标（`ItemSlot.Draw` context 8–12） |
+| `inventory_defense.png` | `Extra_58.png` | 156×96（3×2 帧，取第 0 帧 52×48，0.85 缩放） | 原版防御盾牌计数图标（`Main.DrawDefenseCounter`） |
+| `inventory_tick_on.png` | `Inventory_Tick_On.png` | 16×12 | 原版配饰可见性勾选（实际装备列 5 个配饰槽右上角，`Color.White*0.7f`） |
+| `inventory_tick_off.png` | `Inventory_Tick_Off.png` | 16×12 | 原版配饰隐藏勾选（当前槽位均为可见态，保留备用） |
+| `hud_heart.png` | `Heart.png` | 22×22 | 原版 HUD 红心（每颗 20 生命；右上角血量显示） |
+| `hud_mana.png` | `Mana.png` | 22×24 | 原版 HUD 魔力星（每颗 20 魔力；最右缘纵向列） |
 
 主面板底、边框、分隔线复用仓库已有的 `assets/characters/player/creation_ui/` 原版贴图：
 `panelbackground.png`、`panelborder.png`、`separator1.png`（与角色创建面板同源、同配色）。

@@ -190,6 +190,9 @@ reduce_damage = reduce_incoming
 # 来源：terrariamap《Guide》250/30/10/50%、teemo NPC 表；Kiwix《Armor》Wood 1/1/0 合计 3。
 GUIDE_MAX_HP = 100
 GUIDE_DEFENSE = 3
+# 玩家初始魔力：原版角色开局 statManaMax2 = 20（GameContent Player.cs 初始化 +20，
+# Terraria Wiki《Mana》初始 20 / 上限 200）。桌宠暂无耗魔行为，面板按原版 HUD 显示。
+PLAYER_BASE_MANA = 20
 # 兜底接触伤：仅当 hit_by_mob 未传伤害来源时用；实战怪都传各自 contact_damage。
 # 原版玩家无接触伤害概念（须持武器）；此值 10 与原版向导 NPC 接触伤 10 数值巧合一致，作桌宠兜底。
 GUIDE_CONTACT_DMG = 10
