@@ -78,6 +78,11 @@ DEFENSE_SRC_W, DEFENSE_SRC_H = 52, 48   # Extra_58.png 3×2 帧（156×96）
 
 # 经典 HUD 红心 / 魔力星（Images/Heart.png、Images/Mana.png，原尺寸 22×22 / 22×24）
 # 每颗红心 = 20 生命、每颗魔力星 = 20 魔力（原版 statLifeMax/statManaMax 计量单位）。
+# 布局对齐 FancyClassic（NewWithText）：
+#   红心行左上锚点 = (screenWidth - 300 + 4, 15 + 6)（有文字时 y += 6）；
+#   生命文字居中在 (screenWidth - 170, 0)，FontAssets.MouseText 16pt scale=1；
+#   魔力星左上锚点 = (screenWidth - 40, 22)，纵向每颗偏移 26；
+#   魔力文字左对齐在 (screenWidth - max(50, width("魔力")+5), 6)。
 HUD_LIFE_PER_HEART = 20
 HUD_MANA_PER_STAR = 20
 HUD_HEART_W, HUD_HEART_H = 22, 22
@@ -87,12 +92,14 @@ HUD_STAR_STEP = 26
 HUD_HEARTS_PER_ROW = 10
 HUD_HEARTS_MAX = 10
 HUD_STARS_MAX = 10
-HUD_RIGHT_MARGIN = 20
-HUD_HEART_Y = 20
-HUD_STAR_Y = 74
-HUD_LABEL_GAP = 8
-HUD_LIFE_LABEL_DY = 14      # 生命数字在红心行下方，仍右对齐到面板右缘
-HUD_LABEL_BOX_LEFT = 590    # 标签不得越过背包右缘（弹药列止于 565）
+HUD_HEART_X_MARGIN = 296     # WIN_W - 300 + 4
+HUD_HEART_Y = 27             # 原版锚点 15+6；Heart.png 顶部留白少于 FancyClassic，+6 对齐可见顶边
+HUD_STAR_X_MARGIN = 40       # WIN_W - 40
+HUD_STAR_Y = 26              # 原版锚点 22；Mana.png 顶部留白更少，+4 对齐可见顶边
+HUD_LIFE_TEXT_CENTER_MARGIN = 170  # WIN_W - 170
+HUD_MANA_TEXT_Y = 2          # 原版 y=6；PIL 顶锚点含 5px 字身上沿，-4 对齐墨迹顶边
+HUD_MANA_TEXT_MIN_MARGIN = 50
+HUD_FONT_PT = 16.0
 
 # 钱币 / 弹药栏（原版 Main.cs 59549-59584）
 COIN_SCALE = 0.6
@@ -122,14 +129,17 @@ BLOCK_REPLACE_Y = 44
 SIDE_ICON_SCALE = 0.9
 
 # 弹窗几何（逻辑像素，100% DPI）
-# 宽 800：左背包（原版 0..565）+ 右侧装备三列（614..752）与原版 800 宽布局一致；
+# 宽 1000：左背包（原版 0..565）+ 右侧装备三列（WIN_W-186..WIN_W-92）+
+# 右上角 HUD 按 FancyClassic 的 screenWidth 锚点舒展（红心 x=WIN_W-296，
+# 魔力星 x=WIN_W-40，生命文字居中 WIN_W-170），与原版宽屏相对布局一致；
 # 高 612：装备第 8 行底缘 555 + 底部状态条/关闭按钮区。
-WIN_W = 800
+WIN_W = 1000
 WIN_H = 612
 FOOTER_Y = 574
 BTN_W = 60
 BTN_H = 28
 BTN_RIGHT = 565
+FOOTER_FONT_PX = 16.0       # 原版小号标签 16pt × 0.75 = 12pt → 16px
 
 # 官方简体中文 Lang.inter 对应文本
 TITLE_TEXT = "物品栏"
@@ -379,10 +389,11 @@ def defense_rect(ui=1.0):
 
 
 def vitals_layout(ui=1.0, hp=100, max_hp=100, mana=20, max_mana=20):
-    """原版 HUD 风格红心行 + 魔力星列的位置。
+    """原版 FancyClassic HUD 红心行 + 魔力星列的位置。
 
-    每颗红心 20 生命、每颗魔力星 20 魔力；红心在右上角从右往左排、最多 10 颗/行，
-    魔力星沿最右缘向下排，数字标签紧贴图标左侧（右对齐）。
+    每颗红心 20 生命、每颗魔力星 20 魔力；红心自 (WIN_W-296, 21) 向右排列，
+    魔力星自 (WIN_W-40, 22) 向下排列；生命文字居中于 (WIN_W-170, 0)，
+    魔力文字左对齐于 (WIN_W-50, 6)（MouseText 16pt scale=1，均无阴影）。
     """
     dpi = max(1.0, float(ui or 1.0))
     hp = max(0, int(hp))
@@ -399,25 +410,23 @@ def vitals_layout(ui=1.0, hp=100, max_hp=100, mana=20, max_mana=20):
 
     hearts = []
     if n_hearts:
-        total_w = (n_hearts - 1) * HUD_HEART_STEP + HUD_HEART_W
-        start_x = WIN_W - HUD_RIGHT_MARGIN - total_w
+        start_x = WIN_W - HUD_HEART_X_MARGIN
         hy = theme.sc(dpi, HUD_HEART_Y)
         for i in range(n_hearts):
-            hearts.append((theme.sc(dpi, start_x) + i * hstep, hy, hw, hh))
-    life_label_x = theme.sc(dpi, WIN_W - HUD_RIGHT_MARGIN)
-    life_label_y = theme.sc(dpi, HUD_HEART_Y + HUD_HEART_H
-                            + HUD_LIFE_LABEL_DY)
+            hearts.append((theme.sc(dpi, start_x + i * HUD_HEART_STEP),
+                           hy, hw, hh))
+    life_label_x = theme.sc(dpi, WIN_W - HUD_LIFE_TEXT_CENTER_MARGIN)
+    life_label_y = 0.0
     full_hearts = min(n_hearts, hp // HUD_LIFE_PER_HEART)
     heart_rem = hp - full_hearts * HUD_LIFE_PER_HEART
     heart_part = (heart_rem / float(HUD_LIFE_PER_HEART)
                   if full_hearts < n_hearts and heart_rem > 0 else 0.0)
 
     stars = []
-    star_x_logic = WIN_W - HUD_RIGHT_MARGIN - HUD_STAR_W
+    star_x = theme.sc(dpi, WIN_W - HUD_STAR_X_MARGIN)
     for i in range(n_stars):
-        stars.append((theme.sc(dpi, star_x_logic),
-                      theme.sc(dpi, HUD_STAR_Y) + i * sstep, sw, sh))
-    mana_label_x = theme.sc(dpi, star_x_logic - HUD_LABEL_GAP)
+        stars.append((star_x, theme.sc(dpi, HUD_STAR_Y) + i * sstep, sw, sh))
+    mana_label_x = theme.sc(dpi, WIN_W - HUD_MANA_TEXT_MIN_MARGIN)
     full_stars = min(n_stars, mana // HUD_MANA_PER_STAR)
     star_rem = mana - full_stars * HUD_MANA_PER_STAR
     star_part = (star_rem / float(HUD_MANA_PER_STAR)
@@ -430,10 +439,10 @@ def vitals_layout(ui=1.0, hp=100, max_hp=100, mana=20, max_mana=20):
         "heart_part": heart_part,
         "full_stars": full_stars,
         "star_part": star_part,
-        "life_label_right": life_label_x,
+        "life_label_center_x": life_label_x,
         "life_label_y": life_label_y,
-        "mana_label_right": mana_label_x,
-        "mana_label_y": theme.sc(dpi, HUD_STAR_Y + HUD_STAR_H / 2.0),
+        "mana_label_left_x": mana_label_x,
+        "mana_label_y": theme.sc(dpi, HUD_MANA_TEXT_Y),
         "hp": hp, "max_hp": max_hp,
         "mana": mana, "max_mana": max_mana,
         "n_hearts": n_hearts, "n_stars": n_stars,
@@ -834,15 +843,15 @@ def compose_inventory(ui, items=None, coin_items=None, ammo_items=None,
     texts = [TITLE_TEXT, COINS_TEXT, AMMO_TEXT]
     text_entries = []
 
-    # ---- 标题、钱币/弹药表头：FontAssets.MouseText（官方中文 Droid Sans Fallback） ----
-    # 原版标题画在 (40,0)，首行槽位从 y=20 开始，标题墨迹必须收在 y<20 内。
-    # 中文全角字墨迹几乎填满 em：按 16pt×96/72=21.3px 画会到 y=25，压住槽顶 5px；
-    # 按 16px 字号画墨迹为 y=4..19（与原版英文标题约 15px 字高一致），留 1px 间隔。
-    mouse_px = 16.0 * dpi
+    # ---- 标题、钱币/弹药表头：FontAssets.MouseText 16pt（×96/72 = 21.33px） ----
+    # 原版统一 16pt、scale=1.0、无阴影；钱币/弹药按 MeasureString("Coins") /
+    # MeasureString("钱币") 的宽度比重算 scale = 0.75 * ratio 并垂直居中。
+    # 项目的 Droid Sans Fallback 缺少 ASCII 字形，英文/数字用同字号的 Andy Bold 代替测量。
+    mouse_px = HUD_FONT_PT * PT_TO_PX * dpi
     mouse_font = _font(paths.FONT_MOUSE_TEXT, mouse_px)
-    ref_font = _font(paths.FONT_ITEM_STACK, 17.0 * PT_TO_PX * dpi)
+    ref_font = _font(paths.FONT_ITEM_STACK, mouse_px)
     txt_col = (MOUSE_TEXT_WHITE, MOUSE_TEXT_WHITE, MOUSE_TEXT_WHITE, 255)
-    # 原版标题 / 钱币 / 弹药标签直接 DrawString，没有黑色描边阴影（spread=0）。
+    # 标题 / 钱币 / 弹药标签直接 DrawString，没有黑色描边阴影（spread=0）。
     text_entries.append((TITLE_TEXT, sc(40), 0, mouse_font, txt_col, "la", 0))
 
     for label, ref, x in ((COINS_TEXT, "Coins", 496),
@@ -850,9 +859,7 @@ def compose_inventory(ui, items=None, coin_items=None, ammo_items=None,
         ref_w = ref_font.getlength(ref)
         label_w = max(1.0, mouse_font.getlength(label))
         ratio = ref_w / label_w
-        # 原版 0.75 * ratio；中文全角字形墨迹几乎填满 advance，略收至 0.68
-        # 以保留原版截图里「钱币 / 弹药」两列之间的视觉间隔。
-        scale = 0.68 * ratio
+        scale = 0.75 * ratio
         hfont = _font(paths.FONT_MOUSE_TEXT, max(1.0, mouse_px * scale))
         line_h = _line_h(ref_font)
         hy = sc(84) + (line_h - line_h * ratio) / 2.0
@@ -866,18 +873,18 @@ def compose_inventory(ui, items=None, coin_items=None, ammo_items=None,
                          def_cy + 2.0 * INVENTORY_SCALE * dpi,
                          def_font, (255, 255, 255, 255), "mm", 2.0 * dpi))
     texts.append(def_num)
-    vital_px = 14.0 * PT_TO_PX * dpi
-    vital_cjk = _font(paths.FONT_MOUSE_TEXT, vital_px)
-    vital_latin = _font(paths.FONT_ITEM_STACK, vital_px)
+    # FancyClassic：生命文字 MouseText 16pt scale=1 居中在 (WIN_W-170, 0)；
+    # 魔力文字 MouseText 16pt scale=1 左对齐在 (WIN_W-50, 6)；均无阴影。
+    vital_cjk = _font(paths.FONT_MOUSE_TEXT, mouse_px)
+    vital_latin = _font(paths.FONT_ITEM_STACK, mouse_px)
     life_text = "生命 %d/%d" % (vit["hp"], vit["max_hp"])
-    mana_text = "魔力 %d/%d" % (vit["mana"], vit["max_mana"])
-    vital_spread = 1.0 * dpi
+    mana_text = "魔力"
+    vital_col = (MOUSE_TEXT_WHITE, MOUSE_TEXT_WHITE, MOUSE_TEXT_WHITE, 255)
     text_entries.extend(_mixed_text_entries(
-        life_text, vit["life_label_right"], vit["life_label_y"],
-        vital_cjk, vital_latin, (255, 255, 255, 255), "rm", vital_spread))
-    text_entries.extend(_mixed_text_entries(
-        mana_text, vit["mana_label_right"], vit["mana_label_y"],
-        vital_cjk, vital_latin, (255, 255, 255, 255), "rm", vital_spread))
+        life_text, vit["life_label_center_x"], vit["life_label_y"],
+        vital_cjk, vital_latin, vital_col, "ma", 0.0))
+    text_entries.append((mana_text, vit["mana_label_left_x"],
+                         vit["mana_label_y"], vital_cjk, vital_col, "la", 0))
     texts.extend([life_text, mana_text])
 
     # ---- 快捷栏编号 1..0（ItemStack 0.85，位置 +(6,4)*0.85） ----
@@ -983,11 +990,11 @@ def _draw_footer(img, ui, stats, footer, hover, notice=""):
                                    str(notice or "")) if p])
     # Droid Sans Fallback 缺 U+00B7 中点（会变豆腐块），用同字体的「・」代替
     info = info.replace("·", "・")
-    cjk_font = _font(paths.FONT_MOUSE_TEXT, 14.0 * PT_TO_PX * dpi)
-    latin_font = _font(paths.FONT_ITEM_STACK, 14.0 * PT_TO_PX * dpi)
-    btn_font_px = 13.0 * PT_TO_PX * dpi
-    btn_cjk = _font(paths.FONT_MOUSE_TEXT, btn_font_px)
-    btn_latin = _font(paths.FONT_ITEM_STACK, btn_font_px)
+    footer_px = FOOTER_FONT_PX * dpi
+    cjk_font = _font(paths.FONT_MOUSE_TEXT, footer_px)
+    latin_font = _font(paths.FONT_ITEM_STACK, footer_px)
+    btn_cjk = cjk_font
+    btn_latin = latin_font
     shadow = max(1.0, 1.0 * dpi)
     # 只分配页脚高度的一条横带（不再为两行文字新建两张整窗 732×445 透明层）
     strip_top = max(0, int(round(btn_y - 4 * dpi)))
@@ -1054,8 +1061,11 @@ def _make_tooltip(text, ui, boxed=True):
     """
     dpi = max(1.0, float(ui or 1.0))
     text = str(text)
-    cjk_font = _font(paths.FONT_MOUSE_TEXT, 16.0 * dpi)
-    latin_font = _font(paths.FONT_ITEM_STACK, 18.0 * dpi)
+    # 原版 MouseText 16pt（96/72 → 21.33px）scale=1.0；Droid 缺 ASCII 字形，
+    # 英文/数字用同字号 Andy Bold 代替，保持视觉大小一致。
+    tip_px = HUD_FONT_PT * PT_TO_PX * dpi
+    cjk_font = _font(paths.FONT_MOUSE_TEXT, tip_px)
+    latin_font = _font(paths.FONT_ITEM_STACK, tip_px)
     runs = _split_runs(text, cjk_font, latin_font)
     tw = sum(f.getlength(run) for run, f in runs)
     th = _line_h(cjk_font)
