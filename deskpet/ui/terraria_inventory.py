@@ -852,18 +852,24 @@ def compose_inventory(ui, items=None, coin_items=None, ammo_items=None,
     ref_font = _font(paths.FONT_ITEM_STACK, mouse_px)
     txt_col = (MOUSE_TEXT_WHITE, MOUSE_TEXT_WHITE, MOUSE_TEXT_WHITE, 255)
     # 标题 / 钱币 / 弹药标签直接 DrawString，没有黑色描边阴影（spread=0）。
-    text_entries.append((TITLE_TEXT, sc(40), 0, mouse_font, txt_col, "la", 0))
+    # XNA 顶锚点从行顶起算；PIL 的 "la" 含字身上沿留白，直接画在 y=0 会让
+    # 中文墨迹压到 y=20 的首行槽位。按实际墨迹上沿归零，保持 16pt 字号不变且不压 UI。
+    title_bearing = float(mouse_font.getbbox(TITLE_TEXT, anchor="la")[1])
+    title_y = -title_bearing
+    text_entries.append((TITLE_TEXT, sc(40), title_y, mouse_font, txt_col, "la", 0))
 
-    for label, ref, x in ((COINS_TEXT, "Coins", 496),
-                          (AMMO_TEXT, "Ammo", 532)):
-        ref_w = ref_font.getlength(ref)
-        label_w = max(1.0, mouse_font.getlength(label))
-        ratio = ref_w / label_w
-        scale = 0.75 * ratio
-        hfont = _font(paths.FONT_MOUSE_TEXT, max(1.0, mouse_px * scale))
-        line_h = _line_h(ref_font)
-        hy = sc(84) + (line_h - line_h * ratio) / 2.0
-        text_entries.append((label, sc(x), hy, hfont, txt_col, "la", 0))
+    # 原版两个表头使用同一 MouseText 字号（英文客户端都是 0.75×16pt）；
+    # 中文两列都是双字词，统一按 "Coins"/"钱币" 的宽度比重算一次，
+    # 避免分别用 "Coins" 与 "Ammo" 的宽度导致「钱币」「弹药」字号不一致。
+    coin_ratio = (ref_font.getlength("Coins")
+                  / max(1.0, mouse_font.getlength(COINS_TEXT)))
+    label_scale = 0.75 * coin_ratio
+    label_font = _font(paths.FONT_MOUSE_TEXT,
+                       max(1.0, mouse_px * label_scale))
+    line_h = _line_h(ref_font)
+    label_y = sc(84) + (line_h - line_h * coin_ratio) / 2.0
+    for label, x in ((COINS_TEXT, 496), (AMMO_TEXT, 532)):
+        text_entries.append((label, sc(x), label_y, label_font, txt_col, "la", 0))
 
     # ---- 防御数字 + 红心/魔力数值 ----
     def_num = str(int(defense))
