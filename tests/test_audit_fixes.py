@@ -179,10 +179,18 @@ def test_boss_hotkey_listener():
     check_true("老板键 update 重新注册成功", ok2 and lst.active)
     lst.stop()
     check_true("老板键 stop 后线程停止", not lst.active and lst._thread is None)
-    bad = lst.start({"vk": 0})
-    check_true("非法热键被 normalize 为默认并注册",
-               bad and lst.active and lst._config.get("vk") == hotkey.DEFAULT_HOTKEY["vk"])
-    lst.stop()
+    # 不能用默认 Ctrl+Alt+P 做断言：桌宠正在运行时它已被注册，
+    # 第二个进程再注册必然失败；临时换一个没人占用的组合键验证归一化。
+    old_default = hotkey.DEFAULT_HOTKEY
+    hotkey.DEFAULT_HOTKEY = {"vk": 0x7A, "ctrl": True, "alt": True, "shift": True}
+    try:
+        bad = lst.start({"vk": 0})
+        check_true("非法热键被 normalize 为默认并注册",
+                   bad and lst.active and lst._config.get("vk") == 0x7A,
+                   "ok=%s active=%s cfg=%s" % (bad, lst.active, lst._config))
+    finally:
+        lst.stop()
+        hotkey.DEFAULT_HOTKEY = old_default
 
 
 def test_win32_helpers():

@@ -128,7 +128,9 @@ def main():
                isinstance(api, scaling.GlobalScale) and scaling.of(p) is api)
     check_true("接口 k 与旧 pet.k 同源", abs(api.k - p.k) < 1e-9)
     check_true("小档基准 px/font",
-               api.px(14) == 14 and api.font(9) == ("Microsoft YaHei UI", 9))
+               api.px(14) == max(1, int(round(14 * api.k)))
+               and api.font(9) == ("Microsoft YaHei UI", 9),
+               "px(14)=%d k=%.3f font(9)=%s" % (api.px(14), api.k, api.font(9)))
 
     # 换档监听接口：登记 / 广播 / 注销
     lis = _Listener()
@@ -150,9 +152,10 @@ def main():
     hk_small = _hotkey_metrics(p)
     p._close_hotkey_panel()
     spawn_small = _spawn_metrics(p)
-    check_true("小档气泡缩放=1.0",
-               abs(tip_small_scale - 1.0) < 1e-6,
-               "scale=%.3f" % tip_small_scale)
+    # 气泡缩放 = 档位×DPI（小档档位 1.0，但系统 DPI 125% 时 k=1.251）
+    check_true("小档气泡缩放跟随当前 k",
+               abs(tip_small_scale - small_k) < 1e-6,
+               "scale=%.3f k=%.3f" % (tip_small_scale, small_k))
 
     # ---- 换到「大」档 ----
     actions.set_scale(p, "大")

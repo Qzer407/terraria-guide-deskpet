@@ -165,8 +165,10 @@ def main_():
     _clear(p)
 
     # ---- 4.8) 多平台 + 缝隙：hitbox 任意水平重叠才接住，落进缝隙穿到下一层 ----
+    # 两平台间距取 30px，大于原版 16 游戏像素 × 当前 k（125% DPI 时约 20px），
+    # 否则缝隙比物品碰撞盒还窄，按原版 AABB 本来就该被接住。
     sysm.surface_provider = lambda cx, bottom: [
-        (300.0, 100.0, 200.0), (350.0, 220.0, 300.0), (600.0, 0.0, 2000.0)]
+        (300.0, 100.0, 200.0), (350.0, 230.0, 330.0), (600.0, 0.0, 2000.0)]
     d1 = sysm.drop(195, 100, "coin")
     for _ in range(240):
         sysm._step_tick()
@@ -183,7 +185,7 @@ def main_():
     check_true("第二条平台接住", abs(d2.y + d2.size - 350.0) < 1e-6,
                "bottom=%.2f" % (d2.y + d2.size))
     _clear(p)
-    d3 = sysm.drop(210, 100, "coin")
+    d3 = sysm.drop(215, 100, "coin")
     for _ in range(240):
         sysm._step_tick()
         if d3.y + d3.size == 600.0 and d3.vy == 0.0:

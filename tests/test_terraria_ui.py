@@ -147,11 +147,16 @@ def main():
         bg_side = m_side._render_background(None)
         cy_side = m_side._layout[0]["top"] + m_side._layout[0]["h"] // 2
         cy_side_off = m_side._layout[1]["top"] + m_side._layout[1]["h"] // 2
-        icon_left = m_side._width - m_side._row_x - 10 - 14
-        px_right = bg_side.getpixel((icon_left + 3, cy_side))
-        px_center = bg_side.getpixel((icon_left + 7, cy_side))
-        px_off_center = bg_side.getpixel((icon_left + 7, cy_side_off))
-        px_left = bg_side.getpixel((17, cy_side))
+        _ui = m_side.ui
+        _sc = lambda v: theme.sc(_ui, v)
+        _icon = theme.toggle_image(True, _ui)
+        icon_left = m_side._width - m_side._row_x - _sc(10) - _icon.width
+        _ring_off = max(1, _sc(3))
+        _mid_off = _icon.width // 2
+        px_right = bg_side.getpixel((icon_left + _ring_off, cy_side))
+        px_center = bg_side.getpixel((icon_left + _mid_off, cy_side))
+        px_off_center = bg_side.getpixel((icon_left + _mid_off, cy_side_off))
+        px_left = bg_side.getpixel((_sc(8), cy_side))
         check_true("勾选图标在行最右侧（已选=白圈带中心点、未选=实心白），左侧不再是图标列",
                    sum(px_right[:3]) > 650 and sum(px_center[:3]) < 300
                    and sum(px_off_center[:3]) > 650
@@ -174,19 +179,23 @@ def main():
         check_true("unpost 后菜单窗口销毁", p.menu._win is None)
 
         # 面板类
+        ui = p.ui
+        pan_sc = lambda v: theme.sc(ui, v)
         sp = p.open_spawn_panel(400, 300)
         pump(p, 0.08)
         check_true("随机生成面板是原版风格自绘面板",
                    isinstance(sp, widgets.SpawnPanel)
-                   and (sp.W, sp.H) == (284, 214))
+                   and (sp.W, sp.H) == (pan_sc(284), pan_sc(214)),
+                   "%s vs %s" % ((sp.W, sp.H), (pan_sc(284), pan_sc(214))))
         sp_bottom = [r for r in sp._rects if r[4][0] == "btn"]
         check_true("随机生成面板底部按钮统一 60×28 且 x=12/112/212",
                    len(sp_bottom) == 3 and
-                   all(r[2] - r[0] == 60 and r[3] - r[1] == 28
+                   all(r[2] - r[0] == pan_sc(60) and r[3] - r[1] == pan_sc(28)
                        for r in sp_bottom)
-                   and [r[0] for r in sp_bottom] == [12, 112, 212],
+                   and [r[0] for r in sp_bottom]
+                   == [pan_sc(12), pan_sc(112), pan_sc(212)],
                    str([(r[4], r[0], r[2]-r[0], r[3]-r[1]) for r in sp_bottom]))
-        spawn_base = theme.make_panel(284, 214).tobytes()
+        spawn_base = theme.make_panel(pan_sc(284), pan_sc(214), s=ui).tobytes()
         sp_fills0 = {sp._canvas.itemcget(i, "text"):
                      sp._canvas.itemcget(i, "fill")
                      for i in sp._canvas.find_all()
@@ -215,19 +224,21 @@ def main():
         pump(p, 0.06)
         check_true("小面板移出后清除悬停高亮", sp._hover is None)
         check_true("悬停不污染小面板底图缓存",
-                   theme.make_panel(284, 214).tobytes() == spawn_base)
+                   theme.make_panel(pan_sc(284), pan_sc(214),
+                                    s=ui).tobytes() == spawn_base)
         p._close_spawn_panel()
         scp = p.open_scale_panel(400, 300)
         pump(p, 0.08)
         check_true("自定义大小面板是原版风格自绘面板",
                    isinstance(scp, widgets.ScalePanel)
-                   and (scp.W, scp.H) == (284, 126))
+                   and (scp.W, scp.H) == (pan_sc(284), pan_sc(126)),
+                   "%s vs %s" % ((scp.W, scp.H), (pan_sc(284), pan_sc(126))))
         sc_close = [r for r in scp._rects if r[4] == ("close",)]
         check_true("自定义大小面板关闭按钮统一 60×28 且居中",
                    len(sc_close) == 1 and
-                   sc_close[0][2] - sc_close[0][0] == 60 and
-                   sc_close[0][3] - sc_close[0][1] == 28 and
-                   sc_close[0][0] == 112,
+                   sc_close[0][2] - sc_close[0][0] == pan_sc(60) and
+                   sc_close[0][3] - sc_close[0][1] == pan_sc(28) and
+                   sc_close[0][0] == pan_sc(112),
                    str(sc_close))
 
         class _K:
@@ -269,16 +280,18 @@ def main():
         pump(p, 0.08)
         check_true("老板键面板是原版风格自绘面板",
                    isinstance(hk, widgets.HotkeyPanel)
-                   and (hk.W, hk.H) == (284, 148))
+                   and (hk.W, hk.H) == (pan_sc(284), pan_sc(148)),
+                   "%s vs %s" % ((hk.W, hk.H), (pan_sc(284), pan_sc(148))))
         hk_bottom = hk._rects
         check_true("老板键面板底部按钮统一 60×28 且 x=12/112/212",
                    len(hk_bottom) == 3 and
-                   all(r[2] - r[0] == 60 and r[3] - r[1] == 28
+                   all(r[2] - r[0] == pan_sc(60) and r[3] - r[1] == pan_sc(28)
                        for r in hk_bottom)
-                   and [r[0] for r in hk_bottom] == [12, 112, 212],
+                   and [r[0] for r in hk_bottom]
+                   == [pan_sc(12), pan_sc(112), pan_sc(212)],
                    str([(r[4], r[0], r[2]-r[0], r[3]-r[1]) for r in hk_bottom]))
         check_true("三个小面板宽度统一为 284",
-                   sp.W == scp.W == hk.W == 284,
+                   sp.W == scp.W == hk.W == pan_sc(284),
                    "spawn=%d scale=%d hotkey=%d" % (sp.W, scp.W, hk.W))
         p._close_hotkey_panel()
 

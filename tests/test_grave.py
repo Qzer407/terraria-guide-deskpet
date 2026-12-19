@@ -458,9 +458,12 @@ def main():
         _geo = g_second._tip.geometry()
         _m = re.search(r"\+(-?\d+)\+(-?\d+)$", _geo)
         _gx, _gy = (int(_m.group(1)), int(_m.group(2))) if _m else (-1, -1)
-        check_true("悬停气泡出现在鼠标右下（原版 +14,+13 框位）",
-                   g_second._tip_shown and _gx == 414 and _gy == 313,
-                   "geometry=%s" % _geo)
+        _gk = g_second.pet.k
+        _ex = int(round(400 + 14 * _gk))
+        _ey = int(round(300 + 13 * _gk))
+        check_true("悬停气泡出现在鼠标右下（原版 +14,+13 按 k 换算）",
+                   g_second._tip_shown and _gx == _ex and _gy == _ey,
+                   "geometry=%s 期望 +%d+%d k=%.3f" % (_geo, _ex, _ey, _gk))
         check_true("移动鼠标后气泡收起",
                    (g_second._tick_hover(timebase.now() + 0.2, hover=False)
                     is None) and not g_second._tip_shown, "")

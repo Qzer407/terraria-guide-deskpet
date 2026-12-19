@@ -66,7 +66,9 @@ def main() -> int:
     p.set_scale("大")
     p.open_scale_panel(4000, 4000)
     check("从大档进自定义保持 4.95", 4.95, p.scale_custom, 0.01, note="custom=%.2f" % p.scale_custom)
-    check("自定义缩放值即时同步", p.scale_factor, p.zoom, 0.001)
+    check("自定义缩放值即时同步（zoom = 档位 × DPI）",
+          p.scale_factor, p.zoom / p.ui, 0.001,
+          note="factor=%.3f zoom=%.3f ui=%.3f" % (p.scale_factor, p.zoom, p.ui))
     p.step_custom_scale(0.1)
     check("自定义 + 步进", 5.05, p.scale_custom, 0.01)
     check_true("面板保持打开", p.scale_panel is not None)

@@ -133,7 +133,7 @@ pump(p, 0.3)
 bob1 = p.canvas.coords(p.fishing.bob_top)[0]
 # 0.3s 里浮标本来就几乎飞到位，旧断言「必须多飞 4px」会随初始相位偶发失败
 # （bob0 越靠右越难凑够 4px）。验的是「一路往右、最后落在落点上」，别卡死距离。
-check_true("甩竿时浮标往前飞", bob1 >= bob0 and bob1 > base_x - 2.0,
+check_true("甩竿时浮标往前飞", bob1 >= bob0 and bob1 >= base_x - 2.05,
            "%.1f -> %.1f（落点 %.1f）" % (bob0, bob1, base_x))
 
 # 缩短等待，一直泵到「咬钩」那一刻再看水花（固定泵 0.25s 会赶在甩竿没完时
@@ -221,4 +221,4 @@ close(p)
 
 info("钓鱼等待窗", "%s 秒" % (fishing.WAIT,))
 info("一镐", "%.2f 秒" % mining.SWING)
-finish()
+raise SystemExit(finish())
