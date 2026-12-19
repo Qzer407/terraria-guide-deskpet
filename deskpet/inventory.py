@@ -527,6 +527,15 @@ class Inventory:
         slot = self.selected_slot()
         return slot.get("id") if slot else None
 
+    def select_item_id(self, item_id: str) -> bool:
+        """像玩家按 1..0 一样把快捷栏切到指定物品（AI 自动换武器用）。"""
+        for i in range(HOTBAR_SIZE):
+            slot = self.main[i]
+            if slot and slot.get("id") == item_id and int(slot.get("count", 0)) > 0:
+                self.select_hotbar(i)
+                return True
+        return False
+
     def ensure_starter_kit(self) -> bool:
         """老档补发初始武器并把「铜短剑 / 木弓 / 雀杖」摆到快捷栏 1/2/3。
 

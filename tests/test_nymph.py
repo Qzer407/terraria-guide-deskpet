@@ -54,11 +54,11 @@ def main():
 
     coins0 = p.coins
     check_true("事件能启动", ev.start() or ev.active)
-    # 女孩阶段血量 / 防御接线：原版 250 HP / 30 防；木箭 9 撞 30 防保底 1 点。
+    # 女孩阶段血量 / 防御接线：原版 250 HP / 30 防；1.4.5.8 木弓+木箭 18 伤撞 30 防 = max(1,18-15)=3
     check_true("女孩初始血量接线=原版 250", ev.girl_hp == og.LOST_GIRL_HP,
                "hp=%d" % ev.girl_hp)
     check_true("女孩减防按 outgoing 减半口径",
-               og.reduce_outgoing(og.ARROW_DMG, og.LOST_GIRL_DEFENSE) == 1,
+               og.reduce_outgoing(og.ARROW_DMG, og.LOST_GIRL_DEFENSE) == 3,
                "算出 %d" % og.reduce_outgoing(og.ARROW_DMG, og.LOST_GIRL_DEFENSE))
 
     # 女孩在远处出现，向导看见会自己走过去看 —— 走的过程里一进 TRIGGER 就变身。
@@ -142,38 +142,36 @@ def main():
 
     info("状态轨迹", " -> ".join("%s@%.1f" % (s, t - t0) for s, t in states))
     info("挨箭", "%d 下  用时 %.1fs  撞向导 %d 次" % (len(hps), total, slaps))
-    # 数值全照原版（用户定的口径）：宁芙 300 HP / 16 防，木弓木箭一发 9 伤，
-    # Classic 防御减半：9 - ceil(16/2)=9-8=1，保底 1 点 —— 每箭稳定掉 1 滴血，
-    # 22 秒打不死是**正确结果**。这里守的是「减伤公式真的在跑」，不是「必须打死」。
+    # 数值全照 1.4.5.8（Item.cs case 3480 木弓 13 + 木箭 5 = 18）：宁芙 300 HP / 16 防，
+    # Classic 防御减半：18 - ceil(16/2)=10，每箭扣 10；暴击先减防再翻倍 = 20。
     expected_per = og.reduce_outgoing(og.ARROW_DMG, 16)
-    info("每箭伤害", "%d（木弓木箭 %d 伤 - ceil(16/2)=8，保底 1）"
+    info("每箭伤害", "%d（木弓木箭 %d 伤 - ceil(16/2)=8）"
          % (expected_per, og.ARROW_DMG))
-    check_true("减伤按 outgoing 减半口径算", expected_per == 1, "算出 %d" % expected_per)
+    check_true("减伤按 outgoing 减半口径算", expected_per == 10, "算出 %d" % expected_per)
     if hps:
         drop = hp0 - hps[-1][1]
-        # 普通箭 9-ceil(16/2)=1 滴；暴击先减防到 1 再 ×2=2 滴，每箭掉 1~2 滴。
-        check_true("每箭掉 1~2 滴（暴击减防后翻倍）", len(hps) <= drop <= 2 * len(hps),
+        # 普通箭 18-ceil(16/2)=10 滴；暴击 20 滴，每箭掉 10~20 滴。
+        check_true("每箭掉 10~20 滴（暴击减防后翻倍）",
+                   expected_per * len(hps) <= drop <= expected_per * 2 * len(hps),
                    "%d -> %d，掉 %d 滴 / 挨 %d 箭" % (hp0, hps[-1][1], drop, len(hps)))
-    check_true("原版 300 血 22 秒打不死", bool(hps) and hps[-1][1] > 0,
-               "剩 %d 血" % (hps[-1][1] if hps else ev.hp))
     if len(hps) > 2:
         gaps = sorted(b[0] - a[0] for a, b in zip(hps, hps[1:]))
-        # HP 变化的间隔 = 射击间隔（0.9）+ 可选的「撤退半步」+ 箭飞到她身上的时间。
-        # 撤退能不能做要看那一侧还有没有地方（`_begin_retreat` 里 room < 0.4 身位就站着打），
-        # 所以这个间隔本来就在 0.9（站桩）~1.9（退了半步）之间摆，不该钉死一个中位数。
-        # 原版玩家 15 mph 比宁芙 10 mph 快，撤退后她要追一段才能再扑上来，
-        # 挨一扑的硬直 + 这段追路会把间隔顶到 3.7 秒左右 —— 是接触战该有的停顿。
-        # 只钉两头：不能快过射击间隔（不然是连发 bug），也不能慢到 5.0 秒（战斗卡住）。
-        check_true("挨箭间隔在 0.7~5.0 秒之间（撤退半步 / 挨一扑硬直）",
-                   0.70 <= gaps[0] and gaps[-1] <= 5.00,
+        # 木弓原版 useTime 25 tick = 0.4167s；撤退已压进同一个攻击周期里，
+        # 挨箭间隔下限不该快过 25 tick 冷却（留 15% 帧量化余量），上限 5 秒防卡死。
+        check_true("挨箭间隔在 0.35~5.0 秒之间（原版 25 tick 射速 + 撤退/硬直）",
+                   og.BOW_USE * 0.85 <= gaps[0] and gaps[-1] <= 5.00,
                    "中位 %.2fs，范围 %.2f~%.2f（共 %d 下）"
                    % (gaps[len(gaps) // 2], gaps[0], gaps[-1], len(hps)))
 
     pump(p, 1.2)
     info("掉落", "%s" % (dropped,))
-    # 她还有血（原版 300 血、一发只扣 1），所以这一局不掉钱是对的：
-    # 掉落挂在「血空了」上，不是挂在「打了几箭」上。
-    check_true("没打死就不掉钱", not dropped, "实际 %d 件" % len(dropped))
+    # 1.4.5.8 木弓+木箭单发 18：宁芙 16 防减伤后每箭 10，约 24 箭可以打死；
+    # 掉落挂在「血空了」上，打死才掉钱，没打死不掉。
+    dead = bool(hps) and (hps[-1][1] <= 0 or ev.hp <= 0)
+    check_true("打死才掉钱（木弓 18 伤每箭 10）",
+               (dead and bool(dropped)) or ((not dead) and not dropped),
+               "dead=%s 剩血=%s 掉落=%s"
+               % (dead, hps[-1][1] if hps else ev.hp, dropped))
     info("金币", "%s -> %s" % (coins0, p.coins))
 
     # ---- 站在任务栏 / 窗口上也能遇到她：不再先把自己跳回地面 ----

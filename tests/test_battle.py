@@ -14,6 +14,7 @@ from deskpet import timebase  # noqa: E402
 
 sys.path.insert(0, ROOT)
 
+from deskpet import config as og  # noqa: E402
 from deskpet import mobs  # noqa: E402
 from deskpet import world  # noqa: E402
 from deskpet.combat import projectile  # noqa: E402
@@ -84,7 +85,8 @@ def main():
         gaps = sorted(b - a for a, b in zip(shots, shots[1:]))
         info("开火时刻", "、".join("%.2fs" % (t - t0) for t in shots))
         info("开火间隔", "、".join("%.2f" % g for g in gaps))
-        check("开火间隔(中位)", 0.90, gaps[len(gaps) // 2], 0.18, "s")
+        # Item.cs case 3480 木弓 useTime = 25 tick = 0.4167s（旧 0.9 是手感值）
+        check("开火间隔(中位)", og.BOW_USE, gaps[len(gaps) // 2], 0.14, "s")
     else:
         check_true("至少开两枪", False, "只开了 %d 枪" % len(shots))
 

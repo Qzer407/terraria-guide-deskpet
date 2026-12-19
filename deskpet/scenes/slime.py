@@ -13,6 +13,7 @@ import random
 import time
 import tkinter as tk
 
+import deskpet.config as og
 import deskpet.mobs as mobs
 import deskpet.paths as paths
 import deskpet.world as world
@@ -40,7 +41,7 @@ class BattleScene:
         self.arrows_sys = projectile.Arrows(self.stage, pet)
         # 箭要能借着这层画布给被误伤的兔子冒烟（见 projectile.step）
         self.arrows_sys.particles = self.particles
-        self.ai = guide_ai.GuideFighter(pet, self.arrows_sys, shoot_gap=0.9)
+        self.ai = guide_ai.GuideFighter(pet, self.arrows_sys, shoot_gap=og.BOW_USE)
         # 向导自己也算一个「可被射中」的目标：以后挂了 ranged 的怪能打到他，
         # 向导的箭因为 team 不同不会误伤自己
         self.guide_target = target.GuideTarget(pet)

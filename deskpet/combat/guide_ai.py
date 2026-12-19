@@ -10,28 +10,31 @@
 现在两个场景都是 `GuideFighter` 的实例，只是把 `range` 和节奏当参数传进来。
 
 它负责三件事：
-    1. 进射程才开火，节奏固定 0.9 秒一箭（拉弓 0.52 + 收手 0.38，看着是一瞄一射）
-    2. 目标贴到跟前就往另一侧散步挪半步（不是跑，跑起来像瞬移）
+    1. 进射程才开火；木弓按原版 Item.cs useTime 25 tick（0.4167s）节奏一箭，
+       目标贴脸时像玩家一样切铜短剑近战（Item.cs case 3507：useTime 13 tick）
+    2. 目标贴到跟前就往另一侧散步挪半步（原版玩家会边退边打，不会站桩）
     3. 被接管 / 被拖拽 / 在坠落时彻底闭嘴，一下都不出手
 
-注意：原版城镇向导 NPC 不会射箭，这套战斗 AI 在原版没有对应行为。下列节拍与步长
-（shoot_gap / DRAW_DELAY / DRAW_HOLD / kite_cd / kite_step / kite_at /
-retreat_step / retreat_dur / range）都是桌面观感值，无原版数值可照搬，列入待评估。
+原版城镇向导 NPC 不会战斗；这套 AI 瞄准、拉扯步长等「玩家操作策略」是桌面陪玩
+行为，但所有攻击节拍（木弓 25 tick、短剑 13 tick）与武器切换都按原版 Item.cs 数值。
 """
 from __future__ import annotations
 
 import math
 
 import deskpet.config as og
+from deskpet.combat import melee as melee_mod
 
-DRAW_DELAY = 0.17       # set_mode("attack") 之后多久真的把箭放出去（抬手那一下）
-DRAW_HOLD = 0.52        # 攻击姿势保持多久
+# 原版木弓 useAnimation=useTime=25 tick：抬手 10 tick（0.167s）放箭，姿势保持一整轮
+DRAW_DELAY = 10.0 * og.TICK
+DRAW_HOLD = og.BOW_USE
+MELEE_USE_SEC = melee_mod.SHORTSWORD_USE_TIME / 60.0
 
 
 class GuideFighter:
-    def __init__(self, pet, arrows, *, shoot_gap=0.9, kite_cd=1.15,
+    def __init__(self, pet, arrows, *, shoot_gap=og.BOW_USE, kite_cd=1.15,
                  kite_step=0.55, kite_at=0.15, retreat_step=0.7,
-                 retreat_dur=0.55):
+                 retreat_dur=0.25):
         self.pet = pet
         self.arrows = arrows
         self.shoot_gap = shoot_gap
@@ -93,16 +96,21 @@ class GuideFighter:
         w = pet._win_size()[0]
         dx = mob.x - (pet.x + w / 2.0)
 
+        # 贴脸：像原版玩家一样把快捷栏切到铜短剑近战；短剑冷却时也不拉弓，
+        # 免得在 0.2 秒的短剑冷却里切回木弓来回抽搐
+        if self._try_melee(now, dx, mob):
+            return
+
         # 撤退中：只管走，一箭都不放。走到位或超时就停，停稳了再瞄
         if self.retreat_x is not None:
             if now < self.retreat_until and abs(pet.x - self.retreat_x) > 3.0:
                 pet.walk_to(self.retreat_x)
                 return
             self.retreat_x = None
-            self.next_shot = max(self.next_shot, now + 0.10)
 
         if abs(dx) < self.range and now >= self.next_shot:
             pet.face_to(mob.x)
+            self._select_weapon("wooden_bow")
             pet.set_mode("attack", DRAW_HOLD)
             self.next_shot = now + self.shoot_gap
             self.pending = now + DRAW_DELAY
@@ -115,6 +123,48 @@ class GuideFighter:
 
         if now >= self.kite_cd and abs(dx) < self.range * self.kite_at:
             self.kite(dx, w, now)
+
+    # ---------------- 武器切换 / 近战 ---------------- #
+    def _select_weapon(self, item_id):
+        """像玩家按 1/2/3 一样切快捷栏（没有背包的测试假人直接跳过）。"""
+        inv = getattr(self.pet, "inventory", None)
+        if inv is not None and hasattr(inv, "select_item_id"):
+            inv.select_item_id(item_id)
+
+    def _melee_reach(self):
+        # Projectile 938：2.1 px/Update × 14 步 + 命中线 6 步 × 2.1 + 线宽半宽 ≈ 47 游戏像素
+        try:
+            return og.dist(47.0, self.pet.zoom)
+        except Exception:
+            return 60.0
+
+    def _try_melee(self, now, dx, mob):
+        """目标进短剑距离就切剑挥刺，返回 True 表示这一帧交给近战、别拉弓。"""
+        pet = self.pet
+        melee = getattr(pet, "melee", None)
+        inv = getattr(pet, "inventory", None)
+        if melee is None or inv is None:
+            return False
+        try:
+            has_sword = inv.count_main("copper_shortsword") > 0
+        except Exception:
+            has_sword = False
+        if not has_sword or abs(dx) > self._melee_reach():
+            return False
+        # 像玩家一样看减伤后收益：短剑 5 伤砍不动高防怪（宁芙 16 防只剩 1、
+        # 僵尸 6 防只剩 2）就继续用木弓，别贴着刮痧
+        defense = int(getattr(getattr(mob, "spec", None), "defense", 0) or 0)
+        if og.reduce_outgoing(melee_mod.SHORTSWORD_DAMAGE, defense) < 3:
+            return False
+        pet.face_to(mob.x)
+        self._select_weapon("copper_shortsword")
+        if melee.can_use(now):
+            self.pending = None
+            self.retreat_x = None
+            if melee.attack(mob.x, mob.aim_y(), now=now):
+                pet.set_mode("attack", MELEE_USE_SEC)
+                self.next_shot = now + MELEE_USE_SEC
+        return True
 
     # ---------------- 瞄准 ----------------
     def _lead(self, hx, hy, mob):
@@ -156,7 +206,10 @@ class GuideFighter:
         if step <= 1.0:
             return
         self.retreat_x = self.pet.x + away * step
-        self.retreat_until = now + self.retreat_dur
+        # 撤退要在下一次 useTime 冷却结束前走完（原版玩家边退边射，不会因为后退停火）
+        dur = min(self.retreat_dur,
+                  max(0.05, self.shoot_gap - DRAW_DELAY))
+        self.retreat_until = now + dur
 
     def _room(self, away, w):
         """往 away 这一侧还有多少像素可以走（到屏幕边为止）。"""

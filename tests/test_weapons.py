@@ -11,6 +11,7 @@ sys.path.insert(0, ROOT)
 
 from deskpet import inventory as inv_mod  # noqa: E402
 from deskpet import paths, timebase  # noqa: E402
+from deskpet.combat import guide_ai  # noqa: E402
 from deskpet.combat import melee as melee_mod  # noqa: E402
 from deskpet.combat import minion as mn_mod  # noqa: E402
 import deskpet.input_hook as input_hook  # noqa: E402
@@ -214,6 +215,58 @@ def real_pet_checks():
         inv.select_hotbar(0)
         check_true("切回铜短剑后攻击烘焙换套（不带弓）",
                    p.sprite.clip("attack") is not None)
+
+        # ---- 玩家 AI 自动换武器：远弓近剑，高防怪不拿短剑刮痧 ----
+        class _FakeMob:
+            def __init__(self, x, defense):
+                self.x = x
+                self.dead = False
+                self.spec = SimpleNamespace(defense=defense)
+                self.motion = SimpleNamespace(vx=0.0)
+            def sees_pet(self):
+                return True
+            def aim_y(self):
+                return p.y + p._win_size()[1] * 0.6
+
+        ai = guide_ai.GuideFighter(p, p.battle.arrows_sys)
+        ai.range = 400.0
+        gate0 = p.gate
+        p.gate = None
+        p.takeover = False
+        p.set_mode("idle")
+        try:
+            cx = p.x + p._win_size()[0] / 2.0
+            inv.select_hotbar(0)
+            ai.reset()
+            ai.tick(timebase.now(), _FakeMob(cx + 220.0, 2))
+            check_true("AI 远距离自动切木弓拉弓",
+                       ai.pending is not None
+                       and inv.selected_item_id() == "wooden_bow",
+                       "selected=%s pending=%s"
+                       % (inv.selected_item_id(), ai.pending))
+            ai.reset()
+            p.melee._next_attack_at = 0.0
+            n0 = p.melee.attack_count
+            ai.tick(timebase.now(), _FakeMob(cx + 28.0, 2))
+            check_true("AI 贴脸切铜短剑挥刺（低防怪）",
+                       p.melee.attack_count == n0 + 1
+                       and inv.selected_item_id() == "copper_shortsword"
+                       and ai.pending is None,
+                       "n %d->%d selected=%s"
+                       % (n0, p.melee.attack_count, inv.selected_item_id()))
+            p.melee.cancel()
+            inv.select_hotbar(0)
+            ai.reset()
+            ai.tick(timebase.now(), _FakeMob(cx + 28.0, 16))
+            check_true("AI 对高防怪仍用木弓（短剑只剩 1 伤不刮痧）",
+                       ai.pending is not None
+                       and inv.selected_item_id() == "wooden_bow",
+                       "selected=%s" % inv.selected_item_id())
+            p.battle.arrows_sys.clear()
+        finally:
+            p.gate = gate0
+            p.melee.cancel()
+            inv.select_hotbar(0)
 
         # ---- 睡觉时雀宝宝：flag=False，不瞬移停驻末帧 4，保持扇翅 ----
         p.set_mode("sleep", 5.0)
