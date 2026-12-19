@@ -342,13 +342,14 @@ def rig_frame(pose_col: int, form: str = "ash", eye_frame: int = 0) -> Image.Ima
 
 
 def action_pose(frame_index: int, axe: bool = False, pick: bool = False,
-                rod: bool = False, bow: bool = False) -> int | None:
-    """工具/持弓动作该用哪一列原版玩家手臂；None=不是这类动作。"""
+                rod: bool = False, bow: bool = False,
+                staff: bool = False) -> int | None:
+    """工具/持弓/挥杖动作该用哪一列原版玩家手臂；None=不是这类动作。"""
     if bow:
         return player_rig.BOW_POSE
     if rod:
         return player_rig.HOLD_POSE
-    if axe or pick:
+    if axe or pick or staff:
         return player_rig.SWING_POSES.get(int(frame_index))
     return None
 
@@ -379,9 +380,10 @@ def bow_image(h: int, flip: bool) -> Image.Image:
 # 整张物品原图尺寸 = 原版 heldItemFrame.Width/Height。原版的分档公式拿这两个数
 # 去判断位置；本地钓竿图是 48x48 裁掉上 4 行、下 2 行透明边的 48x42，
 # 摆之前补回 48x48，原点和分档才能和原版对上。
-TOOL_FRAME = {"axe": (32, 28), "pick": (32, 32), "rod": (48, 48)}
+TOOL_FRAME = {"axe": (32, 28), "pick": (32, 32), "rod": (48, 48),
+              "staff": (38, 38)}
 TOOL_PATH = {"axe": paths.COPPER_AXE, "pick": paths.COPPER_PICKAXE,
-             "rod": paths.WOOD_FISHING_POLE}
+             "rod": paths.WOOD_FISHING_POLE, "staff": paths.FINCH_STAFF}
 _FULL_TOOLS: dict[tuple, Image.Image] = {}
 
 
@@ -681,6 +683,7 @@ def render(
     axe: bool = False,
     rod: bool = False,
     pick: bool = False,
+    staff: bool = False,
     pad_x: int = 0,
     pad_top: int = 0,
     pad_bottom: int = 0,
@@ -701,7 +704,8 @@ def render(
     # 工具/持弓姿态：用原版玩家分层骨架合成的手臂，不再借向导 NPC
     # 的 21–24 帧“抬手/指手”。其它动作仍走当前皮肤的 26 帧表。
     eat_pair = None
-    pose = action_pose(frame_index, axe=axe, pick=pick, rod=rod, bow=bow)
+    pose = action_pose(frame_index, axe=axe, pick=pick, rod=rod, bow=bow,
+                       staff=staff)
     src = None
     if eat_row is not None:
         eat_pair = eat_rig_layers(int(eat_row), form, eye_frame=eye_frame)
@@ -806,7 +810,8 @@ def render(
 
     # 手上的道具：严格照原版 useStyle==1 / holdStyle==1 的坐标和旋转公式摆，
     # 不再按「标定的拳头像素」挂（手位帧只决定身体/手臂的姿势）。
-    kind = "axe" if axe else ("pick" if pick else ("rod" if rod else None))
+    kind = ("axe" if axe else ("pick" if pick else ("rod" if rod
+                                                     else ("staff" if staff else None))))
     if kind is not None:
         d = 1 if flip else -1
         k_tool = img.height / float(FH)

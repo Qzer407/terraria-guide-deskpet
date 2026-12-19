@@ -67,6 +67,7 @@ def _border_tex() -> Image.Image:
     return Image.open(path).convert("RGBA")
 
 
+@lru_cache(maxsize=512)
 def _cell(col: int, row: int) -> Image.Image:
     """取 Extra_48 第 row 行第 col 列的 34×28 单元格。"""
     cw, ch = cat.EMOTE_CELL_W, cat.EMOTE_CELL_H
@@ -85,6 +86,7 @@ def bubble_cell(fade: bool = False) -> Image.Image:
     return _cell(0 if fade else 1, 0)
 
 
+@lru_cache(maxsize=8)
 def _tinted_border(color) -> Image.Image:
     """原版 EmoteBubbleBorder 是白色描边，绘制时乘以 Color.Black / OurFavoriteColor。"""
     b = _border_tex()
@@ -93,7 +95,7 @@ def _tinted_border(color) -> Image.Image:
     return out
 
 
-@lru_cache(maxsize=32)
+@lru_cache(maxsize=1024)
 def _menu_icon_cached(eid: int, frame: int, hovered: bool) -> Image.Image:
     """原版 EmoteButton.DrawSelf 的 38×32 合成图（单元格 34×28 + 外围 2px 边框）。
 
@@ -108,7 +110,7 @@ def _menu_icon_cached(eid: int, frame: int, hovered: bool) -> Image.Image:
     return out
 
 
-@lru_cache(maxsize=256)
+@lru_cache(maxsize=1024)
 def _menu_icon(eid: int, ui: float, frame: int, hovered: bool) -> Image.Image:
     im = _menu_icon_cached(int(eid), int(frame), bool(hovered))
     s = max(1.0, float(ui or 1.0))
@@ -193,9 +195,36 @@ class EmotePanel:
         self.mouse = (0, 0)
         self.closed = False
         self._base_photo = None
-        self._content_cache = None
-        self._content_frame = None
+        self._content_cache = {}
+        self._header_cache_key = None
+        self._header_img = None
+        self._icon_positions = []
+        self._static_cache = {}
+        self._handle_cache = {}
+        self._panel_photo = None
+        self._panel_item = None
+        self._content_item = None
+        self._content_view_key = None
+        self._content_view_photo = None
+        self._content_view_photos = {}
+        self._hover_item = None
+        self._hover_key = None
+        self._hover_photo = None
+        self._hover_photos = {}
+        self._handle_item = None
+        self._handle_photo = None
+        self._handle_pos = None
+        self._back_item = None
+        self._back_key = None
+        self._back_photos = {}
         self._drag_sb = False
+        self._img_item = None
+        self._back_text_items = []
+        self._tip_items = []
+        self._tip_shown = False
+        self._tip_text = None
+        self._tip_pos = (0, 0)
+        self._tkfonts = {}
         self.frame = 0
         self._anim_start = timebase.now()
         self._anim_job = None
@@ -313,6 +342,9 @@ class EmotePanel:
             self.hover_id = eid
             self.hover_back = over_back
             self.redraw()
+        else:
+            # 悬停对象没变时只需移动提示文字，不重建整张面板图
+            self._sync_tooltip()
 
     def _on_leave(self, _e):
         if self.hover_id is not None or self.hover_back:
@@ -356,6 +388,7 @@ class EmotePanel:
             hx0, hy0, _hx1, hy1 = self._handle_rect()
             off = (e.y - hy0) if hy0 <= e.y < hy1 else None
             self._drag_sb = True
+            self._sync_tooltip()
             self._set_scroll_from_y(e.y, off)
 
     def _on_click(self, e):
@@ -369,6 +402,7 @@ class EmotePanel:
 
     def _on_release(self, _e):
         self._drag_sb = False
+        self._sync_tooltip()
 
     def choose(self, eid: int):
         """选中一个表情：调回调（默认在桌宠头顶弹气泡）并关闭窗口。"""
@@ -406,11 +440,11 @@ class EmotePanel:
             pass
 
     # ---------------- redraw ---------------- #
-    def _content(self):
-        """缓存滚动内容图（物理像素，宽度 = LIST_W - 左右边距）。"""
-        if self._content_cache is not None and self._content_frame == self.frame:
-            return self._content_cache
-        s = self.ui
+    def _ensure_headers(self):
+        """标题 + 分隔线 + 图标绘制坐标只和 ui/分组有关，两帧共用一张静态底。"""
+        s = round(float(self.ui), 3)
+        if self._header_cache_key == s and self._header_img is not None:
+            return self._header_img, self._icon_positions
         sc = self.sc
         cw = sc(LIST_W)
         ch = sc(content_height() + 8)
@@ -419,6 +453,7 @@ class EmotePanel:
         fnt = _font(sc(16))
         y = sc(CONTENT_TOP_PAD)
         pad = sc(2)   # 悬停/正常描边向单元格四周各外扩 2px（原版 -Vector2.One*2）
+        positions = []
         for _key, title, items in cat.GROUPS:
             rows = max(1, (len(items) + COLS - 1) // COLS)
             # 标题居中 + 四向阴影（原版 UIText）
@@ -430,86 +465,250 @@ class EmotePanel:
                        fill=(0, 0, 0, 230))
             d.text((tx, ty), title, font=fnt, fill=(244, 244, 244, 255))
             # 原版 UIHorizontalSeparator
-            sep = theme.make_separator(max(1, cw - sc(20)), s=s)
+            sep = theme.make_separator(max(1, cw - sc(20)), s=self.ui)
             img.alpha_composite(sep, (sc(10), y + sc(27)))
             for i, (eid, _name) in enumerate(items):
                 r, c = divmod(i, COLS)
-                x = sc(16 + c * CELL)
-                iy = y + sc(32 + r * CELL)
-                # 原版 Extra_48 表情帧 + 气泡底 + EmoteBubbleBorder（38×32，外扩 2px）
-                ic = _icon(eid, self.ui, self.frame)
-                img.alpha_composite(ic, (x - pad, iy - pad))
+                x = sc(16 + c * CELL) - pad
+                iy = y + sc(32 + r * CELL) - pad
+                positions.append((eid, x, iy))
             y += sc(GROUP_HEAD + rows * CELL + GROUP_GAP)
-        self._content_cache = img
-        self._content_frame = self.frame
+        self._header_cache_key = s
+        self._header_img = img
+        self._icon_positions = positions
+        return img, positions
+
+    def _content(self):
+        """缓存滚动内容图（物理像素，宽度 = LIST_W - 左右边距），按帧缓存。"""
+        s = round(float(self.ui), 3)
+        key = (int(self.frame), s)
+        got = self._content_cache.get(key)
+        if got is not None:
+            return got
+        hdr, positions = self._ensure_headers()
+        img = hdr.copy()
+        for eid, x, y in positions:
+            img.alpha_composite(_icon(eid, self.ui, self.frame), (x, y))
+        if len(self._content_cache) > 4:
+            self._content_cache.clear()
+        self._content_cache[key] = img
         return img
+
+    def _static_base(self):
+        """面板 + 滚动条轨道静态底：只在 ui 变化时重建。"""
+        key = round(float(self.ui), 3)
+        got = self._static_cache.get(key)
+        if got is not None:
+            return got
+        s = self.ui
+        sc = self.sc
+        img = Image.new("RGBA", (self.W, self.H), (0, 0, 0, 0))
+        panel = theme.make_panel(self.W, self.panel_h,
+                                 bg_rgb=(33, 43, 79), bg_alpha=204,
+                                 border=True, border_rgb=theme.BORDER_RGB, s=s)
+        img.alpha_composite(panel, (0, 0))
+        _draw_bar(img, theme.scaled_texture("scrollbar.png", s),
+                  sc(SB_X), sc(SB_Y), sc(SB_W), sc(SB_H))
+        if len(self._static_cache) > 4:
+            self._static_cache.clear()
+        self._static_cache[key] = img
+        return img
+
+    def _handle_image(self):
+        s = self.ui
+        sc = self.sc
+        key = round(float(s), 3)
+        got = self._handle_cache.get(key)
+        if got is not None:
+            return got
+        hx0, hy0, hx1, hy1 = self._handle_rect()
+        w = max(1, hx1 - hx0)
+        h = max(1, hy1 - hy0)
+        img = Image.new("RGBA", (w, h + 12), (0, 0, 0, 0))
+        # _draw_bar 会把上下帽画在 y-6 / y+h；平移到局部坐标 (0,6)
+        _draw_bar(img, theme.scaled_texture("scrollbarinner.png", s),
+                  0, 6, w, h)
+        self._handle_cache[key] = img
+        return img
+
+    # ---------------- canvas 持久图元 ---------------- #
+    _OUTLINE_OFFS = ((-1, 0), (1, 0), (0, -1), (0, 1),
+                     (-1, -1), (1, -1), (-1, 1), (1, 1))
+
+    def _create_outline(self, x, y, text, font, fill="#ffffff",
+                        anchor="center", thickness=1, tag=None, visible=True):
+        """创建 8 向黑描边 + 主体文字；同一组共享一个 canvas tag，方便整组 updating。"""
+        c = self.canvas
+        t = max(1, int(thickness))
+        tags = (tag,) if tag else ()
+        items = []
+        for dx, dy in self._OUTLINE_OFFS:
+            items.append(c.create_text(x + dx * t, y + dy * t, text=text,
+                                       font=font, fill="#000000", anchor=anchor,
+                                       tags=tags))
+        items.append(c.create_text(x, y, text=text, font=font, fill=fill,
+                                   anchor=anchor, tags=tags))
+        if not visible:
+            if tag:
+                c.itemconfigure(tag, state="hidden")
+            else:
+                for i in items:
+                    c.itemconfigure(i, state="hidden")
+        return items
+
+    def _ensure_canvas_items(self):
+        if self._img_item is not None:
+            return
+        from PIL import ImageTk
+        c = self.canvas
+        sc = self.sc
+        # 面板 + 轨道：静态一张，整窗只创建一次
+        self._panel_rgb = theme.flatten_rgb(self._static_base())
+        self._panel_photo = ImageTk.PhotoImage(self._panel_rgb,
+                                               master=self.win)
+        self._img_item = c.create_image(0, 0, anchor="nw",
+                                        image=self._panel_photo)
+        self._panel_item = self._img_item
+        # 列表视口：滚动/换帧时只更新这一块（约 566×630，不再是 590×760 整窗）
+        self._content_item = c.create_image(sc(LIST_X), sc(LIST_TOP),
+                                            anchor="nw", state="hidden")
+        self._hover_item = c.create_image(0, 0, anchor="nw", state="hidden")
+        self._handle_photo = ImageTk.PhotoImage(self._handle_image(),
+                                                master=self.win)
+        self._handle_item = c.create_image(0, 0, anchor="nw",
+                                           image=self._handle_photo)
+        self._back_item = c.create_image(sc(BACK_X), sc(BACK_Y), anchor="nw")
+        bfont = tkfont.Font(root=self.win, family=theme.FONT_FAMILY,
+                            size=-sc(18), weight="normal")
+        tf = tkfont.Font(root=self.win, family=theme.FONT_FAMILY,
+                         size=-sc(15), weight="normal")
+        self._back_text_items = self._create_outline(
+            self.W // 2, sc(BACK_Y + BACK_H // 2), "返回", bfont,
+            fill="#ffffff", anchor="center", thickness=max(1, sc(1)))
+        self._tip_items = self._create_outline(
+            0, 0, "", tf, fill="#ffffff", anchor="w",
+            thickness=max(1, sc(1)), tag="emote_tip", visible=False)
+        self._tip_shown = False
+        self._tip_text = None
+        self._tip_pos = (0, 0)
+
+    def _sync_tooltip(self):
+        if self._img_item is None:
+            return
+        c = self.canvas
+        sc = self.sc
+        want = self.hover_id is not None and not self._drag_sb
+        if not want:
+            if self._tip_shown:
+                c.itemconfigure("emote_tip", state="hidden")
+                self._tip_shown = False
+                self._tip_text = None
+            return
+        label = "/" + cat.emote_label(self.hover_id)
+        if label != self._tip_text:
+            c.itemconfigure("emote_tip", text=label)
+            self._tip_text = label
+        if not self._tip_shown:
+            c.itemconfigure("emote_tip", state="normal")
+            self._tip_shown = True
+        x = self.mouse[0] + sc(12)
+        y = self.mouse[1] + sc(14)
+        dx, dy = x - self._tip_pos[0], y - self._tip_pos[1]
+        if dx or dy:
+            c.move("emote_tip", dx, dy)
+            self._tip_pos = (x, y)
 
     def redraw(self):
         if self.closed:
             return
-        s = self.ui
+        from PIL import ImageTk
+        self._ensure_canvas_items()
+        c = self.canvas
         sc = self.sc
-        ui_img = Image.new("RGBA", (self.W, self.H), (0, 0, 0, 0))
-        panel = theme.make_panel(self.W, self.panel_h,
-                                 bg_rgb=(33, 43, 79), bg_alpha=204,
-                                 border=True, border_rgb=theme.BORDER_RGB, s=s)
-        ui_img.alpha_composite(panel, (0, 0))
-
-        # 列表内容裁剪到 LIST 区域
-        content = self._content()
+        ui_key = round(float(self.ui), 3)
         off = self._scroll_offset_px()
-        view_h = sc(LIST_H)
-        top_clip = max(0, off)
-        crop = content.crop((0, top_clip, content.width,
-                             min(content.height, top_clip + view_h)))
-        if crop.height > 0:
-            view = Image.new("RGBA", (sc(LIST_W), view_h), (0, 0, 0, 0))
-            view.alpha_composite(crop, (0, 0))
-            ui_img.alpha_composite(view, (sc(LIST_X), sc(LIST_TOP)))
 
-        # 悬停金色边框：原版 EmoteButton 把 EmoteBubbleBorder 乘 Main.OurFavoriteColor
-        # 盖在「气泡底 + 表情帧」之上，位置同样外扩 2px；不画额外矩形框。
+        # 1) 列表视口（只有帧/滚动位置变化时才重建小图）
+        #    先压平到面板底再转 RGB 送 Tk：RGBA(变化 alpha) 的 PhotoImage 约 220ms，
+        #    RGB 约 5ms，且视觉与直接叠在面板上完全一致。
+        ck = (self.frame, off, ui_key)
+        if ck != self._content_view_key:
+            ph = self._content_view_photos.get(ck)
+            if ph is None:
+                content = self._content()
+                top_clip = max(0, off)
+                crop = content.crop((0, top_clip, content.width,
+                                     min(content.height, top_clip + sc(LIST_H))))
+                if crop.height > 0:
+                    lx, ly = sc(LIST_X), sc(LIST_TOP)
+                    base_rgb = self._panel_rgb.crop(
+                        (lx, ly, lx + crop.width, ly + crop.height))
+                    rgb = theme.over_rgb(base_rgb, crop)
+                    if len(self._content_view_photos) >= 16:
+                        self._content_view_photos.clear()
+                    ph = ImageTk.PhotoImage(rgb, master=self.win)
+                    self._content_view_photos[ck] = ph
+            if ph is not None:
+                self._content_view_photo = ph
+                c.itemconfigure(self._content_item, image=ph, state="normal")
+                c.coords(self._content_item, sc(LIST_X), sc(LIST_TOP))
+            else:
+                self._content_view_photo = None
+                c.itemconfigure(self._content_item, state="hidden")
+            self._content_view_key = ck
+
+        # 2) 悬停金色边框：只有 hover 项/帧/滚动变化才换小图
+        hv_key = None
+        hov_pos = None
         if self.hover_id is not None:
-            _h, hits = layout(s)
+            _h, hits = layout(self.ui)
             for x0, y0, x1, y1, eid in hits:
                 if eid == self.hover_id:
                     vy0, vy1 = y0 - off, y1 - off
                     if vy0 >= sc(LIST_TOP) and vy1 <= sc(LIST_TOP + LIST_H):
-                        hov = _menu_icon(eid, round(float(s), 3), self.frame, True)
-                        ui_img.alpha_composite(hov, (x0 - sc(2), vy0 - sc(2)))
+                        hv_key = (eid, self.frame, ui_key)
+                        hov_pos = (x0 - sc(2), vy0 - sc(2))
                     break
+        if hv_key is None:
+            if self._hover_key is not None:
+                c.itemconfigure(self._hover_item, state="hidden")
+                self._hover_key = None
+                self._hover_photo = None
+        else:
+            if hv_key != self._hover_key or self._hover_photo is None:
+                ph = self._hover_photos.get(hv_key)
+                if ph is None:
+                    im = _menu_icon(hv_key[0], ui_key, hv_key[1], True)
+                    ph = ImageTk.PhotoImage(im, master=self.win)
+                    if len(self._hover_photos) >= 24:
+                        self._hover_photos.clear()
+                    self._hover_photos[hv_key] = ph
+                self._hover_photo = ph
+                self._hover_key = hv_key
+                c.itemconfigure(self._hover_item, image=ph, state="normal")
+            c.coords(self._hover_item, hov_pos[0], hov_pos[1])
 
-        # 滚动条
-        _draw_bar(ui_img, theme.scaled_texture("scrollbar.png", s),
-                  sc(SB_X), sc(SB_Y), sc(SB_W), sc(SB_H))
-        hx0, hy0, hx1, hy1 = self._handle_rect()
-        _draw_bar(ui_img, theme.scaled_texture("scrollbarinner.png", s),
-                  hx0, hy0, hx1 - hx0, hy1 - hy0)
+        # 3) 滚动条手柄只挪位置（图不变）
+        hx0, hy0, _hx1, _hy1 = self._handle_rect()
+        hpos = (hx0, hy0 - 6)
+        if hpos != self._handle_pos:
+            c.coords(self._handle_item, hpos[0], hpos[1])
+            self._handle_pos = hpos
 
-        # 返回按钮
-        bimg = theme.button_bg(sc(BACK_W), sc(BACK_H), self.hover_back, s)
-        ui_img.alpha_composite(bimg, (sc(BACK_X), sc(BACK_Y)))
+        # 4) 返回按钮悬停态（小图缓存两张）
+        bk = bool(self.hover_back)
+        if bk != self._back_key:
+            ph = self._back_photos.get(bk)
+            if ph is None:
+                bimg = theme.button_bg(sc(BACK_W), sc(BACK_H), bk, self.ui)
+                ph = ImageTk.PhotoImage(bimg, master=self.win)
+                self._back_photos[bk] = ph
+            self._back_photo = ph
+            c.itemconfigure(self._back_item, image=ph)
+            self._back_key = bk
 
-        self._base_photo = theme.photo(self.win, ui_img)
-        c = self.canvas
-        try:
-            c.delete("all")
-            c.create_image(0, 0, anchor="nw", image=self._base_photo)
-            bfont = tkfont.Font(root=self.win, family=theme.FONT_FAMILY,
-                                size=-sc(18), weight="normal")
-            theme.canvas_text(c, self.W // 2, sc(BACK_Y + BACK_H // 2),
-                              "返回", bfont, fill="#ffffff", anchor="center",
-                              thickness=max(1, sc(1)))
-            if self.hover_id is not None and not self._drag_sb:
-                label = "/" + cat.emote_label(self.hover_id)
-                mx, my = self.mouse
-                tf = tkfont.Font(root=self.win, family=theme.FONT_FAMILY,
-                                 size=-sc(15), weight="normal")
-                theme.canvas_text(c, mx + sc(12), my + sc(14), label, tf,
-                                  fill="#ffffff", anchor="w",
-                                  thickness=max(1, sc(1)))
-        except Exception:
-            pass
+        self._base_photo = self._panel_photo
+        self._sync_tooltip()
 
 
 def show_emotes(pet, on_pick=None):

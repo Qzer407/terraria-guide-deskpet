@@ -338,10 +338,10 @@ def main():
                                          "墓碑", "木匣", "枚", "个", "条", "块")),
                    str(geom["texts"]))
         bg_img = geom["image"]
-        check_true("首行用 Inventory_Back9、其余行/钱币列用 Inventory_Back 原版槽底",
-                   bg_img.getpixel((470, 42))[:3] == (63, 82, 151)
-                   and bg_img.getpixel((42, 89))[:3] == (63, 65, 151)
-                   and bg_img.getpixel((512, 187))[:3] == (63, 65, 151)
+        check_true("首行用 Inventory_Back9、其余行/钱币列用 Inventory_Back 原版槽底（按 Main.inventoryBack 220 乘色、Alpha 220）",
+                   bg_img.getpixel((470, 42)) == (54, 70, 130, 220)
+                   and bg_img.getpixel((42, 89)) == (54, 56, 130, 220)
+                   and bg_img.getpixel((512, 187)) == (54, 56, 130, 220)
                    and bg_img.getpixel((20, 20))[3] == 0,
                    "%s / %s / %s" % (bg_img.getpixel((470, 42)),
                                      bg_img.getpixel((42, 89)),

@@ -337,6 +337,34 @@ def canvas_text(canvas, x, y, text, fnt, fill="#f4f4f4", anchor="w",
     return items
 
 
+def flatten_rgb(img: Image.Image, backdrop: Image.Image | None = None) -> Image.Image:
+    """把 RGBA 图层压成不透明 RGB，垫在窗口透明键色（或给定底图）上。
+
+    Pillow 把**带变化 alpha 的 RGBA** 送进 Tk PhotoImage 时很慢（700×790 约 220ms），
+    而 RGB 只要约 5ms；先压平再显示可保持视觉一致并避开这条慢路径。
+    """
+    if img.mode == "RGB":
+        return img
+    r = int(BG_KEY[1:3], 16)
+    g = int(BG_KEY[3:5], 16)
+    b = int(BG_KEY[5:7], 16)
+    base = Image.new("RGBA", img.size, (r, g, b, 255))
+    if backdrop is not None:
+        base.alpha_composite(backdrop)
+    base.alpha_composite(img)
+    return base.convert("RGB")
+
+
+def over_rgb(backdrop_rgb: Image.Image, overlay: Image.Image) -> Image.Image:
+    """把 RGBA 图层叠到已压平的 RGB 底图上，返回新的 RGB 图（走 paste+alpha 快路径）。"""
+    out = backdrop_rgb.copy()
+    if overlay.mode == "RGBA":
+        out.paste(overlay, (0, 0), overlay)
+    else:
+        out.paste(overlay, (0, 0))
+    return out
+
+
 def photo(master, img: Image.Image):
     """生成 PhotoImage 并在 master 上保活：每个窗口只保留当前一张。"""
     from PIL import ImageTk

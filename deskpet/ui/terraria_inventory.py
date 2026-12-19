@@ -30,10 +30,12 @@
 """
 from __future__ import annotations
 
+import math
+import time
 import tkinter as tk
 from functools import lru_cache
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageTk
 
 from deskpet import paths, visibility
 from deskpet import inventory as inv_mod
@@ -92,6 +94,18 @@ AMMO_TEXT = "弹药"
 # XNA SpriteFont 的 Size 以“点”为单位（96 DPI 下 1pt = 96/72 px）；
 # PIL/Freetype 的字号参数是像素 em，需要乘 96/72 才能与原版字号一致。
 PT_TO_PX = 96.0 / 72.0
+
+# 原版 Main.inventoryBack 默认值 Color(220,220,220,220)：ItemSlot.Draw 用它
+# 作为槽位底图的乘色（RGB 与 Alpha 同时乘以 220/255）。
+INVENTORY_BACK_TINT = (220, 220, 220, 220)
+# 原版 item tooltip 不透明底框：Color(23,25,81,255) * 0.925f，经 Utils.DrawInvBG
+# 用 Inventory_Back13 做 10px 九宫格拉伸。
+TOOLTIP_BOX_TINT = (21, 23, 74, 235)
+MOUSE_TEXT_WHITE = 245
+# 原版 CursorColor：cursorAlpha 0.6..1.0 往返，cursorScale = alpha*0.3+0.8。
+CURSOR_ALPHA_MIN = 0.6
+CURSOR_ALPHA_MAX = 1.0
+CURSOR_PERIOD = 0.9  # 27 tick 上行 + 27 tick 下行 @60fps
 
 
 @lru_cache(maxsize=64)
@@ -217,6 +231,7 @@ def small_button_rects(ui=1.0):
     }
 
 
+@lru_cache(maxsize=256)
 def _load_item_icon(path, scale, ui):
     """读原版物品贴图；按 ItemSlot.DrawItemIcon 的 scale + 32px 上限缩放。"""
     try:
@@ -232,6 +247,100 @@ def _load_item_icon(path, scale, ui):
     h = max(1, int(round(img.height * total)))
     if (w, h) != img.size:
         img = img.resize((w, h), Image.NEAREST)
+    return img
+
+
+def _tint_rgba(img, tint):
+    """按 XNA SpriteBatch 的颜色乘色处理 RGBA：RGB 与 A 都乘 tint/255。"""
+    r, g, b, a = tint
+    rch, gch, bch, ach = img.convert("RGBA").split()
+    rl = [min(255, v * r // 255) for v in range(256)]
+    gl = [min(255, v * g // 255) for v in range(256)]
+    bl = [min(255, v * b // 255) for v in range(256)]
+    al = [min(255, v * a // 255) for v in range(256)]
+    return Image.merge("RGBA", (rch.point(rl), gch.point(gl),
+                                bch.point(bl), ach.point(al)))
+
+
+@lru_cache(maxsize=64)
+def _slot_texture(name, size, tint):
+    """原版槽位贴图 → 目标物理尺寸 + 原版乘色（带缓存，不重复缩放）。"""
+    tex = theme.texture(name)
+    if tex.size != (size, size):
+        tex = tex.resize((size, size), Image.NEAREST)
+    return _tint_rgba(tex, tuple(tint)) if tint else tex
+
+
+def _draw_inv_bg(dst, x, y, w, h, tint, dpi):
+    """原版 Utils.DrawInvBG：Inventory_Back13 白色面板按 10px 九宫格拉伸着色。"""
+    if w < 1 or h < 1:
+        return
+    tex = _tint_rgba(theme.texture("inventory_back13.png"), tuple(tint))
+    if tex.width < 20 or tex.height < 20:
+        tex = Image.new("RGBA", (52, 52), tuple(tint))
+    c = max(1, int(round(10 * dpi)))
+    if w < 2 * c:
+        c = max(1, w // 2)
+    if h < 2 * c:
+        c = max(1, h // 2)
+    tw, th = tex.size
+    x0, y0 = int(x), int(y)
+    # (目标起, 目标止, 源起, 源长度)：三列/三行均取 10px 源边条
+    xs = [(0, c, 0, 10), (c, w - c, 10, 10), (w - c, w, tw - 10, 10)]
+    ys = [(0, c, 0, 10), (c, h - c, 10, 10), (h - c, h, th - 10, 10)]
+    for dx0, dx1, sx0, sw in xs:
+        for dy0, dy1, sy0, sh in ys:
+            dw, dh = dx1 - dx0, dy1 - dy0
+            if dw <= 0 or dh <= 0:
+                continue
+            if dx1 - dx0 == sw and dy1 - dy0 == sh:
+                part = tex.crop((sx0, sy0, sx0 + sw, sy0 + sh))
+            else:
+                part = tex.crop((sx0, sy0, sx0 + sw, sy0 + sh)).resize(
+                    (dw, dh), Image.NEAREST)
+            dst.alpha_composite(part, (x0 + dx0, y0 + dy0))
+
+
+def _small_button_image(key, hover, ui):
+    """原版快速堆叠/整理/图鉴/表情按钮贴图（常态帧/悬停帧），返回按钮区域大小。"""
+    dpi = max(1.0, float(ui or 1.0))
+    sc = lambda v: theme.sc(dpi, v)
+    bx, by, bw, bh = small_button_rects(dpi)[key]
+    img = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
+    try:
+        if key == "quickstack":
+            tex = theme.texture("chest_stack_hover.png" if hover
+                                else "chest_stack.png")
+            if tex.size != (bw, bh):
+                tex = tex.resize((bw, bh), Image.NEAREST)
+            img.alpha_composite(tex, (0, 0))
+        elif key == "sort":
+            tex = theme.texture("sort_inventory_hover.png" if hover
+                                else "sort_inventory.png")
+            if tex.size != (bw, bh):
+                tex = tex.resize((bw, bh), Image.NEAREST)
+            img.alpha_composite(tex, (0, 0))
+        elif key == "bestiary":
+            # 64×30 两帧水平排列；Frame(2,1,flag?1:0) 后 Width-=2、Height-=2 → 30×28
+            tex = theme.texture("bestiary_button.png")
+            sx = SMALL_BTN if hover else 0
+            frame = tex.crop((sx, 0, sx + SMALL_BTN, SMALL_BTN - 2))
+            tw, th = sc(SMALL_BTN), sc(SMALL_BTN - 2)
+            if frame.size != (tw, th):
+                frame = frame.resize((tw, th), Image.NEAREST)
+            img.alpha_composite(frame, ((bw - tw) // 2, (bh - th) // 2))
+        elif key == "emotes":
+            # 64×32 两帧；Frame(2,1,flag?1:0) 后 Width-=2、Height-=2 → 30×30
+            tex = theme.texture("emotes_button.png")
+            sx = SMALL_BTN if hover else 0
+            frame = tex.crop((sx, 0, sx + SMALL_BTN, SMALL_BTN)).crop(
+                (0, 0, SMALL_BTN - 2, SMALL_BTN - 2))
+            tw, th = sc(SMALL_BTN - 2), sc(SMALL_BTN - 2)
+            if frame.size != (tw, th):
+                frame = frame.resize((tw, th), Image.NEAREST)
+            img.alpha_composite(frame, ((bw - tw) // 2, (bh - th) // 2))
+    except Exception:
+        pass
     return img
 
 
@@ -257,9 +366,12 @@ def _draw_texts(img, entries, shadow_alpha=190):
         if not text:
             continue
         if spread and spread > 0:
+            # 原版 DrawColorCodedStringWithShadow：baseColor.MultiplyRGBA(Color.Black)
+            # RGB 归零、Alpha 保留主文字 Alpha，4 向各偏移 spread。
+            sa = fill[3] if len(fill) > 3 else 255
             for dx, dy in ((-spread, 0), (spread, 0), (0, -spread), (0, spread)):
                 sd.text((x + dx, y + dy), str(text), font=font,
-                        fill=(0, 0, 0, shadow_alpha), anchor=anchor)
+                        fill=(0, 0, 0, sa))
         md.text((x, y), str(text), font=font, fill=fill, anchor=anchor)
     img.alpha_composite(shadows)
     img.alpha_composite(mains)
@@ -270,7 +382,8 @@ def _draw_items_into(base, rects, entries, scale, ui, text_entries, drawn,
     dpi = max(1.0, float(ui or 1.0))
     stack_px = 14.0 * PT_TO_PX * scale * dpi
     stack_font = _font(paths.FONT_ITEM_STACK, stack_px)
-    shadow = scale * PT_TO_PX * dpi
+    # 原版堆叠数字：DrawColorCodedStringWithShadow(..., spread = inventoryScale)
+    shadow = scale * dpi
     for idx, entry in enumerate(list(entries or [])[:len(rects)]):
         if not entry:
             continue
@@ -297,19 +410,21 @@ def _draw_items_into(base, rects, entries, scale, ui, text_entries, drawn,
             sx = rx + 10.0 * scale * dpi
             sy = ry + 26.0 * scale * dpi
             text_entries.append((str(count), sx, sy, stack_font,
-                                 (245, 245, 245, 255), "la", shadow))
+                                 (255, 255, 255, 255), "la", shadow))
             texts.append(str(count))
         drawn.append(info)
 
 
 def compose_inventory(ui, items=None, coin_items=None, ammo_items=None,
-                      trash_item=None):
+                      trash_item=None, selected=-1):
     """按原版主背包合成底图（不含底部状态条/关闭按钮）。
 
     items: 主背包 10×5 的物品 `[(贴图路径, 数量), ...]`；数量 <= 0 的槽位留空，
     数量为 1 不显示堆叠数字（同原版 ItemSlot.Draw）。
     coin_items / ammo_items: 4 个钱币/弹药槽的 `[(贴图路径, 数量), ...]`。
     trash_item: 垃圾桶槽内的物品 `(贴图路径, 数量)` 或 None。
+    selected: 当前快捷栏选中下标 0..9（-1 表示无）；原版主背包不画金框，
+    只把该格左上角的快捷栏编号改为白色 Alpha200 并上移 2px。
     """
     dpi = max(1.0, float(ui or 1.0))
     sc = lambda v: theme.sc(dpi, v)
@@ -325,67 +440,42 @@ def compose_inventory(ui, items=None, coin_items=None, ammo_items=None,
 
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
 
-    # ---- 槽位底图（全部来自原版 PNG，不做程序化绘制） ----
-    back9 = theme.texture("inventory_back9.png")
-    back = theme.texture("inventory_back.png")
-    back7 = theme.texture("inventory_back7.png")
-    if back9.size != (slot_px, slot_px):
-        back9 = back9.resize((slot_px, slot_px), Image.NEAREST)
-    if back.size != (slot_px, slot_px):
-        back = back.resize((slot_px, slot_px), Image.NEAREST)
-    if back7.size != (slot_px, slot_px):
-        back7 = back7.resize((slot_px, slot_px), Image.NEAREST)
-    back_small = back if coin_px == slot_px else back.resize((coin_px, coin_px),
-                                                             Image.NEAREST)
+    # ---- 槽位底图（全部来自原版 PNG，按 Main.inventoryBack 乘色，不做程序化绘制） ----
+    main_back9 = _slot_texture("inventory_back9.png", slot_px,
+                               INVENTORY_BACK_TINT)
+    main_back = _slot_texture("inventory_back.png", slot_px,
+                              INVENTORY_BACK_TINT)
+    trash_back = _slot_texture("inventory_back7.png", slot_px,
+                               INVENTORY_BACK_TINT)
+    back_small = main_back if coin_px == slot_px else _slot_texture(
+        "inventory_back.png", coin_px, INVENTORY_BACK_TINT)
 
     for idx, (x, y, _w, _h) in enumerate(rects):
-        _paste(img, back9 if idx < COLS else back, x, y)
+        _paste(img, main_back9 if idx < COLS else main_back, x, y)
     for x, y, _w, _h in coin_rects:
         _paste(img, back_small, x, y)
     for x, y, _w, _h in ammo_rects:
         _paste(img, back_small, x, y)
-    _paste(img, back7, trash[0], trash[1])
+    _paste(img, trash_back, trash[0], trash[1])
 
-    # 垃圾桶图标：Trash.png，0.85 缩放，Color(100,100,100,100) 的 100/255 透明度
-    try:
-        with Image.open(theme_path("trash.png")) as tim:
-            trash_img = tim.convert("RGBA")
-        tsize = max(1, int(round(32 * INVENTORY_SCALE * dpi)))
-        if trash_img.size != (tsize, tsize):
-            trash_img = trash_img.resize((tsize, tsize), Image.NEAREST)
-        alpha = trash_img.getchannel("A").point(lambda a: a * 100 // 255)
-        trash_img.putalpha(alpha)
-        tx = trash[0] + int(round(trash[2] / 2.0 - tsize / 2.0))
-        ty = trash[1] + int(round(trash[3] / 2.0 - tsize / 2.0))
-        _paste(img, trash_img, tx, ty)
-    except Exception:
-        pass
-
-    # 快速堆叠 / 整理背包按钮（ChestStack_0 / Sort_0）
-    for key, name in (("quickstack", "chest_stack.png"),
-                      ("sort", "sort_inventory.png")):
-        sx, sy, sw, sh = small_btns[key]
+    # 垃圾桶图标：仅在垃圾桶槽为空时绘制（ItemSlot.Draw else if context==6），
+    # Trash.png 0.85 缩放 + Color(100,100,100,100) 乘色（RGB/A 同时 ×100/255）。
+    if not trash_item:
         try:
-            btn_img = theme.texture(name)
-            if btn_img.size != (sw, sh):
-                btn_img = btn_img.resize((sw, sh), Image.NEAREST)
-            _paste(img, btn_img, sx, sy)
+            tsize = max(1, int(round(32 * INVENTORY_SCALE * dpi)))
+            trash_img = _tint_rgba(
+                theme.texture("trash.png").resize((tsize, tsize), Image.NEAREST),
+                (100, 100, 100, 100))
+            tx = trash[0] + int(round(trash[2] / 2.0 - tsize / 2.0))
+            ty = trash[1] + int(round(trash[3] / 2.0 - tsize / 2.0))
+            _paste(img, trash_img, tx, ty)
         except Exception:
             pass
 
-    # 图鉴 / 表情按钮（原版 2 帧贴图取第 0 帧，去 2px 边框居中）
-    for key, name, crop_h in (("bestiary", "bestiary_button.png", 28),
-                              ("emotes", "emotes_button.png", 30)):
-        bx, by, bw, bh = small_btns[key]
-        try:
-            tex = theme.texture(name)
-            frame = tex.crop((0, 0, SMALL_BTN, crop_h))
-            tw, th = sc(SMALL_BTN), sc(crop_h)
-            if frame.size != (tw, th):
-                frame = frame.resize((tw, th), Image.NEAREST)
-            _paste(img, frame, bx, by + (bh - th) // 2)
-        except Exception:
-            pass
+    # 快速堆叠 / 整理背包 / 图鉴 / 表情按钮（原版贴图，悬停帧在交互层叠加）
+    for key in ("quickstack", "sort", "bestiary", "emotes"):
+        sx, sy, _sw, _sh = small_btns[key]
+        _paste(img, _small_button_image(key, False, dpi), sx, sy)
 
     # 左侧：快捷栏锁（Lock_1 两帧取第 0 帧）/ 方块替换（BlockReplace_0 三帧取第 0 帧）
     for name, frames, x, y in (("lock_1.png", 2, LOCK_X, LOCK_Y),
@@ -412,9 +502,9 @@ def compose_inventory(ui, items=None, coin_items=None, ammo_items=None,
     mouse_px = 16.0 * dpi
     mouse_font = _font(paths.FONT_MOUSE_TEXT, mouse_px)
     ref_font = _font(paths.FONT_ITEM_STACK, 17.0 * PT_TO_PX * dpi)
-    title_shadow = max(1.0, 1.0 * dpi)
-    text_entries.append((TITLE_TEXT, sc(40), 0, mouse_font,
-                         (245, 245, 245, 255), "la", title_shadow))
+    txt_col = (MOUSE_TEXT_WHITE, MOUSE_TEXT_WHITE, MOUSE_TEXT_WHITE, 255)
+    # 原版标题 / 钱币 / 弹药标签直接 DrawString，没有黑色描边阴影（spread=0）。
+    text_entries.append((TITLE_TEXT, sc(40), 0, mouse_font, txt_col, "la", 0))
 
     for label, ref, x in ((COINS_TEXT, "Coins", 496),
                           (AMMO_TEXT, "Ammo", 532)):
@@ -427,21 +517,33 @@ def compose_inventory(ui, items=None, coin_items=None, ammo_items=None,
         hfont = _font(paths.FONT_MOUSE_TEXT, max(1.0, mouse_px * scale))
         line_h = _line_h(ref_font)
         hy = sc(84) + (line_h - line_h * ratio) / 2.0
-        text_entries.append((label, sc(x), hy, hfont,
-                             (245, 245, 245, 255), "la",
-                             max(1.0, 1.0 * dpi)))
+        text_entries.append((label, sc(x), hy, hfont, txt_col, "la", 0))
 
     # ---- 快捷栏编号 1..0（ItemStack 0.85，位置 +(6,4)*0.85） ----
+    # 原版 ItemSlot.Draw：
+    #   普通格 Main.inventoryBack=(220,220,220,220)；
+    #   选中格 (255,255,255,200) 且 y 偏移再 -2*inventoryScale；
+    #   DrawColorCodedStringWithShadow(..., spread=inventoryScale)。
     hot_px = 14.0 * PT_TO_PX * INVENTORY_SCALE * dpi
     hot_font = _font(paths.FONT_ITEM_STACK, hot_px)
-    hot_color = (220, 220, 230, 215)
+    hot_spread = INVENTORY_SCALE * dpi
+    hotbar_styles = []
     for idx in range(COLS):
         rx, ry, _rw, _rh = rects[idx]
         label = "0" if idx == 9 else str(idx + 1)
+        is_sel = (idx == selected)
+        if is_sel:
+            fill = (255, 255, 255, 200)
+            yoff = 4.0 - 2.0
+        else:
+            fill = (220, 220, 220, 220)
+            yoff = 4.0
         hx = rx + 6.0 * INVENTORY_SCALE * dpi
-        hy = ry + 4.0 * INVENTORY_SCALE * dpi
-        text_entries.append((label, hx, hy, hot_font, hot_color, "la",
-                             INVENTORY_SCALE * PT_TO_PX * dpi))
+        hy = ry + yoff * INVENTORY_SCALE * dpi
+        text_entries.append((label, hx, hy, hot_font, fill, "la", hot_spread))
+        hotbar_styles.append({"index": idx, "label": label,
+                              "selected": bool(is_sel), "fill": fill,
+                              "pos": (hx, hy)})
         texts.append(label)
 
     # ---- 物品 + 堆叠数字 ----
@@ -473,6 +575,8 @@ def compose_inventory(ui, items=None, coin_items=None, ammo_items=None,
         "ammo_items": ammo_drawn,
         "trash_items": trash_drawn,
         "texts": texts,
+        "hotbar_styles": hotbar_styles,
+        "selected": selected,
         "W": W,
         "H": H,
         "slot_px": slot_px,
@@ -485,6 +589,14 @@ def compose_inventory(ui, items=None, coin_items=None, ammo_items=None,
 def theme_path(name):
     import os
     return os.path.join(paths.UI_DIR, name)
+
+
+def _draw_footer_rect(ui):
+    dpi = max(1.0, float(ui or 1.0))
+    sc = lambda v: theme.sc(dpi, v)
+    W, H = sc(WIN_W), sc(WIN_H)
+    btn_w, btn_h = sc(BTN_W), sc(BTN_H)
+    return (W - sc(20) - btn_w, H - sc(10) - btn_h, btn_w, btn_h)
 
 
 def _draw_footer(img, ui, stats, footer, hover, notice=""):
@@ -509,17 +621,20 @@ def _draw_footer(img, ui, stats, footer, hover, notice=""):
     btn_cjk = _font(paths.FONT_MOUSE_TEXT, btn_font_px)
     btn_latin = _font(paths.FONT_ITEM_STACK, btn_font_px)
     shadow = max(1.0, 1.0 * dpi)
-    shadows = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    mains = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    # 只分配页脚高度的一条横带（不再为两行文字新建两张整窗 732×445 透明层）
+    strip_top = max(0, int(round(btn_y - 4 * dpi)))
+    strip_h = max(1, min(H - strip_top, int(round(btn_h + 8 * dpi))))
+    shadows = Image.new("RGBA", (W, strip_h), (0, 0, 0, 0))
+    mains = Image.new("RGBA", (W, strip_h), (0, 0, 0, 0))
     sd, md = ImageDraw.Draw(shadows), ImageDraw.Draw(mains)
-    cy = btn_y + btn_h // 2
+    cy = btn_y + btn_h // 2 - strip_top
     if info:
         _draw_mixed_text(sd, md, info, sc(20), cy, cjk_font, latin_font,
                          (238, 238, 238, 255), "lm", shadow)
     _draw_mixed_text(sd, md, "关闭", btn_x + btn_w // 2, cy, btn_cjk,
                      btn_latin, (244, 244, 244, 255), "mm", shadow)
-    img.alpha_composite(shadows)
-    img.alpha_composite(mains)
+    img.alpha_composite(shadows, (0, strip_top))
+    img.alpha_composite(mains, (0, strip_top))
     return (btn_x, btn_y, btn_w, btn_h)
 
 
@@ -542,23 +657,109 @@ def _inventory_entries(inv):
     return main, coins, ammo, entry(inv.trash)
 
 
-def _make_tooltip(text, ui):
-    """原版鼠标悬停物品名样式：深蓝底 + MouseText 白字 + 黑描边。"""
+def _flatten_rgb(img, bg=None):
+    """RGBA → RGB，按窗口透明键色/底色压平。
+
+    Windows 上 ImageTk.PhotoImage 转换 RGBA 整窗大图非常慢（实测 732×445
+    约 150–190ms，RGB 只要 4ms），且 transparentcolor 窗口本来就只能把
+    透明键色当镂空。因此显示用大图统一压平成 RGB 再交给 Tk。
+    """
+    if img.mode == "RGB":
+        return img
+    if bg is None:
+        hx = str(theme.BG_KEY).lstrip("#")
+        bg = tuple(int(hx[i:i + 2], 16) for i in (0, 2, 4))
+    base = Image.new("RGBA", img.size, (bg[0], bg[1], bg[2], 255))
+    base.alpha_composite(img.convert("RGBA"))
+    return base.convert("RGB")
+
+
+def _make_tooltip(text, ui, boxed=True):
+    """原版悬停文字。
+
+    boxed=True（槽位里有物品）：原版 Main.MouseText 物品悬停——不透明深蓝底框
+    （Utils.DrawInvBG 用 Inventory_Back13 九宫格，Color(23,25,81)*0.925f），
+    文字为 MouseText 字体的纯白字 + 4 向黑色阴影（spread=2）。
+    boxed=False（按钮/空垃圾桶）：原版 MouseTextNoOverride 单行——没有底框，
+    同款白字 + 4 向黑色阴影（spread=2）。
+    中文（Droid Sans Fallback）与 ASCII 数字/括号（Andy Bold）按原版混合字体绘制。
+    """
     dpi = max(1.0, float(ui or 1.0))
-    font = _font(paths.FONT_MOUSE_TEXT, 13.0 * PT_TO_PX * dpi)
-    tw = int(round(font.getlength(str(text))))
-    th = _line_h(font)
-    pad_x, pad_y = max(6, int(round(8 * dpi))), max(3, int(round(4 * dpi)))
-    w, h = tw + pad_x * 2, th + pad_y * 2
-    im = Image.new("RGBA", (w, h), (25, 27, 77, 245))
-    d = ImageDraw.Draw(im)
-    d.rectangle((0, 0, w - 1, h - 1), outline=(36, 42, 110, 255))
-    spread = max(1.0, dpi)
-    for dx, dy in ((-spread, 0), (spread, 0), (0, -spread), (0, spread)):
-        d.text((pad_x + dx, pad_y + dy), str(text), font=font,
-               fill=(0, 0, 0, 220))
-    d.text((pad_x, pad_y), str(text), font=font, fill=(245, 245, 245, 255))
+    text = str(text)
+    cjk_font = _font(paths.FONT_MOUSE_TEXT, 16.0 * dpi)
+    latin_font = _font(paths.FONT_ITEM_STACK, 18.0 * dpi)
+    runs = _split_runs(text, cjk_font, latin_font)
+    tw = sum(f.getlength(run) for run, f in runs)
+    th = _line_h(cjk_font)
+    spread = 2.0 * dpi
+
+    def _paint(size, ox, oy, fill):
+        shadows = Image.new("RGBA", size, (0, 0, 0, 0))
+        mains = Image.new("RGBA", size, (0, 0, 0, 0))
+        _draw_mixed_text(ImageDraw.Draw(shadows), ImageDraw.Draw(mains), text,
+                         ox, oy, cjk_font, latin_font, fill, "la", spread, 255)
+        return shadows, mains
+
+    if boxed:
+        pad_l = theme.sc(dpi, 14)
+        pad_t = theme.sc(dpi, 9)
+        w = max(1, int(round(tw)) + theme.sc(dpi, 28))
+        h = max(1, th + theme.sc(dpi, 13))
+        im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        _draw_inv_bg(im, 0, 0, w, h, TOOLTIP_BOX_TINT, dpi)
+        sh, mn = _paint((w, h), pad_l, pad_t, (255, 255, 255, 255))
+        im.alpha_composite(sh)
+        im.alpha_composite(mn)
+        return im
+    pad = max(1, int(math.ceil(spread)))
+    w = max(1, int(math.ceil(tw)) + pad * 2 + 1)
+    h = max(1, th + pad * 2 + 1)
+    im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    sh, mn = _paint((w, h), pad, pad,
+                    (MOUSE_TEXT_WHITE, MOUSE_TEXT_WHITE, MOUSE_TEXT_WHITE, 255))
+    im.alpha_composite(sh)
+    im.alpha_composite(mn)
     return im
+
+
+def held_cursor_scale(now=None):
+    """原版 CursorColor：cursorAlpha 0.6..1.0 三角波往返，cursorScale=alpha*0.3+0.8。"""
+    t = time.monotonic() if now is None else float(now)
+    phase = (t / CURSOR_PERIOD) % 1.0
+    tri = 1.0 - abs(2.0 * phase - 1.0)
+    alpha = CURSOR_ALPHA_MIN + (CURSOR_ALPHA_MAX - CURSOR_ALPHA_MIN) * tri
+    # 量化到 0.02，缓存 7 档小图，避免每帧重采样
+    return round(round((0.8 + 0.3 * alpha) / 0.02) * 0.02, 3)
+
+
+@lru_cache(maxsize=128)
+def _held_image_cached(path, count, cursor_scale, ui):
+    """原版 DrawInterface_38_MouseCarriedObject：ItemSlot.Draw(context=21, 鼠标坐标)。
+
+    context 21 不画槽底；图标以 cursorScale 缩放后居中在鼠标点 +26*cursorScale
+    的虚拟槽中心；堆叠数字画在 +(10,26)*cursorScale，白字 + spread=cursorScale
+    的 4 向黑阴影。返回以「鼠标点」为左上角、边长 52*cursorScale 的透明图。
+    """
+    dpi = max(1.0, float(ui or 1.0))
+    scale = float(cursor_scale)
+    icon = _load_item_icon(path, scale, dpi)
+    if icon is None:
+        return None
+    side = max(1, int(round(52.0 * scale * dpi)))
+    img = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    cx = side / 2.0
+    _paste(img, icon, int(round(cx - icon.width / 2.0)),
+           int(round(cx - icon.height / 2.0)))
+    if int(count) > 1:
+        font = _font(paths.FONT_ITEM_STACK,
+                     14.0 * PT_TO_PX * scale * dpi)
+        _draw_texts(img, [(
+            str(int(count)),
+            int(round(10.0 * scale * dpi)),
+            int(round(26.0 * scale * dpi)),
+            font, (255, 255, 255, 255), "la", scale * dpi,
+        )])
+    return img
 
 
 def show_inventory(pet=None, items=None, coin_items=None, ammo_items=None,
@@ -604,26 +805,54 @@ def show_inventory(pet=None, items=None, coin_items=None, ammo_items=None,
         "registered": False, "normal": None, "hover_img": None,
         "selected": None, "hover_ref": None, "hover_btn": None,
         "notice": "", "mouse": (0, 0), "tip_photo": None,
+        "held_photo": None,
+        "base_item": None, "hover_rect_item": None,
+        "tip_item": None, "held_item": None,
+        "tip_cache": {}, "held_cache": {}, "btn_hover_cache": {},
+        "btn_hover_photo": None, "held_scale": None,
+        "tip_text": "", "tip_kind": "",
+        "held_timer": None, "mouse_text_color": 245,
         "slot_rects": [], "btn_rect": (0, 0, 0, 0), "geom": None,
-        "in_local": False, "listener": None,
+        "in_local": False, "listener": None, "gen": 0,
     }
 
     api = getattr(pet, "boss_api", None)
+    footer_cache = {}
+
+    def _footer_overlay(hover):
+        fkey = (ui, str(stats or ""), str(footer or ""),
+                str(state["notice"] or ""), bool(hover))
+        overlay = footer_cache.get(fkey)
+        if overlay is None:
+            overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            _draw_footer(overlay, ui, stats, footer, hover, state["notice"])
+            if len(footer_cache) > 12:
+                footer_cache.clear()
+            footer_cache[fkey] = overlay
+        return overlay
 
     def rebuild():
         if inv is not None:
             m_items, c_items, a_items, t_item = _inventory_entries(inv)
         else:
             m_items, c_items, a_items, t_item = items, coin_items, ammo_items, None
+        sel_idx = int(inv.selected) if inv is not None else -1
+        # 内容/选中快捷栏格变化时重合成；仅悬停变化直接复用。
+        sig = (ui, stats, footer, state["notice"],
+               tuple(m_items), tuple(c_items), tuple(a_items), t_item, sel_idx)
+        if state.get("rebuild_sig") == sig and state["normal"] is not None:
+            return
+        state["rebuild_sig"] = sig
+        state["gen"] += 1
         geom = compose_inventory(ui, m_items, c_items, a_items,
-                                 trash_item=t_item)
+                                 trash_item=t_item, selected=sel_idx)
         state["geom"] = geom
         base = geom["image"]
         normal = base.copy()
-        btn_rect = _draw_footer(normal, ui, stats, footer, False,
-                                state["notice"])
+        normal.alpha_composite(_footer_overlay(False))
+        btn_rect = _draw_footer_rect(ui)
         hover_img = base.copy()
-        _draw_footer(hover_img, ui, stats, footer, True, state["notice"])
+        hover_img.alpha_composite(_footer_overlay(True))
         state["normal"] = normal
         state["hover_img"] = hover_img
         state["btn_rect"] = btn_rect
@@ -666,71 +895,198 @@ def show_inventory(pet=None, items=None, coin_items=None, ammo_items=None,
                 return rect
         return None
 
-    def _tip_text(mx, my):
+    def _tip_spec(mx, my):
+        """返回 (文字, 样式)：item=带原版深蓝底框的槽位物品悬停，plain=无框单行。"""
+        # 原版 DrawInterface_33_MouseText：鼠标拿着物品（Main.mouseItem）时不显示槽位提示
+        if inv is not None and inv.held and int(inv.held.get("count", 0)) > 0:
+            return "", ""
         ref = hit_slot(mx, my)
         if ref is not None:
             slot = inv.get_slot(ref) if inv is not None else None
             if slot:
                 d = inv_mod.ITEMS.get(slot.get("id"))
                 if d:
-                    # 桌宠没有原版「手持栏」，召唤武器改为双击槽位使用
-                    if slot.get("id") == "finch_staff":
-                        return d.name + "（双击使用）"
-                    return d.name
+                    stack = int(slot.get("count", 1))
+                    # 原版 Item.GetHoverName：堆叠 > 1 时追加 " (数量)"
+                    text = d.name if stack <= 1 else "%s (%d)" % (d.name, stack)
+                    return text, "item"
             if ref[0] == "trash":
-                return "垃圾桶"
-            return ""
+                # 空垃圾桶：原版 hoverItemName = Lang.inter[3]（无明显底框单行）
+                return "垃圾桶", "plain"
+            return "", ""
         btn = hit_button(mx, my)
         return {
             "close": "关闭",
-            "quickstack": "快速堆叠",
-            "sort": "整理",
+            "quickstack": "快速堆叠到附近宝箱",
+            "sort": "整理背包",
             "bestiary": "怪物图鉴",
             "emotes": "表情",
-        }.get(btn, "")
+        }.get(btn, ""), ("plain" if btn else "")
+
+    def _held_tick():
+        state["held_timer"] = None
+        if state["closed"]:
+            return
+        held = inv.held if inv is not None else None
+        if held and int(held.get("count", 0)) > 0:
+            redraw()
 
     def redraw():
         if state["closed"] or state["normal"] is None:
             return
-        img = state["hover_img"] if state["hover"] else state["normal"]
-        state["photo"] = theme.photo(win, img)
+        base = state["hover_img"] if state["hover"] else state["normal"]
+        key = (state["gen"], id(base), ui)
+        if state.get("display_key") == key and state.get("display_img") is not None:
+            img = state["display_img"]          # 鼠标移动只换提示/手持层，底图复用
+        else:
+            # 快捷栏选中样式（白色 Alpha200 编号 + 上移 2px）已由 compose_inventory
+            # 按原版烘进底图；原版主背包没有金色描边矩形，不再画程序化矩形。
+            img = base
+            state["display_key"] = key
+            state["display_img"] = img
+        if state.get("base_key") != key or state.get("photo") is None:
+            # 只在底图真的变了才重建大图 PhotoImage；鼠标移动复用同一张。
+            try:
+                ph = ImageTk.PhotoImage(_flatten_rgb(img), master=win)
+            except Exception:
+                return
+            state["photo"] = ph
+            state["base_key"] = key
+            win._theme_photo = ph
+            if state["base_item"] is None:
+                state["base_item"] = canvas.create_image(
+                    0, 0, anchor="nw", image=ph)
+            else:
+                canvas.itemconfig(state["base_item"], image=ph)
         try:
-            canvas.delete("all")
-            canvas.create_image(0, 0, anchor="nw", image=state["photo"])
-            # 选中槽位：原版亮色描边
-            sel = state["selected"]
-            if sel is not None and inv is not None:
-                rect = _slot_rect(sel)
-                if rect:
-                    x0, y0, x1, y1 = rect
-                    canvas.create_rectangle(
-                        x0 + 1, y0 + 1, x1 - 1, y1 - 1,
-                        outline="#ffffff", width=max(2, int(round(2 * ui))))
-            # 悬停按钮描边（关闭按钮仍走原版 hover 底图）
+            # 悬停按钮：原版切换为悬停帧贴图（ChestStack_1 / Sort_1 / 图鉴第 2 帧 /
+            # 表情第 2 帧），不画程序化矩形描边。
             hb = state["hover_btn"]
-            if hb and hb != "close" and state["geom"] is not None:
-                rect = state["geom"]["small_buttons"].get(hb)
-                if rect:
-                    rx, ry, rw, rh = rect
-                    canvas.create_rectangle(
-                        rx, ry, rx + rw - 1, ry + rh - 1,
-                        outline="#ffffff", width=max(1, int(round(1 * ui))))
-            # 悬停提示：物品名 / 按钮名
+            geom = state["geom"]
+            if hb in ("quickstack", "sort", "bestiary", "emotes") and geom is not None:
+                bkey = (hb, ui)
+                bcached = state["btn_hover_cache"].get(bkey)
+                if bcached is None:
+                    bhover_img = _small_button_image(hb, True, ui)
+                    bhover_ph = ImageTk.PhotoImage(
+                        _flatten_rgb(bhover_img), master=win)
+                    bcached = (bhover_img.width, bhover_img.height, bhover_ph)
+                    if len(state["btn_hover_cache"]) > 16:
+                        state["btn_hover_cache"].clear()
+                    state["btn_hover_cache"][bkey] = bcached
+                _bw, _bh, bhover_ph = bcached
+                rx, ry = geom["small_buttons"][hb][0], geom["small_buttons"][hb][1]
+                state["btn_hover_photo"] = bhover_ph
+                if state["hover_rect_item"] is None:
+                    state["hover_rect_item"] = canvas.create_image(
+                        rx, ry, anchor="nw", image=bhover_ph,
+                        tags=("overlay",))
+                else:
+                    canvas.itemconfig(state["hover_rect_item"],
+                                      image=bhover_ph, state="normal")
+                    canvas.coords(state["hover_rect_item"], rx, ry)
+            else:
+                state["btn_hover_photo"] = None
+                if state["hover_rect_item"] is not None:
+                    canvas.delete(state["hover_rect_item"])
+                    state["hover_rect_item"] = None
+
+            # 悬停提示：槽位物品=原版深蓝底框 tooltip；按钮/空垃圾桶=无框单行。
             mx, my = state["mouse"]
-            tip = _tip_text(mx, my)
+            tip, tip_kind = _tip_spec(mx, my)
+            state["tip_text"] = tip
+            state["tip_kind"] = tip_kind
             if tip:
-                tip_img = _make_tooltip(tip, ui)
-                state["tip_photo"] = theme.photo(win, tip_img)
-                tx = mx + int(round(14 * ui))
-                ty = my + int(round(16 * ui))
-                if tx + tip_img.width > W:
-                    tx = mx - tip_img.width - int(round(8 * ui))
-                if ty + tip_img.height > H:
-                    ty = my - tip_img.height - int(round(8 * ui))
-                tx = max(0, min(tx, W - tip_img.width))
-                ty = max(0, min(ty, H - tip_img.height))
-                canvas.create_image(tx, ty, anchor="nw",
-                                    image=state["tip_photo"])
+                boxed = (tip_kind == "item")
+                tkey = (tip, ui, boxed)
+                cached = state["tip_cache"].get(tkey)
+                if cached is None:
+                    tip_img = _make_tooltip(tip, ui, boxed=boxed)
+                    tip_ph = ImageTk.PhotoImage(_flatten_rgb(tip_img), master=win)
+                    cached = (tip_img.width, tip_img.height, tip_ph)
+                    if len(state["tip_cache"]) > 48:
+                        state["tip_cache"].clear()
+                    state["tip_cache"][tkey] = cached
+                tw, th, tip_ph = cached
+                if boxed:
+                    # Main.MouseText: (mouseX+16, mouseY+16) → 不透明框 +8,+2 →
+                    # 文本 (mouse+24,mouse+18)，底框 = 文本 -(14,9) = mouse +(10,9)
+                    tx = mx + theme.sc(ui, 10)
+                    ty = my + theme.sc(ui, 9)
+                else:
+                    # MouseTextNoOverride：文本起点 mouse+14，阴影外扩 2px
+                    pad = max(1, int(math.ceil(2.0 * ui)))
+                    tx = mx + theme.sc(ui, 14) - pad
+                    ty = my + theme.sc(ui, 14) - pad
+                if tx + tw > W:
+                    tx = mx - tw - theme.sc(ui, 8)
+                if ty + th > H:
+                    ty = my - th - theme.sc(ui, 8)
+                tx = max(0, min(tx, W - tw))
+                ty = max(0, min(ty, H - th))
+                state["tip_photo"] = tip_ph
+                if state["tip_item"] is None:
+                    state["tip_item"] = canvas.create_image(
+                        tx, ty, anchor="nw", image=tip_ph,
+                        tags=("overlay",))
+                else:
+                    canvas.itemconfig(state["tip_item"], image=tip_ph,
+                                      state="normal")
+                    canvas.coords(state["tip_item"], tx, ty)
+            else:
+                state["tip_photo"] = None
+                if state["tip_item"] is not None:
+                    canvas.delete(state["tip_item"])
+                    state["tip_item"] = None
+
+            # 鼠标上拿着的物品（原版 Main.mouseItem / DrawInterface_38）：
+            # 不画槽底；图标按 cursorScale 缩放并居中在光标右下 26*scale 处，
+            # cursorScale 按原版 0.98..1.10 呼吸（CursorColor）。
+            held = inv.held if inv is not None else None
+            if held and int(held.get("count", 0)) > 0:
+                hd = inv_mod.ITEMS.get(held.get("id"))
+                hcnt = int(held.get("count", 1))
+                hs = held_cursor_scale()
+                state["held_scale"] = hs
+                hkey = (held.get("id"), hcnt, hs, ui)
+                hcached = state["held_cache"].get(hkey)
+                if hd is None:
+                    hcached = None
+                elif hcached is None:
+                    himg = _held_image_cached(hd.texture, hcnt, hs, ui)
+                    if himg is not None:
+                        hph = ImageTk.PhotoImage(_flatten_rgb(himg), master=win)
+                        hcached = (himg.width, himg.height, hph)
+                        if len(state["held_cache"]) > 256:
+                            state["held_cache"].clear()
+                        state["held_cache"][hkey] = hcached
+                if hcached is not None:
+                    hw, hh, hph = hcached
+                    state["held_photo"] = hph
+                    if state["held_item"] is None:
+                        state["held_item"] = canvas.create_image(
+                            mx, my, anchor="nw", image=hph,
+                            tags=("overlay",))
+                    else:
+                        canvas.itemconfig(state["held_item"], image=hph,
+                                          state="normal")
+                        canvas.coords(state["held_item"], mx, my)
+                    if state["held_timer"] is None and not state["closed"]:
+                        try:
+                            state["held_timer"] = win.after(40, _held_tick)
+                        except Exception:
+                            state["held_timer"] = None
+                else:
+                    state["held_photo"] = None
+                    if state["held_item"] is not None:
+                        canvas.delete(state["held_item"])
+                        state["held_item"] = None
+            else:
+                state["held_photo"] = None
+                state["held_scale"] = None
+                if state["held_item"] is not None:
+                    canvas.delete(state["held_item"])
+                    state["held_item"] = None
         except Exception:
             return
 
@@ -762,12 +1118,23 @@ def show_inventory(pet=None, items=None, coin_items=None, ammo_items=None,
         if state["closed"]:
             return
         state["closed"] = True
+        if state.get("held_timer") is not None:
+            try:
+                win.after_cancel(state["held_timer"])
+            except Exception:
+                pass
+            state["held_timer"] = None
         if inv is not None:
+            # 原版关闭背包：鼠标上拿着的物品放回背包（Main.mouseItem → 背包），
+            # 然后销毁垃圾桶里的物品
+            try:
+                inv.return_held()
+            except Exception:
+                pass
             try:
                 inv.remove_listener(_on_inv_change)
             except Exception:
                 pass
-            # 原版关闭背包会销毁垃圾桶里的物品
             old = inv.clear_trash()
             if old is not None:
                 _safe_save()
@@ -790,9 +1157,16 @@ def show_inventory(pet=None, items=None, coin_items=None, ammo_items=None,
         state["mouse"] = (e.x, e.y)
         bx, by, bw, bh = state["btn_rect"]
         over = bx <= e.x <= bx + bw and by <= e.y <= by + bh
-        state["hover"] = over
-        state["hover_ref"] = hit_slot(e.x, e.y)
-        state["hover_btn"] = hit_button(e.x, e.y)
+        old = (state["hover"], state["hover_ref"], state["hover_btn"])
+        new = over, hit_slot(e.x, e.y), hit_button(e.x, e.y)
+        state["hover"], state["hover_ref"], state["hover_btn"] = new
+        held_now = bool(inv is not None and inv.held
+                        and int(inv.held.get("count", 0)) > 0)
+        tip_now = bool(_tip_spec(e.x, e.y)[0])
+        # 鼠标在空白区滑动：无提示、没拿东西、悬停态也不变时无需重绘。
+        if old == new and not held_now and not tip_now \
+                and not state["tip_item"] and not state["held_item"]:
+            return
         redraw()
 
     def on_leave(_e):
@@ -810,7 +1184,6 @@ def show_inventory(pet=None, items=None, coin_items=None, ammo_items=None,
         finally:
             state["in_local"] = False
         if ok:
-            state["selected"] = None
             refresh()
             _safe_save()
 
@@ -859,67 +1232,71 @@ def show_inventory(pet=None, items=None, coin_items=None, ammo_items=None,
             _safe_save()
             return
         ref = hit_slot(mx, my)
-        if ref is None or inv is None:
+        if inv is None:
             return
-        # Shift+左键：原版快速移到垃圾桶
-        if getattr(e, "state", 0) & 0x0001:
+        if ref is None:
+            state["notice"] = ""
+            redraw()
+            return
+        # Shift+左键（空手）：原版快速移到垃圾桶；手里拿着东西时不触发
+        if (getattr(e, "state", 0) & 0x0001) and inv.held is None:
             _do_trash(ref)
             return
-        sel = state["selected"]
-        if sel is None:
-            if inv.get_slot(ref) is not None:
-                state["selected"] = ref
-                state["notice"] = ""
-                refresh()
-            return
-        if sel == ref:
-            state["selected"] = None
-            state["notice"] = ""
-            refresh()
-            return
+        # 原版 ItemSlot.LeftClick：空手拿起整堆 / 放下 / 同类合并 / 异类交换
         state["in_local"] = True
         try:
-            ok = inv.swap(sel, ref)
-            if ok:
-                state["selected"] = None
-                state["notice"] = ""
-            else:
-                state["notice"] = "这个槽位不能放该物品"
+            ok, notice = inv.left_click(ref)
+            state["notice"] = notice
+        finally:
+            state["in_local"] = False
+        state["hover_ref"] = ref
+        refresh()
+        if ok:
+            _safe_save()
+
+    def on_double(e):
+        """双击 = 连续两次左键（原版没有独立的「双击使用」）。"""
+        if inv is None:
+            return
+        on_click(e)
+
+    def on_right_click(e):
+        """右键：原版 ItemSlot.RightClick，从槽位拿 1 个到鼠标上。"""
+        if inv is None:
+            return
+        ref = hit_slot(e.x, e.y)
+        if ref is None:
+            return
+        state["mouse"] = (e.x, e.y)
+        state["in_local"] = True
+        try:
+            ok, notice = inv.right_click(ref)
+            state["notice"] = notice
         finally:
             state["in_local"] = False
         refresh()
         if ok:
             _safe_save()
 
-    def on_double(e):
-        """双击背包槽位 = 使用该物品（目前：雀杖召唤雀宝宝）。"""
-        if inv is None:
+    def on_key(e):
+        """背包打开时按 1..9/0 切换快捷栏（main[0..9]）。"""
+        if inv is None or state["closed"]:
             return
-        ref = hit_slot(e.x, e.y)
-        if ref is None or ref[0] != "main":
+        ch = getattr(e, "char", "") or ""
+        ks = getattr(e, "keysym", "") or ""
+        key = ch if (ch and ch in "1234567890") else ""
+        if not key and ks.startswith("KP_") and ks[3:] in "1234567890":
+            key = ks[3:]
+        if not key or key not in "1234567890":
             return
-        slot = inv.get_slot(ref)
-        if not slot:
-            return
-        use = getattr(pet, "use_inventory_item", None)
-        if not callable(use):
-            return
+        idx = 9 if key == "0" else int(key) - 1
         state["in_local"] = True
         try:
-            ok = bool(use(slot.get("id")))
+            inv.select_hotbar(idx)
         finally:
             state["in_local"] = False
-        if slot.get("id") == "finch_staff":
-            state["notice"] = ("已召唤雀宝宝" if ok else "雀杖还在挥舞中")
-            refresh()
-
-    def on_right_click(e):
-        if inv is None:
-            return
-        ref = hit_slot(e.x, e.y)
-        if ref is not None and ref[0] != "trash":
-            state["mouse"] = (e.x, e.y)
-            _do_trash(ref)
+        refresh()
+        _safe_save()
 
     def on_destroy(evt):
         if evt.widget is win and not state["closed"]:
@@ -932,6 +1309,7 @@ def show_inventory(pet=None, items=None, coin_items=None, ammo_items=None,
     canvas.bind("<Button-1>", on_click)
     canvas.bind("<Double-Button-1>", on_double)
     canvas.bind("<Button-3>", on_right_click)
+    win.bind("<KeyPress>", on_key)
     win.bind("<Escape>", close)
     win.bind("<Return>", close)
     win.bind("<space>", close)
@@ -942,6 +1320,7 @@ def show_inventory(pet=None, items=None, coin_items=None, ammo_items=None,
         "double_click": on_double,
         "right_click": on_right_click,
         "motion": on_motion,
+        "key": on_key,
         "close": close,
         "state": state,
     }

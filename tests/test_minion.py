@@ -7,14 +7,15 @@ import sys
 import tempfile
 from types import SimpleNamespace
 
-from PIL import Image
+from PIL import Image, ImageTk
 
 from harness import ROOT, check_true, finish, pet, pump, close
 
 sys.path.insert(0, ROOT)
 
-from deskpet import buffs, inventory, mobs, paths, sfx, store  # noqa: E402
+from deskpet import buffs, inventory, mobs, paths, sfx, store, timebase  # noqa: E402
 from deskpet.combat import minion as mn_mod  # noqa: E402
+from deskpet.win32 import KEY_RGB  # noqa: E402
 
 
 class FakeParticles:
@@ -258,6 +259,62 @@ def main():
                "(%r,%r) %s" % (ax_rot, ay_rot, fr_rot.size))
     m.rotation = 0.0
 
+    # ---------------- 主画布叠图：不再把立绘打出透明洞 ---------------- #
+    # Tk 主画布靠色键 KEY_RGB 抠透明：小鸟 item 叠在立绘之上时，帧里鸟身以外的
+    # 透明像素会把立绘像素盖成 KEY → 看着就是玩家半个头「卡透明」。原版是单张
+    # 带 alpha 的合图：鸟在头前，但头不缺块。这里验证局部合成把透明处补成底图。
+    fph = FakePet(k=2.0, x=100.0, w=128.0, h=200.0, y=0.0)
+    mh = mn_mod.FinchMinion(fph)
+    mh.active = True
+    mh.frame = 4
+    mh.sprite_direction = 1
+    mh.rotation = 0.0
+    mh.x, mh.y = mh.home_location(0)
+    fr_h, ax_h, ay_h = mh.render_frame_anchor()
+    left_h = (mh.x - fph.x - ax_h) - fr_h.width * 0.5
+    top_h = (mh.y - fph.y - ay_h) - fr_h.height * 0.5
+    bb_h = fr_h.getbbox()
+    under_h = Image.new("RGB", (128, 200), KEY_RGB)      # 立绘快照（KEY = 透明）
+    for yy in range(40, 140):                             # 画一块「头发」当玩家脑袋
+        for xx in range(20, 110):
+            under_h.putpixel((xx, yy), (180, 120, 40))
+    comp_h, ix_h, iy_h = mn_mod.compose_main_overlay(fr_h, left_h, top_h, under_h, 0, 0)
+    crop_h = fr_h.crop(bb_h)
+    check_true("主画布合成只取鸟身包围盒 32x24（不再拿 60x48 整帧透明边盖头）",
+               comp_h is not None and comp_h.size == crop_h.size == (32, 24)
+               and ix_h == int(round(left_h)) + bb_h[0]
+               and iy_h == int(round(top_h)) + bb_h[1],
+               "%s @ (%s,%s)" % (comp_h.size if comp_h else None, ix_h, iy_h))
+    cp, cpa = comp_h.load(), crop_h.load()
+    up = under_h.crop((ix_h, iy_h, ix_h + comp_h.width, iy_h + comp_h.height)).load()
+    holes_fixed, opaque_n, bad_n = 0, 0, 0
+    for yy in range(comp_h.height):
+        for xx in range(comp_h.width):
+            _r, _g, _b, al = cpa[xx, yy]
+            cr, cg, cb = cp[xx, yy]
+            ur, ug, ub = up[xx, yy]
+            if al == 0:
+                if (ur, ug, ub) != KEY_RGB:
+                    holes_fixed += 1
+                    if (cr, cg, cb) != (ur, ug, ub):
+                        bad_n += 1
+                elif (cr, cg, cb) != KEY_RGB:
+                    bad_n += 1
+            else:
+                opaque_n += 1
+                if (cr, cg, cb) == KEY_RGB:
+                    bad_n += 1
+    check_true("包围盒里鸟身透明处（原会打洞）补回立绘像素，底图透明处仍是 KEY",
+               holes_fixed > 0 and bad_n == 0,
+               "补回 %d 像素，异常 %d" % (holes_fixed, bad_n))
+    alpha_bytes = crop_h.getchannel("A").tobytes()
+    check_true("鸟身不透明像素全部保留（数量与原帧一致、没有变成 KEY）",
+               opaque_n == sum(1 for v in alpha_bytes if v == 255))
+    comp_n, ix_n, iy_n = mn_mod.compose_main_overlay(fr_h, left_h, top_h)
+    check_true("没有立绘快照时退化为裁剪包围盒（透明处仍 KEY，不越界）",
+               comp_n is not None and comp_n.size == (32, 24)
+               and ix_n == ix_h and iy_n == iy_h)
+
     # ---------------- 回家 AI（>2000 传送 / 40.. 插值 / 8.. 加速） ----------------
     m.x, m.y = hx + 2001.0 * 2.0, hy
     m.vx, m.vy = 5.0, 1.0
@@ -437,7 +494,7 @@ def main():
                    and "216" in saved.get("buffs", {}),
                    str(saved.get("buffs")))
 
-        # 背包面板：双击雀杖槽位会用雀杖（全程老板键隐藏态）
+        # 背包面板：不再有自定义「双击使用」；双击 = 连续两次左键，拿起来又放回去
         from deskpet.ui import terraria_inventory
         p.minion.despawn()
         p.buffs.remove(216)
@@ -455,18 +512,31 @@ def main():
                     break
             ev = SimpleNamespace(x=(target_ref[0] + target_ref[2]) / 2,
                                  y=(target_ref[1] + target_ref[3]) / 2, state=0)
-            api["double_click"](ev)
-            check_true("背包双击雀杖槽位：召唤成功 + 提示「已召唤雀宝宝」",
-                       p.minion.active and p.buffs.has(216)
-                       and state["notice"] == "已召唤雀宝宝",
+            api["click"](ev)          # Tk 双击序列：第一次 Button-1
+            api["double_click"](ev)   # 第二次触发 Double-Button-1（按普通左键处理）
+            check_true("背包双击雀杖槽位不再走自定义召唤（原版双击=两次左键，物品回原槽）",
+                       not p.minion.active and not p.buffs.has(216)
+                       and p.inventory.held is None
+                       and p.inventory.count_main("finch_staff") == 1
+                       and state["notice"] == "",
                        state["notice"])
         finally:
             try:
                 api["close"]()
             except Exception:
                 pass
+        # 原版 SpawnMinionOnCursor：在鼠标位置生成雀宝宝（不是头顶），再飞回头顶
+        summoned = p.minion.use_finch_staff(at=(p.x + 320.0, p.y + 200.0))
+        check_true("雀杖原版召唤：36 tick 冷却 + Buff 216 + 在光标处生成",
+                   summoned and p.minion.active and p.buffs.has(216)
+                   and abs(p.minion.x - (p.x + 320.0)) < 1e-6
+                   and abs(p.minion.y - (p.y + 200.0)) < 1e-6)
+        check_true("雀杖冷却中再次使用被拒（原版 useTime 36 tick）",
+                   p.minion.use_finch_staff(at=(p.x, p.y)) is False)
         # 老板键隐藏期间主循环暂停模拟（不绘制、不推进），直接在隐藏态推进逻辑 tick：
         # 这里验证 Buff 216 续时与吸附头顶，和主循环 tick_steps 内调用的是同一对方法
+        p.minion.x, p.minion.y = p.minion.home_location(0)
+        p.minion.vx = p.minion.vy = 0.0
         p.minion.tick_buff()
         p.minion.step_tick()
         hx_real, hy_real = p.minion.home_location(0)
@@ -476,6 +546,48 @@ def main():
                    and abs(p.minion.y - hy_real) < 1e-6,
                    "rem=%s pos=(%.1f,%.1f)" % (
                        p.buffs.remaining(216), p.minion.x, p.minion.y))
+        # 真实的 Tk 主画布：雀宝宝 item 叠在立绘上后，立绘像素不能被打成 KEY 洞
+        p.sprite.draw(timebase.now())
+        p.minion.draw()
+        cv = p.canvas
+        bit = p.minion._item
+        bphoto = p.minion._main_photos.get(p.minion._last_photo_key)
+        sp_photo = p.sprite.photo
+        fr_real = p.minion.render_frame()
+        bb_real = fr_real.getbbox()
+        exp_real = (bb_real[2] - bb_real[0], bb_real[3] - bb_real[1])
+        check_true("主画布雀宝宝 item 已建：anchor=nw、只贴鸟身包围盒（不再整帧）",
+                   bit is not None and bphoto is not None and sp_photo is not None
+                   and cv.itemcget(bit, "anchor") == "nw"
+                   and (bphoto.width(), bphoto.height()) == exp_real
+                   and exp_real[0] < fr_real.width,
+                   "%s vs 整帧 %s" % (
+                       (bphoto.width(), bphoto.height()) if bphoto else None,
+                       fr_real.size))
+        sp_img = ImageTk.getimage(sp_photo).convert("RGB")
+        cp_img = ImageTk.getimage(bphoto).convert("RGB")
+        sp_coords = cv.coords(p.sprite.item)
+        sp_left = int(round(sp_coords[0] - sp_img.width / 2.0))
+        sp_top = int(round(sp_coords[1] - sp_img.height))
+        bc = cv.coords(bit)
+        bx, by = int(bc[0]), int(bc[1])
+        sp_px, cp_px = sp_img.load(), cp_img.load()
+        new_holes, kept = 0, 0
+        for yy in range(cp_img.height):
+            for xx in range(cp_img.width):
+                sx2 = bx + xx - sp_left
+                sy2 = by + yy - sp_top
+                if not (0 <= sx2 < sp_img.width and 0 <= sy2 < sp_img.height):
+                    continue
+                was = sp_px[sx2, sy2]
+                now = cp_px[xx, yy]
+                if was != KEY_RGB:
+                    kept += 1
+                    if now == KEY_RGB:
+                        new_holes += 1
+        check_true("真实 Tk 主画布叠图：立绘像素不再被雀宝宝打成透明洞",
+                   new_holes == 0 and kept > 0,
+                   "新洞 %d / 重叠区立绘像素 %d" % (new_holes, kept))
         # 死亡 → 消失 + Buff 移除；复活 → 自动补召
         p._die()
         check_true("死亡：雀宝宝消失、Buff 216 清掉",

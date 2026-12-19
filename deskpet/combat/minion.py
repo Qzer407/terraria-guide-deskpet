@@ -27,19 +27,24 @@
   * 击退通过 `buffs.weapon_knockback(4.0, summon=True)` 取实际值，传给
     `on_hit(..., knockback=...)`；无 Well Fed 为 4.0，有 Well Fed 为 4.5；
   * 小兵每 15 tick（原版 localNPCHitCooldown）才能再次命中同一目标；
-  * 原版是用鼠标位置召唤（`SpawnMinionOnCursor`），桌宠背包面板没有
-    「手持物品」的状态，改为背包里双击雀杖使用（冷却 36 tick），
-    首次生成仍落在主人头顶，不伪造鼠标世界坐标。
+  * 原版是用鼠标位置召唤（`ItemCheck_Shoot` → `SpawnMinionOnCursor`）：
+    桌宠快捷栏选中雀杖后左键，在鼠标处生成 759（冷却 36 tick），
+    对应 `use_finch_staff(at=(x, y))`；`use_finch_staff()` 不带 at 仍保留
+    头顶生成给自动补召 / 旧脚本用；
+  * 睡觉时（`PlayerSleepingHelper` 设 fullRotation）AI_158 的 flag=false：
+    home 改为床中心偏 1 像素、地板上方 41 游戏像素，且不瞬移归位、
+    不停在末帧 4，保持 0..3 扇翅帧在 home 附近悬停。
 """
 from __future__ import annotations
 
 import math
 import os
 
-from PIL import Image, ImageTk
+from PIL import Image, ImageChops, ImageTk
 
 from deskpet import buffs as buffs_mod
 from deskpet import paths, timebase
+from deskpet.win32 import KEY_RGB
 
 # ---------------- 原版常量 ---------------- #
 FINCH_ITEM_ID = 4281
@@ -87,6 +92,57 @@ def _directional(dx: float, dy: float, fallback=(-1.0, 0.0)):
 
 def _lerp(a: float, b: float, t: float) -> float:
     return a + (b - a) * t
+
+
+def _rgb_key_to_rgba(rgb: Image.Image) -> Image.Image:
+    """把立绘快照里的透明色 KEY_RGB 还原成 alpha=0，其余像素保持不透明。"""
+    rgb = rgb.convert("RGB")
+    key = Image.new("RGB", rgb.size, KEY_RGB)
+    diff = ImageChops.difference(rgb, key)
+    r, g, b = diff.split()
+    mask = ImageChops.lighter(ImageChops.lighter(r, g), b).point(
+        lambda v: 255 if v else 0)
+    out = rgb.convert("RGBA")
+    out.putalpha(mask)
+    return out
+
+
+def compose_main_overlay(frame: Image.Image, left: float, top: float,
+                         under: Image.Image | None = None,
+                         under_left: int = 0, under_top: int = 0):
+    """把雀宝宝帧做成主画布上「不打洞」的贴图，返回 `(RGB 图, x, y)`。
+
+    坑：Tk 画布不认 alpha，靠 `-transparentcolor` 把 KEY_RGB 抠成透明洞。
+    主画布上小鸟是一张独立 item，叠在立绘 item 之上——它的透明像素会把底下
+    立绘的像素盖成 KEY_RGB，窗口跟着把那一块抠穿，看着就是玩家半个头
+    「卡透明」。原版是单张带 alpha 的合图，鸟在头前但头不会缺块。
+
+    做法：只保留鸟身不透明包围盒（不再拿 30x24 整帧的大透明边去盖人），
+    包围盒里鸟没画到的像素换成同一位置底下立绘的像素（`under` 是主画布立绘
+    当前的 RGB 快照，KEY_RGB 代表立绘本身也透明的地方，保持 KEY）。叠上
+    去以后：鸟的不透明像素在立绘前面，其余像素与底下一模一样，不再打洞。
+    """
+    bb = frame.getbbox()
+    if bb is None:
+        return None, 0, 0
+    crop = frame.crop(bb)
+    ix = int(round(left)) + bb[0]
+    iy = int(round(top)) + bb[1]
+    base = Image.new("RGBA", crop.size, KEY_RGB + (255,))
+    if under is not None and under.width > 0 and under.height > 0:
+        # 立绘快照左上角在画布 (under_left, under_top)；换算到裁剪框本地坐标
+        ox = under_left - ix
+        oy = under_top - iy
+        x0 = max(0, ox)
+        y0 = max(0, oy)
+        x1 = min(crop.width, ox + under.width)
+        y1 = min(crop.height, oy + under.height)
+        if x1 > x0 and y1 > y0:
+            part = under.crop((x0 - ox, y0 - oy, x1 - ox, y1 - oy))
+            base.alpha_composite(_rgb_key_to_rgba(part), (x0, y0))
+    # 鸟身不透明像素压在立绘前面（alpha_composite 只覆盖鸟真正画到的像素）
+    base.alpha_composite(crop)
+    return base.convert("RGB"), ix, iy
 
 
 def target_box(tg):
@@ -140,6 +196,7 @@ class FinchMinion:
         self._canvas_kind = None
         self._main_photos: dict = {}
         self._last_photo_key = None
+        self._under_cache = None       # 主画布立绘快照 (photo, sx, sy, (rgb, l, t, sig))
 
     # ---------------- 生命周期 ---------------- #
     def spawn(self) -> bool:
@@ -174,8 +231,30 @@ class FinchMinion:
         self.spawn()
         return True
 
-    def use_finch_staff(self, now=None) -> bool:
-        """使用雀杖：施加 Buff 216、召出（若尚未在场）。36 tick 冷却。"""
+    def spawn_at(self, screen_x, screen_y) -> bool:
+        """原版 SpawnMinionOnCursor：在鼠标世界坐标生成 Projectile 759（速度 0）。
+
+        桌宠只维持一只雀宝宝：已有时直接把它挪到光标处（等同原版旧雀消失、
+        新雀在光标处出现），随后由 AI_158 自己飞回头顶。
+        """
+        self.x = float(screen_x)
+        self.y = float(screen_y)
+        self.vx = self.vy = 0.0
+        self.frame = 0
+        self.frame_counter = 0
+        self.direction = self.sprite_direction = int(getattr(self.pet, "dir", 1) or 1)
+        self.rotation = 0.0
+        self._hit_until.clear()
+        self._last_player = None
+        self.active = True
+        return True
+
+    def use_finch_staff(self, now=None, at=None) -> bool:
+        """使用雀杖（原版 ItemID 4281）：36 tick 冷却、Buff 216。
+
+        at=(x, y) 时按原版 SpawnMinionOnCursor 在光标处生成；at=None 保持
+        旧接口在头顶生成（给旧测试和自动召出用）。
+        """
         inv = getattr(self.pet, "inventory", None)
         if inv is None or inv.count_main("finch_staff") <= 0:
             return False
@@ -184,7 +263,9 @@ class FinchMinion:
             return False
         self._use_ready_at = now + FINCH_USE_TIME / 60.0
         self.pet.buffs.apply(FINCH_BUFF, buffs_mod.FINCH_BUFF_TICKS)
-        if not self.active:
+        if at is not None:
+            self.spawn_at(at[0], at[1])
+        elif not self.active:
             self.spawn()
         return True
 
@@ -231,17 +312,32 @@ class FinchMinion:
         return (float(pet.x) + w / 2.0,
                 float(pet.stand_feet()) - 23.0 * k)
 
+    def is_sleeping(self) -> bool:
+        """桌宠是否正躺在床上睡觉（对应原版 Player.sleeping.isSleeping）。"""
+        pet = self.pet
+        return (getattr(pet, "mode", None) == "sleep"
+                and bool(getattr(pet, "alive", True)))
+
     def home_location(self, stacked_index: int = 0):
         """原版 Projectile.AI_158_GetHomeLocation（无坐骑、重力 1）。
 
         Main.OffsetsPlayerHeadgear 普通身体 index 0 = (0, 2)，随后原版
         `pos.Y -= 2` 与之抵消；因此基础偏移净值为 0。返回点 =
         MountedCenter + (0, -21) = 脚底上方 44*k（玩家 hitbox 顶）。
+
+        睡觉时（Player.sleeping.isSleeping）：原版 RotatedRelativePoint 对
+        睡眠强制 num=0（不旋转），只用床的 visualOffsetOfBedBase=(-9, +1)
+        （默认床，随朝向翻转），于是 home 落在床中心偏 1 游戏像素、距地板
+        41 游戏像素的位置 —— 正好悬在躺着的身体上方，而不是站着时的头顶。
         """
         pet = self.pet
         k = self._k()
         cx, cy = self.player_center()
         direction = 1 if int(getattr(pet, "dir", 1) or 1) >= 0 else -1
+        if self.is_sleeping():
+            # 床锚点 = 地板；脚底 stand_feet() 与床底对齐
+            floor_y = float(pet.stand_feet())
+            return (cx - 1.0 * direction * k, floor_y - 41.0 * k)
         ox, oy = 0.0, 0.0
         slot = int(stacked_index) % 6
         if slot == 1:
@@ -417,6 +513,10 @@ class FinchMinion:
         dy = (home[1] - self.y) / k
         dist = math.hypot(dx, dy)
         pdir = 1 if int(getattr(pet, "dir", 1) or 1) >= 0 else -1
+        # 原版 AI_158：flag = gravDir > 0 && fullRotation == 0 && headRotation == 0。
+        # 睡觉时 PlayerSleepingHelper 把 fullRotation 设为 ±π/2 → flag=False：
+        # 不瞬移归位、不停在末帧 4，而是保持扇翅帧在 home 附近悬停/微调。
+        can_settle = not self.is_sleeping()
 
         if dist > 2000.0:
             self.x, self.y = home
@@ -455,13 +555,14 @@ class FinchMinion:
             self.sprite_direction = self.direction
             self.x += self.vx * k
             self.y += self.vy * k
-        else:
+        elif can_settle:
             self.x, self.y = home
             self.frame = FINCH_FRAMES - 1
             self.frame_counter = 0
             self.vx = self.vy = 0.0
             self.direction = self.sprite_direction = pdir
             self.rotation = 0.0
+        # 睡眠且已贴近 home：原版不 snap、不清速度，让它在 home 附近自己悬停
 
     # ---------------- 绘制 ---------------- #
     def _load_sheet(self):
@@ -546,15 +647,50 @@ class FinchMinion:
             pass
         return getattr(pet, "canvas", None), None, "main"
 
-    def _main_photo(self, img, tag):
-        got = self._main_photos.get(tag)
+    def _main_photo(self, pil_img, key):
+        got = self._main_photos.get(key)
         if got is not None:
             return got
-        from deskpet.sprite import to_photo
-        got = ImageTk.PhotoImage(to_photo(img))
+        got = ImageTk.PhotoImage(pil_img)
         if len(self._main_photos) >= 96:
             self._main_photos.clear()
-        self._main_photos[tag] = got
+        self._main_photos[key] = got
+        return got
+
+    def _sprite_snapshot(self, canvas):
+        """主画布立绘当前的像素快照，返回 `(rgb, left, top, sig)` 或 None。
+
+        快照就是 SpriteView.photo（to_photo 压到 KEY_RGB 的 RGB 图）反读回来的，
+        每次换帧只读一次（PhotoImage -> PIL ~0.5ms），之后同帧同位置直接命中缓存。
+        """
+        pet = self.pet
+        sp = getattr(pet, "sprite", None)
+        if sp is None or getattr(sp, "item", None) is None:
+            return None
+        photo = getattr(sp, "photo", None)
+        if photo is None:
+            return None
+        try:
+            if canvas.itemcget(sp.item, "state") == "hidden":
+                return None
+            coords = canvas.coords(sp.item)
+            if len(coords) < 2:
+                return None
+            sx, sy = float(coords[0]), float(coords[1])
+        except Exception:
+            return None
+        cache = self._under_cache
+        if cache is not None and cache[0] is photo and cache[1] == sx and cache[2] == sy:
+            return cache[3]
+        try:
+            pil = ImageTk.getimage(photo)
+            rgb = pil if pil.mode == "RGB" else pil.convert("RGB")
+        except Exception:
+            return None
+        left = int(round(sx - photo.width() / 2.0))
+        top = int(round(sy - photo.height()))
+        got = (rgb, left, top, (str(photo), round(sx, 2), round(sy, 2)))
+        self._under_cache = (photo, sx, sy, got)
         return got
 
     def _item_alive(self) -> bool:
@@ -585,19 +721,44 @@ class FinchMinion:
         img, ax, ay = self.render_frame_anchor()
         if img is None:
             return
+        bb = img.getbbox()
+        if bb is None:
+            self._hidden_item()
+            return
         if stage is not None:
-            tag = ("minion", self.frame, img.size, self.sprite_direction,
-                   round(self.rotation, 2), round(ax, 1), round(ay, 1))
-            photo = stage.photo(img, tag)
             x = self.x - stage.vl - ax
             y = self.y - stage.vt - ay
+            # 舞台同样靠色键抠洞：只贴鸟身包围盒，不再拿整帧透明边去盖怪
+            crop = img.crop(bb)
+            tag = ("minion", self.frame, crop.size, self.sprite_direction,
+                   round(self.rotation, 2), round(ax, 1), round(ay, 1), bb)
+            photo = stage.photo(crop, tag)
+            ix = int(round(x - img.width * 0.5)) + bb[0]
+            iy = int(round(y - img.height * 0.5)) + bb[1]
         else:
             pet = self.pet
-            tag = ("minion", self.frame, img.size, self.sprite_direction,
-                   round(self.rotation, 2), round(ax, 1), round(ay, 1))
-            photo = self._main_photo(img, tag)
             x = self.x - float(pet.x) - ax
             y = self.y - float(pet.y) - ay
+            left = x - img.width * 0.5
+            top = y - img.height * 0.5
+            snap = self._sprite_snapshot(canvas)
+            if snap is not None:
+                under, ul, ut, usig = snap
+            else:
+                under, ul, ut, usig = None, 0, 0, None
+            ix = int(round(left)) + bb[0]
+            iy = int(round(top)) + bb[1]
+            tag = ("minion-main", self.frame, img.size, self.sprite_direction,
+                   round(self.rotation, 2), round(ax, 1), round(ay, 1),
+                   round(left, 2), round(top, 2), usig)
+            photo = self._main_photos.get(tag)
+            if photo is None:
+                # 立绘底下透明像素补成立绘自己的像素：局部合成，不打穿玩家
+                pil = compose_main_overlay(img, left, top, under, ul, ut)[0]
+                if pil is None:
+                    self._hidden_item()
+                    return
+                photo = self._main_photo(pil, tag)
 
         if self._canvas is not canvas or not self._item_alive():
             if self._canvas is not None and self._item is not None:
@@ -607,7 +768,7 @@ class FinchMinion:
                     pass
             self._item = None
             try:
-                self._item = canvas.create_image(x, y, image=photo, anchor="center")
+                self._item = canvas.create_image(ix, iy, image=photo, anchor="nw")
                 if kind == "main":
                     try:
                         canvas.tag_raise(self._item)
@@ -624,7 +785,7 @@ class FinchMinion:
             if tag != self._last_photo_key:
                 canvas.itemconfig(self._item, image=photo)
                 self._last_photo_key = tag
-            canvas.coords(self._item, x, y)
+            canvas.coords(self._item, ix, iy)
             if kind == "main":
                 canvas.tag_raise(self._item)
         except Exception:

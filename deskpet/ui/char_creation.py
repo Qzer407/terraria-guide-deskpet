@@ -37,6 +37,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import threading
 import tkinter as tk
 from functools import lru_cache
 
@@ -212,6 +213,10 @@ _UI_DIR = getattr(paths, "PLAYER_UI_DIR", "")
 _IMG_CACHE: dict = {}
 _TINT_CACHE: dict = {}
 _PANEL_CACHE: dict = {}
+_SPLICED_CACHE: dict = {}
+_SEP_CACHE: dict = {}
+_FONT_FAMILY_BY_ROOT: dict = {}
+_MEASURE_FONT_BY_ROOT: dict = {}
 
 
 def _ui_dir() -> str:
@@ -354,6 +359,12 @@ def make_spliced(name: str, w: int, h: int, border: int,
     所以选中难度条传入的 178x16 实际画成 178x20（10px 圆角），
     不能按目标尺寸把圆角压成 8px。
     """
+    rgb = tuple(max(0, min(255, int(c))) for c in rgb[:3])
+    alpha = max(0, min(255, int(alpha)))
+    key = (str(name), int(w), int(h), int(border), rgb, alpha)
+    got = _SPLICED_CACHE.get(key)
+    if got is not None:
+        return got
     tex = ui_tex(name)
     sw, sh = tex.size
     b = max(1, min(int(border), sw // 2, sh // 2))
@@ -380,6 +391,9 @@ def make_spliced(name: str, w: int, h: int, border: int,
         piece = _resize_piece(piece, dw, dh)
         piece = tint_rgba(piece, rgb, alpha)
         out.alpha_composite(piece, (dx, dy))
+    if len(_SPLICED_CACHE) > 400:
+        _SPLICED_CACHE.clear()
+    _SPLICED_CACHE[key] = out
     return out
 
 
@@ -419,6 +433,10 @@ def make_separator(width: int, rgb=SEPARATOR_RGB, alpha: int = SEPARATOR_ALPHA,
 
     原版左 2px + 中段 (源 x=2 起 2px) 拉伸到 width-4 + 右 2px，高 4px。
     """
+    key = (int(width), tuple(rgb[:3]), int(alpha), int(height))
+    got = _SEP_CACHE.get(key)
+    if got is not None:
+        return got
     tex = tint_rgba(ui_tex("separator1.png"), rgb, alpha)
     tw, th = tex.size
     out = Image.new("RGBA", (max(1, int(width)), int(height)), (0, 0, 0, 0))
@@ -426,12 +444,14 @@ def make_separator(width: int, rgb=SEPARATOR_RGB, alpha: int = SEPARATOR_ALPHA,
     edge = 2
     if w <= edge * 2:
         out.alpha_composite(tex.crop((0, 0, min(w, tw), min(th, height))), (0, 0))
+        _SEP_CACHE[key] = out
         return out
     out.alpha_composite(tex.crop((0, 0, edge, th)), (0, 0))
     mid = _resize_piece(tex.crop((edge, 0, min(tw - edge, edge + 2), th)),
                         w - edge * 2, th)
     out.alpha_composite(mid, (edge, 0))
     out.alpha_composite(tex.crop((tw - edge, 0, tw, th)), (w - edge, 0))
+    _SEP_CACHE[key] = out
     return out
 
 
@@ -511,6 +531,17 @@ class CharacterCreatorPanel:
         self._closed = False
         self._after_ids = []
         self._anim_id = None
+        # 性能：面板内缓存（随面板关闭一起释放）
+        self._cat_icon_cache: dict = {}
+        self._cloth_preview_cache: dict = {}
+        self._head_icon_cache: dict = {}
+        self._fonts: dict = {}
+        self._sb_cache: dict = {}
+        self._prewarm_key = None
+        self._tip_items = []
+        self._tip_key = None
+        self._tip_pos = None
+        self._scene_id = 0
 
         W = self.S(LOGICAL_W)
         H = self.S(LOGICAL_H)
@@ -563,6 +594,8 @@ class CharacterCreatorPanel:
         self._select_page(CAT_INFO)
         self.redraw()
         self._schedule_anim()
+        # 打开面板即后台预热发型头图，等用户切到发型页时基本已就绪
+        self._start_hair_prewarm()
 
     # ---------------- 缩放 / 图片缓存 ----------------
     def S(self, v: float) -> int:
@@ -577,9 +610,20 @@ class CharacterCreatorPanel:
             im = pil_img.resize(
                 (max(1, self.S(pil_img.width)), max(1, self.S(pil_img.height))),
                 Image.NEAREST)
+        if im.mode == "RGBA":
+            # 不能把 RGBA 压成 RGB 铺透明色底：Canvas 是逐图元叠加的，
+            # 透明像素一旦变成不透明 #010203，会盖住下方图元并在彩色键窗口里
+            # 变成透明洞（既出现破洞，也会让点击穿透、表现为标签点不动）。
+            # 透明图元必须保留 alpha 交给 Tk 合成；只有真正全不透明的图才转 RGB。
+            if im.getchannel("A").getextrema()[0] == 255:
+                im = im.convert("RGB")
+        elif im.mode != "RGB":
+            im = im.convert("RGB")
         ph = ImageTk.PhotoImage(im, master=self.canvas)
-        if len(self._photos) > 500:
-            self._photos.clear()
+        if len(self._photos) > 800:
+            # 只淘汰前一半旧缓存，避免静态层（面板底图/按钮）反复重建
+            for k in list(self._photos)[:400]:
+                del self._photos[k]
         self._photos[key] = ph
         return ph
 
@@ -590,31 +634,49 @@ class CharacterCreatorPanel:
         return item
 
     def _font(self, px: int, bold: bool = False):
-        fam = "Microsoft YaHei UI"
-        try:
-            import tkinter.font as tkfont
-            if fam not in tkfont.families(self.origin_root):
-                fam = "Microsoft YaHei"
-        except Exception:
-            pass
+        rid = id(self.origin_root)
+        fam = _FONT_FAMILY_BY_ROOT.get(rid)
+        if fam is None:
+            fam = "Microsoft YaHei UI"
+            try:
+                import tkinter.font as tkfont
+                if fam not in tkfont.families(self.origin_root):
+                    fam = "Microsoft YaHei"
+            except Exception:
+                pass
+            _FONT_FAMILY_BY_ROOT[rid] = fam
         return (fam, -max(6, self.S(px)), "bold" if bold else "normal")
+
+    def _measure_font(self, px: int, bold: bool = False):
+        key = (id(self.origin_root), int(px), bool(bold))
+        got = self._fonts.get(key)
+        if got is None:
+            import tkinter.font as tkfont
+            fam, size, weight = self._font(px, bold)
+            got = tkfont.Font(root=self.origin_root, family=fam,
+                              size=size, weight=weight)
+            self._fonts[key] = got
+        return got
 
     def _text(self, x, y, s, px=14, fill="#f4f4f4", anchor="center",
               bold=False, shadow=True, width=None):
         wrap = {"width": self.S(width)} if width else {}
         font = self._font(px, bold)
+        made = []
+        sx, sy = self.S(x), self.S(y)
         if shadow:
             # 原版 DrawBorderString / DrawBorderStringBig：字形周围纯黑描边
             r = max(1, self.S(1))
-            sx, sy = self.S(x), self.S(y)
             for dx, dy in ((-r, 0), (r, 0), (0, -r), (0, r),
                            (-r, -r), (r, -r), (-r, r), (r, r)):
-                self._items.append(self.canvas.create_text(
+                made.append(self.canvas.create_text(
                     sx + dx, sy + dy, text=s, font=font, fill="#000000",
                     anchor=anchor, **wrap))
-        self._items.append(self.canvas.create_text(
-            self.S(x), self.S(y), text=s, font=font,
+        made.append(self.canvas.create_text(
+            sx, sy, text=s, font=font,
             fill=fill, anchor=anchor, **wrap))
+        self._items.extend(made)
+        return made
 
     # ---------------- 状态变化 ----------------
     def _select_page(self, page_id: int):
@@ -626,6 +688,51 @@ class CharacterCreatorPanel:
             h, s, l = character.rgb_to_scaled_hsl(rgb)
             self.hsl = [h, s, l]
         self.redraw()
+        if page_id == CAT_HAIR:
+            self._start_hair_prewarm()
+
+    def _start_hair_prewarm(self):
+        """后台预热发型网格头图（原版 213 张 40x784 竖排贴图，首次读盘解码最贵）。"""
+        ap = self.draft
+        v = int(ap.skin_variant)
+        c = ap.colors
+        key = (v, tuple(c["skin_color"]), tuple(c["eye_color"]),
+               tuple(c["hair_color"]))
+        if getattr(self, "_prewarm_key", None) == key:
+            return
+        self._prewarm_key = key
+        styles = list(self.hair_styles)
+        # 先把当前可视区（scroll_y 附近）排前面，再预热其余
+        try:
+            row0 = max(0, int(round(self.scroll_y)) // 48)
+            first = row0 * 10
+            order = styles[first:first + 40] + styles[:first] + styles[first + 40:]
+        except Exception:
+            order = styles
+        skin, eye, hair = key[1], key[2], key[3]
+        cache = self._head_icon_cache
+        panel = self
+
+        def run():
+            for style in order:
+                if panel._closed or panel._prewarm_key != key:
+                    return
+                hkey = (int(style), v, skin, eye, hair)
+                if hkey in cache:
+                    continue
+                try:
+                    out = panel._build_head_icon(int(style), v, skin, eye, hair)
+                except Exception:
+                    continue
+                if not panel._closed and panel._prewarm_key == key:
+                    cache[hkey] = out
+
+        try:
+            self._prewarm_thread = threading.Thread(
+                target=run, daemon=True, name="char-hair-prewarm")
+            self._prewarm_thread.start()
+        except Exception:
+            pass
 
     def _apply_hsl(self):
         rgb = character.scaled_hsl_to_rgb(*self.hsl)
@@ -865,10 +972,7 @@ class CharacterCreatorPanel:
         tx = float(mx) + 16.0
         ty = float(my) + 16.0
         try:
-            import tkinter.font as tkfont
-            tw = tkfont.Font(
-                root=self.origin_root, font=self._font(16)).measure(tip)
-            tw = tw / float(self.scale)
+            tw = self._text_width(tip, 16)
         except Exception:
             tw = len(tip) * 16.0
         if ty > LOGICAL_H - 30:
@@ -1244,9 +1348,16 @@ class CharacterCreatorPanel:
         if hit != self.hover:
             self.hover = hit
             self.redraw()
-        elif self._tooltip_text() is not None:
-            # 原版提示跟随鼠标（mouseX/mouseY + 16）
-            self.redraw()
+        else:
+            tip = self._tooltip_text()
+            if tip:
+                # 原版提示跟随鼠标（mouseX/mouseY + 16）；只移动现有提示 item，
+                # 不整窗重绘（避免鼠标一移动就重建全部 Canvas 图元）
+                if self._tip_items and self._tip_key == tip:
+                    tx, ty = self._tooltip_xy(tip)
+                    self._move_tooltip(tx, ty)
+                else:
+                    self.redraw()
 
     def _on_click(self, event):
         if self._closed:
@@ -1491,6 +1602,22 @@ class CharacterCreatorPanel:
         return (255, 255, 255)
 
     def _category_icon(self, cid: int) -> Image.Image:
+        cache = getattr(self, "_cat_icon_cache", None)
+        if cache is None:
+            cache = {}
+            self._cat_icon_cache = cache
+        colors = self.draft.colors
+        if cid == CAT_CLOTH:
+            dep = tuple(colors[k] for k in character.COLOR_KEYS)
+        elif cid in (CAT_HAIR, CAT_HAIRCOLOR):
+            dep = tuple(colors["hair_color"])
+        else:
+            key_name = COLOR_CAT_KEY.get(cid)
+            dep = tuple(colors.get(key_name, (255, 255, 255))) if key_name else ()
+        ckey = (cid, dep)
+        got = cache.get(ckey)
+        if got is not None:
+            return got
         if cid == CAT_CLOTH:
             # 原版：colorcharacter 7 帧叠色小图标（发/眼/肤/上衣/内衬/裤/鞋）
             im = ui_tex("colorcharacter.png")
@@ -1502,10 +1629,13 @@ class CharacterCreatorPanel:
             for i, k in enumerate(keys):
                 frame = im.crop((0, i * fh, fw, (i + 1) * fh))
                 out.alpha_composite(tint_rgba(frame, self.draft.colors[k]))
+            cache[ckey] = out
             return out
         name = CATEGORY_ICONS.get(cid)
         if not name:
-            return Image.new("RGBA", (30, 30), (0, 0, 0, 0))
+            out = Image.new("RGBA", (30, 30), (0, 0, 0, 0))
+            cache[ckey] = out
+            return out
         base = tint_rgba(ui_tex(name), self._cat_color(cid))
         if cid == CAT_HAIR:
             mid = ui_tinted("hairstyle_arrow.png", (255, 255, 255), 255)
@@ -1514,20 +1644,21 @@ class CharacterCreatorPanel:
             out.alpha_composite(mid, ((base.width - mid.width) // 2,
                                       (base.height - mid.height) // 2))
             out.alpha_composite(base, (0, 0))
+            cache[ckey] = out
             return out
         if cid == CAT_EYE:
             mid = ui_tinted("coloreyeback.png", (255, 255, 255), 255)
             out = Image.new("RGBA", base.size, (0, 0, 0, 0))
             out.alpha_composite(mid, (0, 0))
             out.alpha_composite(base, (0, 0))
+            cache[ckey] = out
             return out
+        cache[ckey] = base
         return base
 
     def _text_width(self, s, px=14, bold=False) -> int:
         try:
-            import tkinter.font as tkfont
-            f = tkfont.Font(root=self.origin_root, family=self._font(px, bold)[0],
-                            size=self._font(px, bold)[1])
+            f = self._measure_font(px, bold)
             return int(f.measure(s) / max(self.scale, 1e-6))
         except Exception:
             return int(len(str(s)) * px)
@@ -1558,11 +1689,34 @@ class CharacterCreatorPanel:
                        px=32 if hovered else 27,
                        fill="#ffffff" if hovered else "#c0c0c0")
 
+    def _move_tooltip(self, tx: float, ty: float):
+        items = getattr(self, "_tip_items", None)
+        if not items:
+            return
+        sx, sy = self.S(tx), self.S(ty)
+        r = max(1, self.S(1))
+        offs = [(-r, 0), (r, 0), (0, -r), (0, r),
+                (-r, -r), (r, -r), (-r, r), (r, r)]
+        try:
+            if len(items) == 9:
+                for i, (dx, dy) in enumerate(offs):
+                    self.canvas.coords(items[i], sx + dx, sy + dy)
+                self.canvas.coords(items[8], sx, sy)
+            else:
+                self.canvas.coords(items[-1], sx, sy)
+            self._tip_pos = (tx, ty)
+        except Exception:
+            pass
+
     def redraw(self):
         if self._closed:
             return
         self.canvas.delete("all")
         self._items = []
+        self._scene_id = getattr(self, "_scene_id", 0) + 1
+        self._tip_items = []
+        self._tip_key = None
+        self._tip_pos = None
         if getattr(self, "naming", False):
             self._draw_naming()
             return
@@ -1606,8 +1760,10 @@ class CharacterCreatorPanel:
         tip = self._tooltip_text()
         if tip:
             tx, ty = self._tooltip_xy(tip)
-            self._text(tx, ty, tip, px=16, anchor="nw",
-                       fill="#ffffff")
+            self._tip_items = self._text(tx, ty, tip, px=16, anchor="nw",
+                                         fill="#ffffff")
+            self._tip_key = tip
+            self._tip_pos = (tx, ty)
 
     def _draw_categories(self):
         for cid in range(10):
@@ -1628,9 +1784,14 @@ class CharacterCreatorPanel:
                 self._blit(("cathl", cid), hl,
                            x + (w - hl.width) // 2, y + (h - hl.height) // 2)
             icon = self._category_icon(cid)
-            ikey = ("caticon", cid, self._cat_color(cid), self.draft.hair,
-                    self.draft.skin_variant,
-                    tuple(self.draft.colors[k] for k in character.COLOR_KEYS))
+            if cid == CAT_CLOTH:
+                dep = tuple(self.draft.colors[k] for k in character.COLOR_KEYS)
+            elif cid in (CAT_HAIR, CAT_HAIRCOLOR):
+                dep = tuple(self.draft.colors["hair_color"])
+            else:
+                _k = COLOR_CAT_KEY.get(cid)
+                dep = tuple(self.draft.colors.get(_k, (255, 255, 255))) if _k else ()
+            ikey = ("caticon", cid, dep)
             self._blit(ikey, icon,
                        x + (w - icon.width) // 2, y + (h - icon.height) // 2)
 
@@ -1720,18 +1881,31 @@ class CharacterCreatorPanel:
         return int(DEFAULT_CLOTH_HAIRS.get(int(variant), self.draft.hair))
 
     def _cloth_preview(self, variant: int, body_row: int = 0) -> Image.Image | None:
+        cache = getattr(self, "_cloth_preview_cache", None)
+        if cache is None:
+            cache = {}
+            self._cloth_preview_cache = cache
+        eff_hair = self._cloth_effective_hair(variant)
+        male = character.is_male_variant(int(variant))
+        armor = armor_preview_slots(getattr(self, "armor_preview", 0), bool(male))
+        colors = tuple(self.draft.colors[k] for k in character.COLOR_KEYS)
+        ckey = (int(variant), int(body_row), int(eff_hair), male, colors, armor)
+        if ckey in cache:
+            return cache[ckey]
         ch = self.draft.copy()
         ch.skin_variant = int(variant)
-        ch.male = character.is_male_variant(int(variant))
-        ch.hair = self._cloth_effective_hair(variant)
+        ch.male = male
+        ch.hair = eff_hair
         ch.custom = True
         # PreparePreview_ClothStyle 同样先 UpdatePreviewItems：缩略图也套当前护甲
-        armor = armor_preview_slots(getattr(self, "armor_preview", 0), bool(ch.male))
         fr = player_rig.compose_custom_frame(ch, body_row=body_row, armor=armor)
         # PreparePreview_ClothStyle：direction = (player.Male ? 1 : -1)
         # 女体型缩略图朝左，水平镜像整帧（帧中心就是按钮中心）
         if fr is not None and not ch.male:
             fr = fr.transpose(Image.FLIP_LEFT_RIGHT)
+        if len(cache) > 800:
+            cache.clear()
+        cache[ckey] = fr
         return fr
 
     def _draw_cloth_page(self):
@@ -1764,20 +1938,12 @@ class CharacterCreatorPanel:
                 self._blit(key, fr, x + 2, y + 9)
         self._draw_cloth_bottom()
 
-    def _head_icon(self, style: int) -> Image.Image:
-        """UIHairStyleButton 里的头：DrawPlayerHead 原尺寸 40x56 第 0 帧。
-
-        原版不裁剪 bbox、不缩放：按钮中心 + (-5,-5) 传位置，
-        最终头部帧 top-left = 按钮中心 + (-21,-19)，头发 row0 高 55，
-        style 163 偏移 (0,-2)、164 偏移 (-2,0)。
-        """
-        ap = self.draft
+    @staticmethod
+    def _build_head_icon(style: int, v: int, skin, eye, hair) -> Image.Image:
         out = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
-        v = int(ap.skin_variant)
-        c = ap.colors
-        out.alpha_composite(player_rig._strip_t(0, 0, tuple(c["skin_color"]), v))
+        out.alpha_composite(player_rig._strip_t(0, 0, tuple(skin), v))
         out.alpha_composite(player_rig._strip_t(1, 0, (255, 255, 255), v))
-        out.alpha_composite(player_rig._strip_t(2, 0, tuple(c["eye_color"]), v))
+        out.alpha_composite(player_rig._strip_t(2, 0, tuple(eye), v))
         if style > 0:
             hf = player_rig._hair_frame(style, 0)
             if hf is not None:
@@ -1787,9 +1953,35 @@ class CharacterCreatorPanel:
                     dy = -2
                 elif style == 164:
                     dx = -2
-                hair_img = tint_rgba(hf, tuple(c["hair_color"]))
+                hair_img = tint_rgba(hf, tuple(hair))
                 # row0 高 55（bodyFrame.Height-1），负偏移用裁切叠加
                 comp_clip(out, hair_img, dx, dy)
+        return out
+
+    def _head_icon(self, style: int) -> Image.Image:
+        """UIHairStyleButton 里的头：DrawPlayerHead 原尺寸 40x56 第 0 帧。
+
+        原版不裁剪 bbox、不缩放：按钮中心 + (-5,-5) 传位置，
+        最终头部帧 top-left = 按钮中心 + (-21,-19)，头发 row0 高 55，
+        style 163 偏移 (0,-2)、164 偏移 (-2,0)。
+        """
+        ap = self.draft
+        v = int(ap.skin_variant)
+        c = ap.colors
+        cache = getattr(self, "_head_icon_cache", None)
+        if cache is None:
+            cache = {}
+            self._head_icon_cache = cache
+        skin, eye, hair = (tuple(c["skin_color"]), tuple(c["eye_color"]),
+                           tuple(c["hair_color"]))
+        hkey = (int(style), v, skin, eye, hair)
+        got = cache.get(hkey)
+        if got is not None:
+            return got
+        out = self._build_head_icon(int(style), v, skin, eye, hair)
+        if len(cache) > 1200:
+            cache.clear()
+        cache[hkey] = out
         return out
 
     def _render_hair_viewport(self) -> Image.Image:
@@ -1843,6 +2035,16 @@ class CharacterCreatorPanel:
             comp_clip(canvas, piece, dx, dy)
 
     def _scrollbar_image(self) -> Image.Image:
+        cache = getattr(self, "_sb_cache", None)
+        if cache is None:
+            cache = {}
+            self._sb_cache = cache
+        hx, hy, hw, hh = self.hair_handle_rect()
+        active = self.drag_scroll or self.hover == ("scroll_handle", None)
+        skey = (int(round(self.scroll_y)), bool(active))
+        got = cache.get(skey)
+        if got is not None:
+            return got
         # 滚动条元素 (475,153,20,127)；DrawBar 上下各向外画 6px，所以画布从 y=145 起
         el_x, el_y, el_w, el_h = self.hair_scrollbar_rect()
         top = el_y - 8  # 145，足够容纳轨道/手柄的 6px 外沿
@@ -1852,12 +2054,13 @@ class CharacterCreatorPanel:
         self._draw_bar(canvas, ui_tex("scrollbar.png"),
                        (0, el_y - top, el_w, el_h), (255, 255, 255), 255)
         # 手柄：ScrollbarInner.png，Color.White * (拖动/悬停 ? 1 : 0.85)
-        hx, hy, hw, hh = self.hair_handle_rect()
-        active = self.drag_scroll or self.hover == ("scroll_handle", None)
         tint = mul_color((255, 255, 255), 255, 1.0 if active else 0.85)
         self._draw_bar(canvas, ui_tex("scrollbarinner.png"),
                        (hx - el_x, hy - top, hw, hh), tint[:3], tint[3])
-        return canvas, el_x, top
+        if len(cache) > 96:
+            cache.clear()
+        cache[skey] = (canvas, el_x, top)
+        return cache[skey]
 
     def _draw_hair_page(self):
         vx, vy, vw, vh = self.hair_view()
@@ -1877,11 +2080,18 @@ class CharacterCreatorPanel:
         """UIColoredSlider.DrawValueBar 通用绘制（ColorBar 178x16 + 167 blip + knob）。"""
         out = Image.new("RGBA", (canvas_w, 34), (0, 0, 0, 0))
         out.alpha_composite(ui_tex("colorbar.png"), (bx, by))
-        blip = ui_tex("colorblip.png")
+        # ColorBlip 是全不透明 2x8 白色像素，乘色后等价于纯色 2x8 色块：
+        # 一次性生成整条渐变条，避免 167 次 tint_rgba + alpha_composite
+        row = []
         for i in range(167):
             c = color_fn(i / 167.0)
-            b = tint_rgba(blip, c, 255)
-            out.alpha_composite(b, (bx + 5 + i, by + 4))
+            px = (int(c[0]), int(c[1]), int(c[2]), 255)
+            row.append(px)
+            row.append(px)
+        strip = Image.new("RGBA", (334, 1))
+        strip.putdata(row)
+        strip = strip.resize((334, 8), Image.NEAREST)
+        out.alpha_composite(strip, (bx + 5, by + 4))
         if hovered:
             hl = ui_tinted("slider_highlight.png", OUR_FAVORITE_RGB, 255)
             out.alpha_composite(hl, (bx, by))

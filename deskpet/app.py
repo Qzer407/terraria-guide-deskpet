@@ -41,6 +41,7 @@ from deskpet.loot import (ITEM_GRAB_RANGE, ITEM_GRAB_SPEED,
                           ITEM_GRAB_SPEED_MAX, ITEM_PULL_SPEED_X,
                           LOOT_LIFE, LOOT_MAX)
 from deskpet.scenes import bunny as bunny_scene
+from deskpet.combat import melee as melee_mod
 from deskpet.combat import minion as minion_mod
 from deskpet.scenes import fishing as fishing_scene
 from deskpet.scenes import grave as grave_scene
@@ -69,6 +70,10 @@ TAIL_ROOM = 0           # 底部留白
 # 桌面宠物只能把窗口临时撑开。身体位置不动，砍完就收回去。
 CHOP_PAD_X = 14
 CHOP_PAD_TOP = 10
+# 雀杖（38x38 原版物品图）useStyle=1 抬手挥杖时会甩到头顶上方：
+# 按立绘 56 帧高的同一把尺子，顶部要留 26 游戏像素才不被窗口裁掉。
+STAFF_PAD_X = 14
+STAFF_PAD_TOP = 26
 
 # 档位 = **世界缩放**：1.0 就是原版 100%（1 游戏像素 = 1 桌面像素，
 # 1920 宽的屏正好放 120 格，角色 56 桌面像素高）。
@@ -419,8 +424,13 @@ class DeskPet:
             elif self.inventory.add("finch_staff", 1) > 0:
                 self._finch_granted = True
             # 背包 50 格全满时不记位，下次腾出空位再补发
+        # 初始武器补齐并摆进快捷栏 1/2/3：铜短剑、木弓、雀杖
+        # （老档第一次升级时执行一次；之后玩家自己拖动换位不再重置）
+        self.inventory.ensure_starter_kit()
         self.minion = minion_mod.FinchMinion(self)
         self.minion.auto_finch_staff()
+        # 近战挥刺（原版铜短剑 ProjectileID 938 / AI_161）
+        self.melee = melee_mod.MeleeSystem(self)
         # 砍树：菜单点的一次性动作，不进 RULES（它不是敌人，是「他在干活」）
         self.chop = chop_scene.ChopTree(self)
         # 兔子：桌面上的原版小动物，不打架，纯溜达
@@ -520,14 +530,27 @@ class DeskPet:
         return self._inv_count("apple")
 
     def use_inventory_item(self, item_id: str) -> bool:
-        """使用背包物品（桌宠的「手持使用」入口）。
+        """使用背包物品（原版「手持物品按左键」语义的统一入口）。
 
-        目前可主动使用的是雀杖（ItemID 4281）：施加 Buff 216 并召出雀宝宝；
-        实际召唤逻辑在 combat.minion.FinchMinion（每次 36 tick 冷却）。
+        桌宠没有单独的「双击使用」：切快捷栏 1/2/3 再左键才是原版使用方式。
+        这里只保留给脚本 / 旧调用：按 item_id 在鼠标位置使用该武器。
         """
+        inv = getattr(self, "inventory", None)
+        if inv is None or inv.count_main(item_id) <= 0:
+            return False
+        try:
+            tx, ty = cursor_pos()
+        except Exception:
+            w, _ = self._win_size()
+            tx, ty = self.x + w + 40.0, self.y + 40.0
         if item_id == "finch_staff":
             mn = getattr(self, "minion", None)
-            return bool(mn.use_finch_staff() if mn is not None else False)
+            # 原版 SpawnMinionOnCursor：在光标处生成雀宝宝（36 tick 冷却）
+            return bool(mn.use_finch_staff(at=(tx, ty)) if mn is not None else False)
+        if item_id == "copper_shortsword":
+            melee = getattr(self, "melee", None)
+            return bool(melee.attack(tx, ty) if melee is not None else False)
+        # 其他物品（木弓等）不走这个旧入口
         return False
 
     @apples.setter
@@ -931,6 +954,10 @@ class DeskPet:
         self.set_mode("dead")
         self.knock_left = 0.0
         self.grave_dig.clear()
+        try:
+            self.melee.cancel()
+        except Exception:
+            pass
         try:
             if self.sprite_item is not None:
                 self.canvas.itemconfig(self.sprite_item, state="hidden")
@@ -1742,9 +1769,30 @@ class DeskPet:
         return [ch for ch in self.root.winfo_children()
                 if isinstance(ch, tk.Toplevel)]
 
+    def select_hotbar(self, index: int) -> bool:
+        """1..9/0 键切换快捷栏（原版 Main.hotbar：main[0..9]）。"""
+        inv = getattr(self, "inventory", None)
+        if inv is None:
+            return False
+        changed = inv.select_hotbar(index)
+        if changed:
+            # 攻击中切武器：旧武器的模式不再延续
+            self.attack_until = 0.0
+        return changed
+
     def _on_key(self, msg, vk):
         """接管钩子回调：只记标志位，判断和位移一律交给主循环。"""
         if not self.takeover:
+            return
+        # 1..9 / 0：原版快捷栏选格（0x30='0' .. 0x39='9'）
+        if 0x31 <= vk <= 0x39 or vk == 0x30:
+            if msg in (input_hook.WM_KEYDOWN, input_hook.WM_SYSKEYDOWN):
+                if vk not in self.keys:
+                    idx = 9 if vk == 0x30 else vk - 0x31
+                    self.select_hotbar(idx)
+                self.keys.add(vk)
+            else:
+                self.keys.discard(vk)
             return
         if vk not in (input_hook.VK_A, input_hook.VK_D, input_hook.VK_LEFT,
                       input_hook.VK_RIGHT, input_hook.VK_SPACE, input_hook.VK_S):
@@ -1763,13 +1811,43 @@ class DeskPet:
             self._click = (x, y)
 
     def _fire_at(self, tx, ty):
-        """朝鼠标射一箭：方向取「手部 → 鼠标」的初始朝向。"""
+        """按快捷栏当前选中的物品使用（原版左键使用手持物品）。
+
+        - 铜短剑：近战挥刺（Projectile 938 / useTime 13 tick）
+        - 木弓：朝鼠标射箭（useTime 30 tick）
+        - 雀杖：原版 SpawnMinionOnCursor —— 在鼠标处召出雀宝宝（useTime 36 tick）
+        - 空槽 / 非武器：不做事
+        """
         now = self.now()
-        if now < self.next_shot:          # 攻速限速：原版木弓 useTime 30 tick = 0.5 秒一箭
+        inv = getattr(self, "inventory", None)
+        item_id = inv.selected_item_id() if inv is not None else None
+        w = self._win_size()[0]
+        centered = self.x + w / 2
+        if item_id == "copper_shortsword":
+            melee = getattr(self, "melee", None)
+            if melee is None or not melee.can_use(now):
+                return
+            self.dir = 1 if tx > centered else -1
+            if not melee.attack(tx, ty, now=now):
+                return
+            self.attack_until = now + melee_mod.SHORTSWORD_USE_ANIMATION / 60.0
+            return
+        if item_id == "finch_staff":
+            mn = getattr(self, "minion", None)
+            if mn is None:
+                return
+            if not mn.use_finch_staff(now=now, at=(tx, ty)):
+                return
+            self.dir = 1 if tx > centered else -1
+            self.attack_until = now + minion_mod.FINCH_USE_TIME / 60.0
+            return
+        # 原版木弓射箭（保留桌宠原有逻辑）
+        if item_id != "wooden_bow":
+            return
+        if now < self.next_shot:          # 攻速限速：木弓 useTime 30 tick = 0.5 秒一箭
             return
         self.next_shot = now + og.BOW_USE
-        w = self._win_size()[0]
-        self.dir = 1 if tx > self.x + w / 2 else -1
+        self.dir = 1 if tx > centered else -1
         self.attack_until = now + og.BOW_USE
         hx, hy = self.hand_pos()
         self.scene.shoot_at(hx, hy, tx, ty)
@@ -2285,6 +2363,9 @@ class DeskPet:
                 self.minion.tick_buff()
                 if self.minion.active:
                     self.minion.step_tick()
+                # 铜短剑挥刺（原版 AI_161，extraUpdates=1 → 每 tick 内部跑 2 次 Update）
+                if self.melee.stab is not None:
+                    self.melee.step_tick()
             # 原版 buffTime 同为 60Hz 递减；老板键隐藏时模拟暂停，buff 也停
             self.buffs.tick(tick_steps)
 
@@ -2451,6 +2532,11 @@ class DeskPet:
         elif self.mode == "fish":
             self._set_pad(int(round(fishing_scene.FISH_PAD_X * self.k)),
                           int(round(fishing_scene.FISH_PAD_TOP * self.k)))
+        elif (self.mode == "attack" and getattr(self, "inventory", None) is not None
+              and self.inventory.selected_item_id() == "finch_staff"):
+            # 雀杖挥杖（原版 useStyle=1）需要头顶留白，铜短剑/木弓保持原尺寸
+            self._set_pad(int(round(STAFF_PAD_X * self.k)),
+                          int(round(STAFF_PAD_TOP * self.k)))
         else:
             self._set_pad(0, 0)
         self.sprite.draw(t)
@@ -2459,6 +2545,11 @@ class DeskPet:
             self.minion.draw()
         except Exception as exc:
             crash.log_error("雀宝宝绘制", exc)
+        # 铜短剑挥刺弹幕（同雀宝宝：优先舞台画布，否则主画布合成防打洞）
+        try:
+            self.melee.draw()
+        except Exception as exc:
+            crash.log_error("短剑绘制", exc)
 
         # ---- 天气：下雨时在窗口顶上飘几条雨丝 ----
         # 只有雨、没有全屏叠加窗：为了天气给桌面铺一层透明全屏窗，每秒要重绘
@@ -2467,8 +2558,10 @@ class DeskPet:
                 and self.mode in ("idle", "walk", "run") and random.random() < 0.12):
             fx.rain(self, 1)
 
-        if self.particles:
-            self._step_particles(dt)
+        # 不能只在有粒子时才推进 fx.step：表情气泡（emote_bubble_state）也由它
+        # 负责淡入→显示表情→两帧切换→到期清理。没有粒子时跳过会让气泡永远
+        # 停在起始的空白淡入帧，6 秒后也不会消失（表现为“选完表情渲染不正常”）。
+        self._step_particles(dt)
 
         # ---- 定期存档 ----
         if timebase.now() - self.last_save > 60:

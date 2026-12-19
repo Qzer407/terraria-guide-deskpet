@@ -62,6 +62,7 @@ CASES = [
     ("原版表情菜单与气泡", "test_emotes.py"),
     ("图鉴原版风格面板", "test_bestiary_ui.py"),
     ("雀杖与小兵", "test_minion.py"),
+    ("快捷栏/铜短剑/雀杖召唤/睡眠雀宝宝", "test_weapons.py"),
 ]
 
 

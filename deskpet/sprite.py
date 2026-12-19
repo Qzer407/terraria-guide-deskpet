@@ -225,6 +225,16 @@ class SpriteView:
             if eye_helper is not None:
                 eye_frame = int(eye_helper.eye_frame_to_show)
         key = key + ("眼皮%d" % eye_frame,)
+        # 攻击姿势跟随快捷栏当前武器：木弓举弓、铜短剑空手挥刺（剑本身是
+        # 原版弹幕 938）、雀杖挥杖。切换武器后不能复用另一把武器的烘焙帧。
+        attack_weapon = ""
+        if mode == "attack":
+            inv = getattr(pet, "inventory", None)
+            if inv is not None and hasattr(inv, "selected_item_id"):
+                attack_weapon = inv.selected_item_id() or ""
+            else:
+                attack_weapon = "wooden_bow"
+            key = key + ("武器%s" % attack_weapon,)
         if mode == "sleep":
             # 原版 PlayerEyeHelper.InBed：入睡 60 tick(1s) 半闭、120 tick(2s) 全闭。
             eye_helper = getattr(pet, "eye_helper", None)
@@ -251,7 +261,11 @@ class SpriteView:
                     mag = pose.pop("lean_away")
                     pose["lean"] = -mag if right else mag
                 if mode == "attack":
-                    pose["bow"] = True     # 抬手射箭时手上要有弓
+                    if attack_weapon in ("", "wooden_bow"):
+                        pose["bow"] = True     # 抬手射箭时手上要有弓
+                    elif attack_weapon == "finch_staff":
+                        pose["staff"] = True   # 原版雀杖 useStyle=1：手持挥杖
+                    # 铜短剑：原版 noUseGraphic=true，手上不画剑，剑是弹幕 938
                 elif mode == "chop":
                     pose["axe"] = True     # 砍树时手上要有铜斧
                 elif mode == "mine":

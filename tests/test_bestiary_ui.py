@@ -40,8 +40,9 @@ def main():
         check_true("老板键隐藏态打开图鉴保持 withdrawn",
                    pan.win.state() == "withdrawn" and bool(pan.win.winfo_exists()))
         check_true("窗口 800×610，主面板高 520",
-                   (pan.W, pan.H, pan.panel_h) == (800, 610, 520),
-                   "%s %s %s" % (pan.W, pan.H, pan.panel_h))
+                   (pan.W, pan.H, pan.panel_h)
+                   == (pan.sc(800), pan.sc(610), pan.sc(520)),
+                   "%s %s %s ui=%s" % (pan.W, pan.H, pan.panel_h, pan.ui))
         check_true("原版布局常量：详情页宽 230 / 格子 72 / 返回 285×50",
                    tb.INFO_W == 230 and tb.CELL == 72
                    and (tb.BACK_W, tb.BACK_H) == (285, 50)
@@ -66,11 +67,13 @@ def main():
                    cols == 7 and [k for k, _ in rects] == order0,
                    "cols=%d keys=%s" % (cols, [k for k, _ in rects]))
         x0, y0, x1, y1 = rects[0][1]
-        check_true("条目格 72×72", (x1 - x0, y1 - y0) == (72, 72))
+        check_true("条目格 72×72",
+                   (x1 - x0, y1 - y0) == (pan.sc(tb.CELL), pan.sc(tb.CELL)))
         check_true("5 个条目占满第一行前 5 格（原版网格排布）",
                    all(rect[1] == y0 for _, rect in rects)
                    and [rect[0] for _, rect in rects]
-                   == [9 + 72 * i for i in range(5)])
+                   == [pan.sc(tb.GRID_X) + i * pan.sc(tb.CELL) for i in range(5)],
+                   str([rect[0] for _, rect in rects]))
         check_true("打开时默认不选中条目", pan.selected is None)
 
         # 点击选中条目 / hover
@@ -135,7 +138,8 @@ def main():
         check_true("排序按钮打开下拉菜单", pan.sort_menu_open)
         s_panel, s_rows = pan._sort_menu_geom()
         check_true("排序下拉 126 宽、7 个可见项（隐藏 解锁/ID）",
-                   s_panel[2] - s_panel[0] == 126 and len(s_rows) == 7
+                   abs((s_panel[2] - s_panel[0]) - 126 * pan.ui) <= 1.5
+                   and len(s_rows) == 7
                    and [tb.SORT_STEPS[i][1] for i, _ in s_rows]
                    == ["怪物图鉴ID", "名称", "攻击", "防御", "钱币", "生命", "稀有度"],
                    str([tb.SORT_STEPS[i][1] for i, _ in s_rows]))
@@ -159,8 +163,8 @@ def main():
         check_true("筛选按钮打开筛选网格", pan.filter_menu_open)
         f_panel, f_btns = pan._filter_panel_geom()
         check_true("筛选面板 418 宽 / 8 个 32×32 按钮",
-                   f_panel[2] - f_panel[0] == 418 and len(f_btns) == 8
-                   and all(r[2] - r[0] == 32 and r[3] - r[1] == 32
+                   f_panel[2] - f_panel[0] == pan.sc(418) and len(f_btns) == 8
+                   and all(r[2] - r[0] == pan.sc(32) and r[3] - r[1] == pan.sc(32)
                            for _i, r in f_btns))
         avail = {tb.FILTERS[i]["id"]: pan._filter_available(tb.FILTERS[i])
                  for i in range(len(tb.FILTERS))}

@@ -61,7 +61,8 @@ def main():
         check_true("老板键隐藏态打开表情菜单保持 withdrawn",
                    pan.win.state() == "withdrawn" and bool(pan.win.winfo_exists()))
         check_true("窗口尺寸 590×760（原版宽 590 + 面板 700 + 返回 50）",
-                   (pan.W, pan.H) == (590, 760), "%dx%d" % (pan.W, pan.H))
+                   (pan.W, pan.H) == (pan.sc(te.WIN_W), pan.sc(te.WIN_H)),
+                   "%dx%d ui=%s" % (pan.W, pan.H, pan.ui))
         check_true("面板标题 7 组中文名 + 返回",
                    pan.win._emote_texts == ["通用", "石头、剪刀、布！", "物品",
                                             "自然与天气", "城镇",
@@ -70,10 +71,11 @@ def main():
         _h, hits = te.layout(pan.ui)
         check_true("151 个表情命中格全部布局（14 列，36px 步距）",
                    len(hits) == 151
-                   and hits[1][0] - hits[0][0] == te.CELL
-                   and hits[14][1] - hits[0][1] == te.CELL
+                   and hits[1][0] - hits[0][0] == pan.sc(te.CELL)
+                   and hits[14][1] - hits[0][1] == pan.sc(te.CELL)
                    and hits[1][1] == hits[0][1],
-                   "first=%s second=%s 15th=%s" % (hits[0], hits[1], hits[14]))
+                   "first=%s second=%s 15th=%s step=%s" % (
+                       hits[0], hits[1], hits[14], pan.sc(te.CELL)))
         check_true("内容高于列表，存在滚动范围",
                    pan.max_scroll > 100 and pan.scroll == 0.0,
                    "max_scroll=%.1f" % pan.max_scroll)
@@ -160,6 +162,29 @@ def main():
         fx.step(p, 0.016)
         check_true("到期后 fx.step 清理气泡并释放状态",
                    getattr(p, "emote_bubble_state", None) is None)
+
+        # 回归：没有任何粒子时，主循环也必须推进表情气泡（不能停在淡入空白帧）
+        # 老板键隐藏态主循环只等热键、不走 _tick，这里先恢复可见态再测
+        p.boss_api.set_hidden(False)
+        try:
+            p.particles.clear()
+        except Exception:
+            p.particles = []
+        fx.emote_bubble(p, 5)
+        st3 = getattr(p, "emote_bubble_state", None)
+        pump(p, 0.16)
+        check_true("无粒子时主循环仍推进气泡淡入/切帧",
+                   st3 is not None and not p.particles
+                   and st3.get("fade") is False
+                   and st3.get("frame_idx") in (0, 1)
+                   and st3.get("photo") in st3.get("photos", [])
+                   and st3.get("photo") is not st3.get("fade_photo"),
+                   "fade=%s idx=%s" % (st3.get("fade") if st3 else None,
+                                       st3.get("frame_idx") if st3 else None))
+        if st3 is not None:
+            st3["until"] = timebase.now() - 0.01
+            fx.step(p, 0.016)
+        p.boss_api.set_hidden(True)
 
         # 再次打开通过 API 点击返回按钮关闭
         pan2 = te.show_emotes(p)

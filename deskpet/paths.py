@@ -97,6 +97,12 @@ WOODEN_BOW = os.path.join(ITEMS, "weapons", "wooden_bow", "wooden_bow.png")
 WOODEN_ARROW = os.path.join(ITEMS, "weapons", "wooden_arrow", "wooden_arrow.png")
 # 雀杖：原版 ItemID 4281 / Item_4281.png（sullerandras/terraria-hd-textures）
 FINCH_STAFF = os.path.join(ITEMS, "weapons", "finch_staff", "finch_staff.png")
+# 铜短剑：原版 ItemID 3507 / Item_3507.png（32x32，图标与弹幕同像素）
+COPPER_SHORTSWORD = os.path.join(ITEMS, "weapons", "copper_shortsword",
+                                 "copper_shortsword.png")
+# 铜短剑的挥刺弹幕：原版 ProjectileID 938 / Projectile_938.png（32x32）
+COPPER_SHORTSWORD_STAB = os.path.join(ITEMS, "weapons", "copper_shortsword",
+                                      "copper_shortsword_stab.png")
 # 雀宝宝弹幕：原版 ProjectileID 759 / Projectile_759.png（30x120，5 帧 30x24）
 FINCH_MINION = os.path.join(ASSETS, "minions", "finch", "projectile_759.png")
 

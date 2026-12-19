@@ -301,6 +301,18 @@ class BestiaryPanel:
         self.mouse = (0, 0)
         self.closed = False
         self._base_photo = None
+        self._bg_layer = None
+        self._bg_layer_key = None
+        self._compose_layers = {}
+        self._img_item = None
+        self._layer_items = {}
+        self._layer_keys = {}
+        self._layer_photos = {}
+        self._back_text_items = []
+        self._tip_items = []
+        self._tip_shown = False
+        self._tip_text = None
+        self._tip_pos = (0, 0)
         self._measure = ImageDraw.Draw(Image.new("RGBA", (1, 1), (0, 0, 0, 0)))
         self._visible = self._compute_visible()
 
@@ -720,8 +732,11 @@ class BestiaryPanel:
         self.hover_filter_btn = hfbtn
         new_tip = self._compute_tooltip(mx, my)
         self._tooltip = new_tip
-        if changed or new_tip != old_tip:
+        if changed:
             self.redraw()
+        elif new_tip != old_tip:
+            # 只在详情页 tooltip 文本变化时改提示文字，不重建整张面板图
+            self._sync_tooltip()
 
     def _on_leave(self, _e):
         if (self.hover_key is not None or self.hover_back or self.hover_forward
@@ -1337,9 +1352,10 @@ class BestiaryPanel:
             y += h + S(4)
         return content, total_h, meta
 
-    def _draw_info(self, img, d):
+    def _draw_info(self, img, d, ox: int = 0, oy: int = 0):
         S = self.sc
-        x, y = S(INFO_X), S(INFO_Y)
+        ax, ay = S(INFO_X), S(INFO_Y)
+        x, y = ax - ox, ay - oy
         w, h = S(INFO_W), S(GRID_H)
         box = self._panel_box(w, h, INFO_BG, INFO_BORDER)
         img.alpha_composite(box, (x, y))
@@ -1347,7 +1363,7 @@ class BestiaryPanel:
         if key not in KEYS:
             self._info_total_h = 0
             self._info_meta = []
-            self._info_view = (x + S(4), y + S(2), S(206), h - S(4), 0)
+            self._info_view = (ax + S(4), ay + S(2), S(206), h - S(4), 0)
             return
 
         cache_key = (key, self._state(key), self.book.count(key), round(self.ui, 4))
@@ -1369,12 +1385,14 @@ class BestiaryPanel:
         if bottom > top:
             piece = content.crop((0, top, content_w, bottom))
             img.alpha_composite(piece, (view_x, view_y))
-        self._info_view = (view_x, view_y, view_w, view_h, self.info_scroll)
+        # _info_view / 命中检测仍用绝对坐标
+        self._info_view = (ax + S(4), ay + S(2), view_w, view_h,
+                           self.info_scroll)
 
         # scrollbar（Scrollbar / ScrollbarInner 原版贴图）
         if max_scroll > 0:
-            sb_x = S(INFO_X + INFO_W - 20)
-            sb_y = S(INFO_Y)
+            sb_x = S(INFO_X + INFO_W - 20) - ox
+            sb_y = ay - oy
             track = self._t("scrollbar.png").resize((S(20), view_h), Image.NEAREST)
             img.alpha_composite(track, (sb_x, sb_y))
             thumb_h = max(S(24), int(round(view_h * view_h / max(1, self._info_total_h))))
@@ -1391,8 +1409,10 @@ class BestiaryPanel:
         by0 = by1 - S(15)
         return (S(INNER_PAD), by0, self.W - S(INNER_PAD), by1)
 
-    def _draw_progress(self, img, d):
+    def _draw_progress(self, img, d, oy: int = 0):
         bx0, by0, bx1, by1 = self._progress_rect()
+        by0 -= oy
+        by1 -= oy
         total = max(1, len(KEYS))
         disc = sum(1 for k in KEYS if self._state(k) > 0)
         frac = float(disc) / total
@@ -1404,29 +1424,33 @@ class BestiaryPanel:
                          bx0 + self.sc(1) + fw, by1 - self.sc(1)),
                         fill=BAR_FILL + (255,))
 
-    def _draw_back(self, img, d):
+    def _draw_back(self, img, d, oy: int = 0):
         S = self.sc
         bimg = theme.button_bg(S(BACK_W), S(BACK_H), self.hover_back, self.ui)
-        img.alpha_composite(bimg, (S(BACK_X), S(BACK_Y)))
+        img.alpha_composite(bimg, (S(BACK_X), S(BACK_Y) - oy))
 
-    def _draw_dim_and_menu(self, img, d):
+    def _draw_dim_and_menu(self, img, d, ox: int = 0, oy: int = 0):
         S = self.sc
         if not (self.sort_menu_open or self.filter_menu_open):
             return
-        gx0, gy0 = S(GRID_X), S(GRID_Y)
-        gx1, gy1 = S(GRID_X + GRID_W), S(GRID_Y + GRID_H)
+        gx0, gy0 = S(GRID_X) - ox, S(GRID_Y) - oy
+        gx1, gy1 = S(GRID_X + GRID_W) - ox, S(GRID_Y + GRID_H) - oy
         overlay = Image.new("RGBA", (gx1 - gx0, gy1 - gy0), DIM_COLOR)
         img.alpha_composite(overlay, (gx0, gy0))
+
+        def local(r):
+            return (r[0] - ox, r[1] - oy, r[2] - ox, r[3] - oy)
+
         if self.sort_menu_open:
             panel, rows = self._sort_menu_geom()
-            px0, py0, px1, py1 = panel
+            px0, py0, px1, py1 = local(panel)
             pimg = theme.make_panel(px1 - px0, py1 - py0, bg_rgb=(73, 94, 171),
                                     bg_alpha=230, border=True,
                                     border_rgb=INFO_BORDER, s=self.ui)
             img.alpha_composite(pimg, (px0, py0))
             f13 = _font(S(13))
             for step_idx, rect in rows:
-                rx0, ry0, rx1, ry1 = rect
+                rx0, ry0, rx1, ry1 = local(rect)
                 is_sel = (step_idx == self.prioritized)
                 is_hov = (self.hover_sort_row == step_idx)
                 if is_sel:
@@ -1440,13 +1464,13 @@ class BestiaryPanel:
                            SORT_STEPS[step_idx][1], f13, anchor="mm")
         if self.filter_menu_open:
             panel, btns = self._filter_panel_geom()
-            px0, py0, px1, py1 = panel
+            px0, py0, px1, py1 = local(panel)
             pimg = theme.make_panel(px1 - px0, py1 - py0, bg_rgb=(73, 94, 171),
                                     bg_alpha=230, border=True,
                                     border_rgb=INFO_BORDER, s=self.ui)
             img.alpha_composite(pimg, (px0, py0))
             for i, rect in btns:
-                bx0, by0, bx1, by1 = rect
+                bx0, by0, bx1, by1 = local(rect)
                 fdef = FILTERS[i]
                 avail = self._filter_available(fdef)
                 active = fdef["id"] in self.active_filters
@@ -1501,8 +1525,37 @@ class BestiaryPanel:
         return None
 
     # ---------------- redraw ---------------- #
-    def _compose_image(self):
-        """把整块面板画到一张 RGBA 图上（测试/预览可直接保存）。"""
+    def _get_bg_layer(self):
+        key = (round(float(self.ui), 4), self.W, self.H, self.panel_h)
+        if self._bg_layer_key == key and self._bg_layer is not None:
+            return self._bg_layer
+        S = self.sc
+        panel = theme.make_panel(self.W, self.panel_h,
+                                 bg_rgb=(33, 43, 79), bg_alpha=204,
+                                 border=True, border_rgb=theme.BORDER_RGB,
+                                 s=self.ui)
+        img = Image.new("RGBA", (self.W, self.H), (0, 0, 0, 0))
+        img.alpha_composite(panel, (0, 0))
+        self._bg_layer_key = key
+        self._bg_layer = img
+        return img
+
+    def _cached_compose_layer(self, key, builder):
+        got = self._compose_layers.get(key)
+        if got is not None:
+            return got
+        img = builder()
+        if len(self._compose_layers) >= 40:
+            self._compose_layers.clear()
+        self._compose_layers[key] = img
+        return img
+
+    def _prepare_layers(self):
+        """计算可见项/分页并返回 (bg, layers)。
+
+        layers 每项是 (name, key, PIL 图层, (x, y))。图层按状态各自缓存：
+        悬停单个条目只重建网格小图层；顶栏/详情/底部都不动。
+        """
         S = self.sc
         self._visible = self._compute_visible()
         if self.selected is not None and self.selected not in KEYS:
@@ -1510,50 +1563,200 @@ class BestiaryPanel:
         cap = self._page_capacity()
         max_page = max(0, (len(self._visible) - 1) // max(1, cap))
         self.page_index = max(0, min(max_page, self.page_index))
+        book_sig = tuple((k, self._state(k), self.book.count(k)) for k in KEYS)
+        ui_sig = round(float(self.ui), 4)
+        layers = []
 
-        img = Image.new("RGBA", (self.W, self.H), (0, 0, 0, 0))
-        panel = theme.make_panel(self.W, self.panel_h,
-                                 bg_rgb=(33, 43, 79), bg_alpha=204,
-                                 border=True, border_rgb=theme.BORDER_RGB, s=self.ui)
-        img.alpha_composite(panel, (0, 0))
-        d = ImageDraw.Draw(img)
+        # ---- 顶栏小图层（y: 0..GRID_Y） ----
+        top_h = max(1, S(GRID_Y))
+        top_key = (
+            "top", ui_sig, top_h,
+            len(self._visible), self.page_index, cap,
+            self.prioritized, len(self.active_filters),
+            self.search, self.search_focus, self._entry_visible,
+            self.hover_back, self.hover_forward, self.hover_sort,
+            self.hover_filter, self.hover_search, self.hover_cancel,
+        )
 
-        self._draw_top_bar(img, d)
-        for key, rect in self._entry_rects():
-            self._draw_entry(img, d, key, rect, False if (
-                self.sort_menu_open or self.filter_menu_open) else key == self.hover_key)
-        self._draw_info(img, d)
-        self._draw_progress(img, d)
-        self._draw_dim_and_menu(img, d)
-        self._draw_back(img, d)
+        def build_top():
+            layer = Image.new("RGBA", (self.W, top_h), (0, 0, 0, 0))
+            self._draw_top_bar(layer, ImageDraw.Draw(layer))
+            return layer
+
+        layers.append(("top", top_key,
+                       self._cached_compose_layer(top_key, build_top), (0, 0)))
+
+        # ---- 网格 + 遮罩/下拉菜单小图层 ----
+        gx, gy = S(GRID_X), S(GRID_Y)
+        gw = max(1, S(GRID_X + GRID_W) - gx)
+        gh = max(1, S(GRID_Y + GRID_H) - gy)
+        menu_open = self.sort_menu_open or self.filter_menu_open
+        grid_key = (
+            "grid", ui_sig, gx, gy, gw, gh,
+            tuple(self._visible), self.page_index,
+            self.hover_key, self.prioritized,
+            tuple(sorted(self.active_filters)),
+            self.sort_menu_open, self.filter_menu_open,
+            self.hover_sort_row, self.hover_filter_btn,
+            book_sig,
+        )
+
+        def build_grid():
+            layer = Image.new("RGBA", (gw, gh), (0, 0, 0, 0))
+            gd = ImageDraw.Draw(layer)
+            for key, rect in self._entry_rects():
+                lr = (rect[0] - gx, rect[1] - gy,
+                      rect[2] - gx, rect[3] - gy)
+                self._draw_entry(layer, gd, key, lr, False if menu_open else key == self.hover_key)
+            self._draw_dim_and_menu(layer, gd, ox=gx, oy=gy)
+            return layer
+
+        layers.append(("grid", grid_key,
+                       self._cached_compose_layer(grid_key, build_grid), (gx, gy)))
+
+        # ---- 详情页小图层 ----
+        ax, ay = S(INFO_X), S(INFO_Y)
+        iw, ih = max(1, S(INFO_W)), max(1, S(GRID_H))
+        info_key = ("info", ui_sig, self.selected, int(self.info_scroll),
+                    ax, ay, iw, ih, book_sig)
+
+        def build_info():
+            layer = Image.new("RGBA", (iw, ih), (0, 0, 0, 0))
+            self._draw_info(layer, ImageDraw.Draw(layer), ox=ax, oy=ay)
+            return layer
+
+        layers.append(("info", info_key,
+                       self._cached_compose_layer(info_key, build_info), (ax, ay)))
+
+        # ---- 底部进度条 + 返回按钮小图层 ----
+        by = S(PANEL_H - INNER_PAD - 20)
+        bh = max(1, self.H - by)
+        bottom_key = ("bottom", ui_sig, by, bh, bool(self.hover_back), book_sig)
+
+        def build_bottom():
+            layer = Image.new("RGBA", (self.W, bh), (0, 0, 0, 0))
+            bd = ImageDraw.Draw(layer)
+            self._draw_progress(layer, bd, oy=by)
+            self._draw_back(layer, bd, oy=by)
+            return layer
+
+        layers.append(("bottom", bottom_key,
+                       self._cached_compose_layer(bottom_key, build_bottom),
+                       (0, by)))
+        return self._get_bg_layer(), layers
+
+    def _compose_image(self):
+        """把整块面板画到一张 RGBA 图上（测试/预览可直接保存）。"""
+        bg, layers = self._prepare_layers()
+        img = bg.copy()
+        for _name, _key, layer, pos in layers:
+            img.alpha_composite(layer, pos)
         return img
+
+    # ---------------- canvas 持久图元 ---------------- #
+    _OUTLINE_OFFS = ((-1, 0), (1, 0), (0, -1), (0, 1),
+                     (-1, -1), (1, -1), (-1, 1), (1, 1))
+
+    def _create_outline(self, x, y, text, font, fill="#ffffff",
+                        anchor="center", thickness=1, tag=None, visible=True):
+        c = self.canvas
+        t = max(1, int(thickness))
+        tags = (tag,) if tag else ()
+        items = []
+        for dx, dy in self._OUTLINE_OFFS:
+            items.append(c.create_text(x + dx * t, y + dy * t, text=text,
+                                       font=font, fill="#000000", anchor=anchor,
+                                       tags=tags))
+        items.append(c.create_text(x, y, text=text, font=font, fill=fill,
+                                   anchor=anchor, tags=tags))
+        if not visible:
+            if tag:
+                c.itemconfigure(tag, state="hidden")
+            else:
+                for i in items:
+                    c.itemconfigure(i, state="hidden")
+        return items
+
+    def _ensure_canvas_items(self):
+        if self._img_item is not None:
+            return
+        from PIL import ImageTk
+        S = self.sc
+        c = self.canvas
+        self._bg_rgb = theme.flatten_rgb(self._get_bg_layer())
+        self._bg_photo = ImageTk.PhotoImage(self._bg_rgb, master=self.win)
+        self._img_item = c.create_image(0, 0, anchor="nw",
+                                        image=self._bg_photo)
+        # 各小图层独立成 canvas image，只更新变化的那一层
+        for name in ("top", "grid", "info", "bottom"):
+            item = c.create_image(0, 0, anchor="nw", state="hidden")
+            self._layer_items[name] = item
+            self._layer_keys[name] = None
+        bfont = tkfont.Font(root=self.win, family=theme.FONT_FAMILY,
+                            size=-S(18), weight="normal")
+        tf = tkfont.Font(root=self.win, family=theme.FONT_FAMILY,
+                         size=-S(15), weight="normal")
+        self._back_text_items = self._create_outline(
+            self.W // 2, S(BACK_Y + BACK_H // 2), "返回", bfont,
+            fill="#ffffff", anchor="center", thickness=max(1, S(1)))
+        self._tip_items = self._create_outline(
+            0, 0, "", tf, fill="#ffffff", anchor="w",
+            thickness=max(1, S(1)), tag="bestiary_tip", visible=False)
+        self._tip_shown = False
+        self._tip_text = None
+        self._tip_pos = (0, 0)
+
+    def _sync_tooltip(self):
+        if self._img_item is None:
+            return
+        c = self.canvas
+        if not self._tooltip:
+            if self._tip_shown:
+                c.itemconfigure("bestiary_tip", state="hidden")
+                self._tip_shown = False
+                self._tip_text = None
+            return
+        S = self.sc
+        if self._tooltip != self._tip_text:
+            c.itemconfigure("bestiary_tip", text=self._tooltip)
+            self._tip_text = self._tooltip
+        if not self._tip_shown:
+            c.itemconfigure("bestiary_tip", state="normal")
+            self._tip_shown = True
+        x = self.mouse[0] + S(12)
+        y = self.mouse[1] + S(14)
+        dx, dy = x - self._tip_pos[0], y - self._tip_pos[1]
+        if dx or dy:
+            c.move("bestiary_tip", dx, dy)
+            self._tip_pos = (x, y)
 
     def redraw(self):
         if self.closed:
             return
-        S = self.sc
-        img = self._compose_image()
-
-        self._base_photo = theme.photo(self.win, img)
+        from PIL import ImageTk
+        bg, layers = self._prepare_layers()
+        self._ensure_canvas_items()
         c = self.canvas
-        try:
-            c.delete("all")
-            c.create_image(0, 0, anchor="nw", image=self._base_photo)
-            bfont = tkfont.Font(root=self.win, family=theme.FONT_FAMILY,
-                                size=-S(18), weight="normal")
-            theme.canvas_text(c, self.W // 2, S(BACK_Y + BACK_H // 2),
-                              "返回", bfont, fill="#ffffff", anchor="center",
-                              thickness=max(1, S(1)))
-            self._tooltip = self._compute_tooltip(self.mouse[0], self.mouse[1])
-            if self._tooltip:
-                mx, my = self.mouse
-                tf = tkfont.Font(root=self.win, family=theme.FONT_FAMILY,
-                                 size=-S(15), weight="normal")
-                theme.canvas_text(c, mx + S(12), my + S(14), self._tooltip, tf,
-                                  fill="#ffffff", anchor="w",
-                                  thickness=max(1, S(1)))
-        except Exception:
-            pass
+        for name, key, layer, pos in layers:
+            if self._layer_keys.get(name) == key:
+                continue
+            cached = self._layer_photos.get(name)
+            if cached is not None and cached[0] == key:
+                ph = cached[1]
+            else:
+                x, y = pos
+                w, h = layer.size
+                base_rgb = self._bg_rgb.crop((x, y, x + w, y + h))
+                rgb = theme.over_rgb(base_rgb, layer)
+                ph = ImageTk.PhotoImage(rgb, master=self.win)
+                self._layer_photos[name] = (key, ph)
+            self._layer_keys[name] = key
+            item = self._layer_items[name]
+            c.coords(item, pos[0], pos[1])
+            c.itemconfigure(item, image=ph, state="normal")
+        self._base_photo = self._bg_photo
+        self._tooltip = self._compute_tooltip(self.mouse[0], self.mouse[1])
+        self._sync_tooltip()
 
 
 def show_bestiary(pet):

@@ -34,6 +34,11 @@ GROUP_TRASH = "trash"
 COMMON_MAX_STACK = 9999
 # 原版钱币堆叠上限（Item.cs 钱币 SetDefaults: maxStack = 100）
 COIN_MAX_STACK = 100
+# 原版快捷栏 10 格（Main.hotbar = inventory[0..9] 的前 10 格）
+HOTBAR_SIZE = 10
+# 初始武器：先按顺序摆在快捷栏 1/2/3 格，之后玩家自己拖动换位不再重置
+STARTER_HOTBAR = ("copper_shortsword", "wooden_bow", "finch_staff")
+HOTBAR_LAYOUT_VERSION = 2
 
 # 原版槽位 50..53 从上到下是铂金/金/银/铜（ItemSorting.SortCoins: 铂金先填 50）。
 COIN_IDS = ("platinum_coin", "gold_coin", "silver_coin", "copper_coin")
@@ -89,6 +94,14 @@ ITEMS: dict[str, ItemDef] = {
     # 原版 ItemID 4281 / Lang ItemName.BabyBirdStaff 简中「雀杖」
     "finch_staff": ItemDef("finch_staff", "雀杖", paths.FINCH_STAFF,
                            max_stack=1, category="weapon"),
+    # 原版 ItemID 3507 铜短剑 / 简体中文 Lang ItemName.CopperShortsword「铜短剑」。
+    # 游戏内官方简中名是「铜短剑」，用户口头说的“短铜剑”即这把。
+    "copper_shortsword": ItemDef("copper_shortsword", "铜短剑",
+                                 paths.COPPER_SHORTSWORD, max_stack=1,
+                                 category="weapon"),
+    # 原版 ItemID 3480 Wooden Bow（width=14, height=32, maxStack=1）
+    "wooden_bow": ItemDef("wooden_bow", "木弓", paths.WOODEN_BOW,
+                          max_stack=1, category="weapon"),
     "copper_coin": ItemDef("copper_coin", "铜币", paths.COPPER_COIN,
                            max_stack=COIN_MAX_STACK, group=GROUP_COIN,
                            category="coin"),
@@ -162,6 +175,12 @@ class Inventory:
         self.ammo: list[dict | None] = _parse_slots(
             ammo, AMMO_SIZE, allowed=set(AMMO_IDS))
         self.trash: dict | None = self._clean_trash(trash)
+        # 当前选中的快捷栏格（0..9，对应 main[0..9]）；1/2/3 键切换
+        self.selected: int = 0
+        # 初始武器已经摆进快捷栏的版本；2 起不再重复调整玩家自己摆好的位置
+        self.layout_version: int = 0
+        # 鼠标上「拿着」的那一堆物品（原版 Main.mouseItem）；只在背包打开期间存在
+        self.held: dict | None = None
         self._listeners = []
 
     # ---------------- 清洗 / 存档 ---------------- #
@@ -215,8 +234,14 @@ class Inventory:
                         if isinstance(e, dict):
                             remapped[3 - old_i] = e
                     coin_raw = remapped
-            return cls(raw.get("main"), coin_raw, raw.get("ammo"),
+            inv = cls(raw.get("main"), coin_raw, raw.get("ammo"),
                        raw.get("trash"))
+            inv.selected = cls._clamp_selected(raw.get("selected", 0))
+            try:
+                inv.layout_version = int(raw.get("layout_version", 0) or 0)
+            except (TypeError, ValueError, OverflowError):
+                inv.layout_version = 0
+            return inv
         inv = cls()
         legacy = legacy or {}
         for item_id, key in (("apple", "apples"), ("bass", "fish"),
@@ -242,6 +267,8 @@ class Inventory:
             "coin_layout": COIN_LAYOUT_VERSION,
             "ammo": [dict(s) if s else None for s in self.ammo],
             "trash": dict(self.trash) if self.trash else None,
+            "selected": int(self.selected),
+            "layout_version": int(self.layout_version),
         }
 
     # ---------------- 监听（UI 自动刷新） ---------------- #
@@ -474,6 +501,166 @@ class Inventory:
         """把旧计数门面（pet.coins/apples/...）和背包保持同一份数据。"""
         # 旧字段都是 property 转发到本背包，这里无需复制；保留方法给门面调用。
         return True
+
+    # ---------------- 快捷栏（原版 Main.hotbar = main[0..9]） ---------------- #
+    @staticmethod
+    def _clamp_selected(value) -> int:
+        try:
+            idx = int(value)
+        except (TypeError, ValueError, OverflowError):
+            return 0
+        return max(0, min(HOTBAR_SIZE - 1, idx))
+
+    def select_hotbar(self, index) -> bool:
+        """切换当前快捷栏格（1..0 键 → main[0..9]）。变了才通知监听者。"""
+        idx = self._clamp_selected(index)
+        if idx == self.selected:
+            return False
+        self.selected = idx
+        self._changed()
+        return True
+
+    def selected_slot(self):
+        return self.main[self.selected] if 0 <= self.selected < HOTBAR_SIZE else None
+
+    def selected_item_id(self) -> str | None:
+        slot = self.selected_slot()
+        return slot.get("id") if slot else None
+
+    def ensure_starter_kit(self) -> bool:
+        """老档补发初始武器并把「铜短剑 / 木弓 / 雀杖」摆到快捷栏 1/2/3。
+
+        只在 layout_version 低于当前版本时做一次；之后玩家怎么拖都由玩家决定。
+        """
+        if self.layout_version >= HOTBAR_LAYOUT_VERSION:
+            return False
+        changed = False
+        missing = False
+        for item_id in STARTER_HOTBAR:
+            if item_id in ITEMS and self.count_main(item_id) <= 0:
+                if self.add(item_id, 1) > 0:
+                    changed = True
+                else:
+                    missing = True
+        for target, item_id in enumerate(STARTER_HOTBAR):
+            if target >= MAIN_SIZE or item_id not in ITEMS:
+                continue
+            cur = self.main[target]
+            if cur and cur.get("id") == item_id:
+                continue
+            idx = None
+            for i in range(target + 1, MAIN_SIZE):
+                s = self.main[i]
+                if s and s.get("id") == item_id:
+                    idx = i
+                    break
+            if idx is None:
+                continue
+            self.main[target], self.main[idx] = self.main[idx], self.main[target]
+            changed = True
+        self.layout_version = HOTBAR_LAYOUT_VERSION
+        if missing:
+            # 背包满到发不下初始武器：不记版本，清出空间后下次启动还会补
+            self.layout_version = 0
+            changed = True
+        if changed:
+            self._changed()
+        return changed
+
+    # ---------------- 鼠标拿起 / 放下（原版 ItemSlot 左/右键） ---------------- #
+    def left_click(self, ref):
+        """原版 ItemSlot.LeftClick（背包 / 钱币 / 弹药 / 垃圾桶通用）。
+
+        空手：整堆拿起到鼠标；手持时点空格/同类：放下或合并到上限；
+        点不同物品：交换（槽位拒绝该物品时不动）。返回 `(ok, notice)`。
+        """
+        if ref is None:
+            return False, ""
+        slot = self.get_slot(ref)
+        held = self.held
+        if held is None:
+            if slot is None:
+                return False, ""
+            self.held = {"id": slot["id"], "count": int(slot["count"])}
+            self._write_raw(ref, None)
+            self._changed()
+            return True, ""
+        # 手里拿着东西
+        if ref[0] == GROUP_TRASH:
+            old = self.trash
+            self.trash = {"id": held["id"], "count": int(held["count"])}
+            self.held = ({"id": old["id"], "count": int(old["count"])}
+                         if old else None)
+            self._changed()
+            return True, ""
+        if not self._slot_accepts(ref, held):
+            return False, "这个槽位不能放该物品"
+        if slot is None:
+            self._write_raw(ref, {"id": held["id"], "count": int(held["count"])})
+            self.held = None
+            self._changed()
+            return True, ""
+        if slot.get("id") == held.get("id"):
+            cap = min(ITEMS[slot["id"]].max_stack, ITEMS[held["id"]].max_stack)
+            total = int(slot["count"]) + int(held["count"])
+            take = min(cap, total)
+            rem = total - take
+            slot["count"] = take
+            self.held = ({"id": held["id"], "count": rem} if rem > 0 else None)
+            self._changed()
+            return True, ""
+        # 不同物品：交换（旧槽物品到鼠标上）
+        self._write_raw(ref, {"id": held["id"], "count": int(held["count"])})
+        self.held = {"id": slot["id"], "count": int(slot["count"])}
+        self._changed()
+        return True, ""
+
+    def right_click(self, ref):
+        """原版 ItemSlot.RightClick：从槽位拿 1 个到鼠标（右键按住会连续拿）。
+
+        空手点一堆 → 拿 1 个；手里已有同类且未满 → 再拿 1 个叠上去；
+        垃圾桶（context 6）右键无效；手里是别的物品也不能放一个（原版右键不负责放）。
+        """
+        if ref is None or ref[0] == GROUP_TRASH:
+            return False, ""
+        slot = self.get_slot(ref)
+        if slot is None:
+            return False, ""
+        held = self.held
+        if held is not None and held.get("id") != slot.get("id"):
+            return False, ""
+        cap = ITEMS[slot["id"]].max_stack
+        if held is not None and int(held.get("count", 0)) >= cap:
+            return False, ""
+        if int(slot.get("count", 0)) <= 0:
+            return False, ""
+        if held is None:
+            self.held = {"id": slot["id"], "count": 1}
+        else:
+            self.held = {"id": slot["id"], "count": int(held["count"]) + 1}
+        slot["count"] = int(slot["count"]) - 1
+        if slot["count"] <= 0:
+            self._write_raw(ref, None)
+        self._changed()
+        return True, ""
+
+    def return_held(self) -> int:
+        """关闭背包时把鼠标上的物品放回背包，返回没能放下的数量。"""
+        held = self.held
+        if not held:
+            self.held = None
+            return 0
+        n = int(held.get("count", 0))
+        item_id = held.get("id")
+        self.held = None
+        added = self.add(item_id, n) if item_id in ITEMS and n > 0 else 0
+        if added < n:
+            # 背包实在塞不下：原版会掉在脚边，这里至少不丢，放回鼠标状态由调用方处理
+            self.held = {"id": item_id, "count": n - added}
+            self._changed()
+            return n - added
+        self._changed()
+        return 0
 
     # ---------------- 交换 / 垃圾桶 ---------------- #
     def swap(self, ref_a, ref_b):

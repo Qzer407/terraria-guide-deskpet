@@ -365,6 +365,15 @@ def _point_in(rect, x, y) -> bool:
     return rx <= x < rx + rw and ry <= y < ry + rh
 
 
+def _flatten_rgb(img: Image.Image, bg=(1, 2, 3)) -> Image.Image:
+    """RGBA 按窗口透明键色压平成 RGB（大图 RGBA→PhotoImage 在 Windows 慢 30~40 倍）。"""
+    if img.mode == "RGB":
+        return img
+    base = Image.new("RGBA", img.size, (bg[0], bg[1], bg[2], 255))
+    base.alpha_composite(img)
+    return base.convert("RGB")
+
+
 def _profile_visual_tag(ch: character.Character):
     return (int(ch.hair), int(ch.skin_variant), bool(ch.male),
             tuple(tuple(ch.colors[k]) for k in character.COLOR_KEYS))
@@ -397,6 +406,16 @@ class CharacterSelectPanel:
         self._photos: dict = {}
         self._photo = None
         self._canvas_item = None
+        # 分层快速绘制状态（悬停行走动画只换一行小图，不再整窗 PIL + PhotoImage）
+        self._layer_cache: dict = {}       # key -> PhotoImage（上限清理）
+        self._fast_active: dict = {}       # slot -> PhotoImage（保持 Tk 图存活）
+        self._fast_items: dict = {}        # slot -> canvas item id
+        self._fast_item_state: dict = {}   # slot -> (photo, x, y)
+        self._fast_row_items: dict = {}    # pid -> canvas item id
+        self._fast_row_state: dict = {}    # pid -> (photo, x, y)
+        self._row_layer_cache: dict = {}   # (pid, 状态签名) -> RGBA 行图
+        self._fast_bg_rgb = None
+        self._fast_mode = False
         self._anim_job = None
         self._blink_job = None
         self._cursor_on = True
@@ -460,10 +479,11 @@ class CharacterSelectPanel:
         return max(1, int(round(float(v) * self.scale)))
 
     def _photo_for(self, pil_img: Image.Image):
-        im = pil_img
+        # 整窗大图先压平成 RGB 再转 PhotoImage（RGBA 在 Windows 上慢 30~40 倍）
+        im = _flatten_rgb(pil_img)
         if abs(self.scale - 1.0) > 1e-6:
-            im = pil_img.resize((self.S(pil_img.width), self.S(pil_img.height)),
-                                Image.NEAREST)
+            im = im.resize((self.S(im.width), self.S(im.height)),
+                           Image.NEAREST)
         return ImageTk.PhotoImage(im, master=self.canvas)
 
     # ---------------- 数据 / 排序 ----------------
@@ -1059,6 +1079,38 @@ class CharacterSelectPanel:
         piece.alpha_composite(right, (w - 8, 0))
         _composite_clipped(img, piece, int(x), int(y))
 
+    def _row_layer_key(self, prof: dict, list_w: int):
+        ch = prof["character"]
+        pid = str(prof["id"])
+        part = self.hover_part if (self.hover_pid == pid and
+                                   self.modal is None) else None
+        hovered = part in ("row", "play", "favorite", "rename", "delete")
+        if hovered:
+            anim = hover_anim_row()
+            part_key = part if part in ("play", "favorite", "rename",
+                                        "delete") else "row"
+        else:
+            anim, part_key = 0, None
+        return (pid, int(list_w), _profile_visual_tag(ch),
+                str(ch.name or ""), bool(prof.get("favorite")),
+                format_playtime(prof.get("play_seconds", 0.0)),
+                part_key, int(anim))
+
+    def _row_layer(self, prof: dict, list_w: int,
+                   key=None) -> Image.Image:
+        """渲染/复用单行 RGBA 逻辑图（悬停帧、文本、按钮都缓存在内）。"""
+        if key is None:
+            key = self._row_layer_key(prof, list_w)
+        got = self._row_layer_cache.get(key)
+        if got is not None:
+            return got
+        row = Image.new("RGBA", (list_w, ROW_H), (0, 0, 0, 0))
+        self._draw_row(row, prof, 0, list_w)
+        if len(self._row_layer_cache) > 300:
+            self._row_layer_cache.clear()
+        self._row_layer_cache[key] = row
+        return row
+
     def _draw_row(self, layer: Image.Image, prof: dict, top: int,
                   list_w: int):
         ch = prof["character"]
@@ -1165,7 +1217,8 @@ class CharacterSelectPanel:
 
         _composite_clipped(layer, row, 0, int(top))
 
-    def _draw_scrollbar(self, img: Image.Image, count: int):
+    def _draw_scrollbar(self, img: Image.Image, count: int, ox: int = 0,
+                        oy: int = 0):
         if not has_scrollbar_for(count):
             return
 
@@ -1180,7 +1233,7 @@ class CharacterSelectPanel:
                     continue
                 if piece.size != (rw, rh):
                     piece = piece.resize((rw, rh), Image.NEAREST)
-                _composite_clipped(img, piece, rx, ry)
+                _composite_clipped(img, piece, rx - ox, ry - oy)
 
         # 轨道 UIScrollbar.DrawBar(scrollbar.png, 20x726)
         draw_bar(theme.texture("scrollbar.png"),
@@ -1272,7 +1325,7 @@ class CharacterSelectPanel:
             top = row_top(idx) - int(round(self.scroll_pos))
             if top + ROW_H <= 0 or top >= LIST_H:
                 continue
-            self._draw_row(layer, prof, top, list_w)
+            _composite_clipped(layer, self._row_layer(prof, list_w), 0, top)
         img.alpha_composite(layer, (LIST_X, LIST_Y))
 
         # 3) 滚动条（容器内，位于列表之后）
@@ -1303,18 +1356,270 @@ class CharacterSelectPanel:
                 self._draw_overlay_delete(img)
         return img
 
+    # ---------------- 分层快速绘制（悬停动画/滚动不整窗重绘） ----------------
+    def _bg_rgb_tuple(self):
+        hx = str(self.bg_key).lstrip("#")
+        return tuple(int(hx[i:i + 2], 16) for i in (0, 2, 4))
+
+    def _scaled_photo(self, key, builder):
+        """按 key 复用 PhotoImage；builder 返回逻辑/物理尺寸已定的 RGB 图。"""
+        ph = self._layer_cache.get(key)
+        if ph is not None:
+            return ph
+        rgb = builder()
+        ph = ImageTk.PhotoImage(rgb, master=self.canvas)
+        if len(self._layer_cache) > 120:
+            self._layer_cache.clear()
+        self._layer_cache[key] = ph
+        return ph
+
+    def _resize_rgb(self, rgb, tw, th):
+        if abs(self.scale - 1.0) <= 1e-6 or rgb.size == (tw, th):
+            return rgb
+        return rgb.resize((tw, th), Image.NEAREST)
+
+    def _ensure_fast_bg(self):
+        if self._fast_bg_rgb is None:
+            container = cc.make_panel(
+                CONTAINER_W, CONTAINER_H, bg_rgb=CONTAINER_BG,
+                bg_alpha=CONTAINER_ALPHA, border=True, border_rgb=(0, 0, 0))
+            full = Image.new("RGBA", (LOGICAL_W, LOGICAL_H), (0, 0, 0, 0))
+            full.alpha_composite(container, (0, CONTAINER_Y))
+            self._fast_bg_rgb = _flatten_rgb(full, self._bg_rgb_tuple())
+        return self._scaled_photo(
+            ("bg", self.scale),
+            lambda: self._resize_rgb(
+                self._fast_bg_rgb, self.S(LOGICAL_W), self.S(LOGICAL_H)))
+
+    def _row_photo_for(self, prof, list_w, top, vis_y0, vis_y1):
+        row_key = self._row_layer_key(prof, list_w)
+        row = self._row_layer(prof, list_w, row_key)
+        crop = row.crop((0, int(vis_y0 - top), int(list_w),
+                         int(vis_y1 - top)))
+        px = self.S(LIST_X)
+        py = self.S(LIST_Y + vis_y0)
+        dest_w = self.S(LIST_X + list_w) - px
+        dest_h = self.S(LIST_Y + vis_y1) - py
+        key = ("row", row_key,
+               int(vis_y0 - top), crop.height, dest_w, dest_h)
+
+        def build():
+            back = self._fast_bg_rgb.crop(
+                (LIST_X, LIST_Y + vis_y0,
+                 LIST_X + list_w, LIST_Y + vis_y0 + crop.height))
+            back.paste(crop, (0, 0), crop)
+            return self._resize_rgb(back, dest_w, dest_h)
+
+        return self._scaled_photo(key, build), px, py
+
+    def _scroll_photo_for(self, count):
+        handle = self.scroll_handle_rect()
+        hover = bool(self._drag_scroll or
+                     (self.hover_part == "scroll" and self.modal is None))
+        key = ("scroll", count, handle, hover, self.scale)
+
+        def build():
+            strip = Image.new("RGBA", (SCROLLBAR_W, LIST_H), (0, 0, 0, 0))
+            self._draw_scrollbar(strip, count,
+                                 ox=SCROLLBAR_X, oy=SCROLLBAR_Y)
+            back = self._fast_bg_rgb.crop(
+                (SCROLLBAR_X, SCROLLBAR_Y,
+                 SCROLLBAR_X + SCROLLBAR_W, SCROLLBAR_Y + LIST_H))
+            back.paste(strip, (0, 0), strip)
+            tw = self.S(SCROLLBAR_X + SCROLLBAR_W) - self.S(SCROLLBAR_X)
+            th = self.S(SCROLLBAR_Y + LIST_H) - self.S(SCROLLBAR_Y)
+            return self._resize_rgb(back, tw, th)
+
+        return self._scaled_photo(key, build)
+
+    def _title_photo(self):
+        tx, ty, tw, th = self.title_panel_rect()
+        key = ("title", tx, ty, tw, th, self.scale)
+
+        def build():
+            panel = cc.make_panel(tw, th, bg_rgb=TITLE_BG, bg_alpha=255,
+                                  border=True, border_rgb=(0, 0, 0))
+            img = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
+            img.alpha_composite(panel, (0, 0))
+            draw = ImageDraw.Draw(img)
+            draw_text(draw, tw / 2.0, th / 2.0, TEXT_SELECT,
+                      px=TITLE_TEXT_PX, anchor="center", stroke=1)
+            back = self._fast_bg_rgb.crop((tx, ty, tx + tw, ty + th))
+            back.paste(img, (0, 0), img)
+            return self._resize_rgb(
+                back, self.S(tx + tw) - self.S(tx),
+                self.S(ty + th) - self.S(ty))
+
+        return self._scaled_photo(key, build)
+
+    def _button_photo(self, rect, label, hovered):
+        x, y, w, h = rect
+        key = ("btn", rect, label, bool(hovered), self.scale)
+
+        def build():
+            if hovered:
+                panel = cc.make_panel(w, h, bg_rgb=BUTTON_HOVER_BG,
+                                      bg_alpha=255, border=True,
+                                      border_rgb=OUR_FAVORITE)
+            else:
+                panel = cc.make_panel(w, h, bg_rgb=BUTTON_BG,
+                                      bg_alpha=BUTTON_ALPHA, border=True,
+                                      border_rgb=(0, 0, 0))
+            img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+            img.alpha_composite(panel, (0, 0))
+            draw = ImageDraw.Draw(img)
+            draw_text(draw, w / 2.0, h / 2.0, label, px=BOTTOM_TEXT_PX,
+                      anchor="center", stroke=1)
+            back = self._fast_bg_rgb.crop((x, y, x + w, y + h))
+            back.paste(img, (0, 0), img)
+            return self._resize_rgb(
+                back, self.S(x + w) - self.S(x), self.S(y + h) - self.S(y))
+
+        return self._scaled_photo(key, build)
+
+    def _fast_set_item(self, slot, photo, x, y, tags=()):
+        self._fast_active[slot] = photo
+        prev = self._fast_item_state.get(slot)
+        iid = self._fast_items.get(slot)
+        if iid is None:
+            iid = self.canvas.create_image(x, y, anchor="nw", image=photo,
+                                           tags=tags)
+            self._fast_items[slot] = iid
+            self._fast_item_state[slot] = (photo, x, y)
+            return iid, True
+        if prev is None or prev[0] is not photo:
+            self.canvas.itemconfig(iid, image=photo, state="normal")
+        if prev is None or prev[1] != x or prev[2] != y:
+            self.canvas.coords(iid, x, y)
+        self._fast_item_state[slot] = (photo, x, y)
+        return iid, False
+
+    def _redraw_layered(self):
+        if not self._fast_mode:
+            self.canvas.delete("all")
+            self._fast_items.clear()
+            self._fast_item_state.clear()
+            self._fast_row_items.clear()
+            self._fast_row_state.clear()
+            self._fast_active.clear()
+            self._canvas_item = None
+            self._fast_mode = True
+        profiles = self.sorted_profiles()
+        count = len(profiles)
+        self._clamp_scroll()
+        has_scroll = has_scrollbar_for(count)
+        list_w = list_width_for(count)
+        bgph = self._ensure_fast_bg()
+        self._fast_set_item("bg", bgph, 0, 0)
+
+        # 列表行：只更新可见行；悬停动画帧变化只替换该行的小贴图。
+        needed = {}
+        for idx, prof in enumerate(profiles):
+            top = row_top(idx) - int(round(self.scroll_pos))
+            if top + ROW_H <= 0 or top >= LIST_H:
+                continue
+            vis_y0 = max(0, top)
+            vis_y1 = min(LIST_H, top + ROW_H)
+            pid = str(prof["id"])
+            ph, px, py = self._row_photo_for(prof, list_w, top,
+                                             vis_y0, vis_y1)
+            needed[pid] = (ph, px, py)
+        for pid in list(self._fast_row_items):
+            if pid not in needed:
+                try:
+                    self.canvas.delete(self._fast_row_items.pop(pid))
+                except Exception:
+                    self._fast_row_items.pop(pid, None)
+                self._fast_row_state.pop(pid, None)
+                self._fast_active.pop("row:" + pid, None)
+        new_row = False
+        for pid, (ph, px, py) in needed.items():
+            self._fast_active["row:" + pid] = ph
+            iid = self._fast_row_items.get(pid)
+            prev = self._fast_row_state.get(pid)
+            if iid is None:
+                iid = self.canvas.create_image(
+                    px, py, anchor="nw", image=ph, tags=("row",))
+                self._fast_row_items[pid] = iid
+                new_row = True
+            else:
+                if prev is None or prev[0] is not ph:
+                    self.canvas.itemconfig(iid, image=ph, state="normal")
+                if prev is None or prev[1] != px or prev[2] != py:
+                    self.canvas.coords(iid, px, py)
+            self._fast_row_state[pid] = (ph, px, py)
+
+        # 滚动条
+        created_any = False
+        if has_scroll:
+            sph = self._scroll_photo_for(count)
+            _iid, made = self._fast_set_item(
+                "scroll", sph, self.S(SCROLLBAR_X), self.S(SCROLLBAR_Y))
+            created_any = created_any or made
+        else:
+            iid = self._fast_items.pop("scroll", None)
+            if iid is not None:
+                self.canvas.delete(iid)
+            self._fast_item_state.pop("scroll", None)
+            self._fast_active.pop("scroll", None)
+
+        # 标题与底部按钮（最后画，盖在列表之上，和整窗渲染顺序一致）
+        tx, ty, _tw, _th = self.title_panel_rect()
+        _iid, made = self._fast_set_item(
+            "title", self._title_photo(), self.S(tx), self.S(ty))
+        created_any = created_any or made
+        _iid, made = self._fast_set_item(
+            "back", self._button_photo(
+                self.back_rect(), TEXT_BACK,
+                self.hover_part == "back" and self.modal is None),
+            self.S(self.back_rect()[0]), self.S(self.back_rect()[1]))
+        created_any = created_any or made
+        _iid, made = self._fast_set_item(
+            "new", self._button_photo(
+                self.new_rect(), TEXT_NEW,
+                self.hover_part == "new" and self.modal is None),
+            self.S(self.new_rect()[0]), self.S(self.new_rect()[1]))
+        created_any = created_any or made
+        # 只有新建了 item 才需要重排叠放（滚动/悬停动画帧不产生新 item）
+        if new_row or created_any or getattr(self, "_fast_need_raise", True):
+            for slot in ("scroll", "title", "back", "new"):
+                if slot in self._fast_items:
+                    self.canvas.tag_raise(self._fast_items[slot])
+            self._fast_need_raise = False
+
+    def _redraw_full(self):
+        if self._fast_mode:
+            self.canvas.delete("all")
+            self._fast_items.clear()
+            self._fast_item_state.clear()
+            self._fast_row_items.clear()
+            self._fast_row_state.clear()
+            self._fast_active.clear()
+            self._fast_mode = False
+            self._fast_need_raise = True
+        pil = self.render_image()
+        ph = self._photo_for(pil)
+        self._photo = ph
+        self.canvas.delete("all")
+        self._canvas_item = self.canvas.create_image(
+            0, 0, anchor="nw", image=ph)
+
     def redraw(self):
         if self._closed:
             return
+        if self.modal is not None:
+            try:
+                self._redraw_full()
+            except Exception:
+                pass
+            return
         try:
-            pil = self.render_image()
-            ph = self._photo_for(pil)
-            self._photo = ph
-            self.canvas.delete("all")
-            self._canvas_item = self.canvas.create_image(
-                0, 0, anchor="nw", image=ph)
+            self._redraw_layered()
         except Exception:
-            pass
+            try:
+                self._redraw_full()
+            except Exception:
+                pass
 
     # ---------------- 关闭 ----------------
     def close(self):
