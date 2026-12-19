@@ -43,6 +43,9 @@ def model_checks():
                and melee_mod.HIT_LINE_WIDTH == 10
                and melee_mod.HIT_LINE_TICKS == 6
                and melee_mod.HIT_LOCAL_COOLDOWN == 10)
+    wf = SimpleNamespace(buffs=SimpleNamespace(stats=lambda: {"melee_speed": 0.05}))
+    check_true("原版近战攻速：无 buff 13 tick，Well Fed +5% 取整为 12 tick",
+               melee_mod.use_ticks(None) == 13 and melee_mod.use_ticks(wf) == 12)
     o1 = melee_mod.projectile_opacity(1)
     o7 = melee_mod.projectile_opacity(7)
     o12 = melee_mod.projectile_opacity(12)

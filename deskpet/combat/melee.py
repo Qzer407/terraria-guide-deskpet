@@ -51,6 +51,25 @@ def _lerp(a: float, b: float, t: float) -> float:
     return a + (b - a) * _clamp01(t)
 
 
+def use_ticks(pet=None) -> int:
+    """原版近战攻速：Player.CapAttackSpeeds 把 meleeSpeed 换成使用时间倍率
+    1/meleeSpeed，ApplyItemTime 取 (int)(useTime * 倍率)。
+    铜短剑基础 13 tick，Well Fed(+5%) → int(13 / 1.05) = 12 tick。"""
+    extra = 0.0
+    b = getattr(pet, "buffs", None) if pet is not None else None
+    if b is not None:
+        try:
+            extra = float(b.stats().get("melee_speed", 0.0))
+        except Exception:
+            extra = 0.0
+    speed = min(3.0, max(0.01, 1.0 + extra))
+    return max(1, int(SHORTSWORD_USE_TIME / speed))
+
+
+def use_seconds(pet=None) -> float:
+    return use_ticks(pet) / 60.0
+
+
 def projectile_opacity(ai0: float) -> float:
     """原版 AI_161 的 Opacity 公式（ai[0] 从 1 开始）。"""
     return _clamp01((float(ai0) - 0.0) / AI_FADE_IN_END) * _clamp01(
@@ -176,7 +195,7 @@ class MeleeSystem:
         vx = dx / d * SHORTSWORD_SHOOT_SPEED
         vy = dy / d * SHORTSWORD_SHOOT_SPEED
         self.stab = StabProjectile(vx, vy)
-        self._next_attack_at = now + SHORTSWORD_USE_TIME / 60.0
+        self._next_attack_at = now + use_seconds(self.pet)
         self.attack_count += 1
         try:
             sfx.play("swing")

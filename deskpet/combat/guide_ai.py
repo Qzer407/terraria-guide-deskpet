@@ -162,8 +162,9 @@ class GuideFighter:
             self.pending = None
             self.retreat_x = None
             if melee.attack(mob.x, mob.aim_y(), now=now):
-                pet.set_mode("attack", MELEE_USE_SEC)
-                self.next_shot = now + MELEE_USE_SEC
+                use_sec = melee_mod.use_seconds(pet)
+                pet.set_mode("attack", use_sec)
+                self.next_shot = now + use_sec
         return True
 
     # ---------------- 瞄准 ----------------
