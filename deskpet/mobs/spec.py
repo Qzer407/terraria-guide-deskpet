@@ -56,7 +56,7 @@ class MobSpec:
     spawn_cool: float = 0.0           # 出场多久内不撞人
 
     # 击退抗性 0~1：受击震退位移 × (1 - kb_resist)。0 = 吃满击退，1 = 完全不退。
-    # 原版值见 docs 第三十三轮：史莱姆 0% / 僵尸 50% / 宁芙 60%。
+    # 原版 SetDefaults：史莱姆 0% / 僵尸 50% / 宁芙 40%（NPC.cs type 196 knockBackResist=0.4f）。
     kb_resist: float = 0.0
 
     # 出手（只有「走过去打」的近战怪用得上，见 abilities.Contact）：

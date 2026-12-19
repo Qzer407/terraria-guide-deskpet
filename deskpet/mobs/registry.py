@@ -44,14 +44,17 @@ SPECS: dict[str, MobSpec] = {
         burst_cols=("#3d7ae0", "#6ba8f5", "#1d3f86", "#dfe9ff"),
     ),
     # 僵尸：夜里从屏幕边上走过来撞人（原版 Fighter AI，type 3）
-    # 原版 Classic：HP45 / 防6 / 接触14；走得很慢，桌面速度取 1.2 px/tick
+    # 原版 Classic：HP45 / 防6 / 接触14；NPC.cs SetDefaults：width 18, height 40。
+    # AI_003_Fighters 里僵尸走默认档 num108 = 1f、每 tick +0.07f（顶速 1 px/tick）；
+    # 旧值 1.2 是桌面自估，和反编译源对不上。
     "zombie": MobSpec(
         key="zombie",
         sprite=Sprite(paths.ZOMBIE_SHEET, 34, 46, n=3, foot_pad=0),
         hp=og.ZOMBIE_HP, defense=og.ZOMBIE_DEFENSE, contact_damage=og.ZOMBIE_CONTACT_DMG,
         w_ratio=34 / 56,
+        box_w=18, box_h=40,
         motion="chase",
-        params=dict(vmax=1.2, accel=og.FIGHT_ACCEL, stride=2.9, frames=3),
+        params=dict(vmax=1.0, accel=og.FIGHT_ACCEL, stride=2.9, frames=3),
         behaviors=("contact", "drops", "gore"),
         hit_w=0.34, hit_h=0.82, hit_dy=0.60, aim_dy=0.62,
         contact_w=0.30, contact_pet=0.26, contact_pad=4.0, hit_cool=1.5,
@@ -62,14 +65,15 @@ SPECS: dict[str, MobSpec] = {
         burst_cols=("#7d8a63", "#556b3d", "#9a4d4d", "#c9c2a8"),
     ),
     # 宁芙：贴地走过来撞人（原版 AI_003_Fighters，type 196）
-    # 原版满速 2 px/tick（NPC.cs:58131 那张 type 表里就有 196，上限写死 2f）。
-    # 桌面按 1.5 跑：桌宠一屏只站得下原版 1/3 的格数，照搬 2 px/tick 会像飞奔。
+    # 原版满速 2 px/tick（NPC.cs AI_003_Fighters 196 分支上限 2f）；
+    # NPC.cs SetDefaults：width 18, height 40, knockBackResist 0.4f。
     # 原版 Classic：HP300 / 防16 / 接触35。
     "nymph": MobSpec(
         key="nymph",
         sprite=Sprite(paths.NYMPH_SHEET, 38, 56, n=14, foot_pad=2),
         hp=og.NYMPH_HP, defense=og.NYMPH_DEFENSE, contact_damage=og.NYMPH_CONTACT_DMG,
         w_ratio=38 / 56,
+        box_w=18, box_h=40,
         motion="chase",
         # 原版 Fighter AI 的顶速就是 2 px/tick（NPC.cs 的 type 196 走 2f）。
         # 以前桌面取 1.5，结果向导这边「射一箭退半步」，宁芙 90 px/s 追不上，
@@ -78,7 +82,8 @@ SPECS: dict[str, MobSpec] = {
         behaviors=("contact", "drops", "gore"),
         hit_w=0.30, hit_h=0.58, hit_dy=0.48, aim_dy=0.53,
         contact_w=0.0, contact_pet=0.30, contact_pad=5.33, hit_cool=1.3,
-        kb_resist=0.60,
+        # NPC.cs SetDefaults type 196：knockBackResist = 0.4f（旧值 0.60 与源码不符）
+        kb_resist=0.40,
         # 宁芙原版没有攻击帧（14 帧全是走 / 站），接触伤害就是「撞上去」。
         # 蓄力 0.30 秒是给人一个「她要出手了」的眼神提示，命中率不靠缩短它 ——
         # 靠的是扑出去那 0.14 秒逐帧判定（以前只判起跳那一帧）。

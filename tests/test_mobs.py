@@ -59,7 +59,7 @@ def main():
     expect = {
         "slime":  (og.SLIME_HP, og.SLIME_DEFENSE, og.SLIME_CONTACT_DMG, 0.0),
         "zombie": (og.ZOMBIE_HP, og.ZOMBIE_DEFENSE, og.ZOMBIE_CONTACT_DMG, 0.50),
-        "nymph":  (og.NYMPH_HP, og.NYMPH_DEFENSE, og.NYMPH_CONTACT_DMG, 0.60),
+        "nymph":  (og.NYMPH_HP, og.NYMPH_DEFENSE, og.NYMPH_CONTACT_DMG, 0.40),
     }
     for key, (hp, def_, dmg, kb) in expect.items():
         s = mobs.SPECS[key]
@@ -69,6 +69,13 @@ def main():
                    "%s: hp=%d def=%d dmg=%d kb=%.2f（期望 %d/%d/%d/%.2f）"
                    % (key, s.hp, s.defense, s.contact_damage, s.kb_resist,
                       hp, def_, dmg, kb))
+    zs, ns = mobs.SPECS["zombie"], mobs.SPECS["nymph"]
+    check_true("僵尸/宁芙原版内部碰撞盒 18×40、僵尸顶速 1.0 px/tick（NPC.cs SetDefaults/AI_003）",
+               (zs.box_w, zs.box_h) == (18, 40)
+               and (ns.box_w, ns.box_h) == (18, 40)
+               and abs(zs.params["vmax"] - 1.0) < 1e-9
+               and abs(ns.params["vmax"] - 2.0) < 1e-9,
+               "zombie vmax=%s nymph vmax=%s" % (zs.params.get("vmax"), ns.params.get("vmax")))
 
     # ---------- 2. 一只从没见过的怪：只给参数 ----------
     # 换了眼睛位置、跳得矮（4，比原版 6 矮）、站得短（rest=1 秒）、只打 2 箭就死
