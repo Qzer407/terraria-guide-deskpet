@@ -270,14 +270,16 @@ class TerrariaMenu:
         canvas = self._canvas
         if canvas is None:
             return
+        # 先渲染底图并生成 PhotoImage，再清屏重画；渲染期间保留旧帧不露黑块
+        W, H = self._width, self._height
+        bg = self._render_background(self._hover)
+        ph = theme.photo(self._win, bg)
         try:
             canvas.delete("all")
         except Exception:
             return
-        W, H = self._width, self._height
-        bg = self._render_background(self._hover)
-        self._photo = theme.photo(self._win, bg)
-        canvas.create_image(0, 0, anchor="nw", image=self._photo)
+        self._photo = ph
+        canvas.create_image(0, 0, anchor="nw", image=ph)
         ui = self.ui
         sc = lambda v: theme.sc(ui, v)
         lab_font = self._font(14)

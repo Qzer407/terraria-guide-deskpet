@@ -38,6 +38,7 @@ import json
 import os
 import random
 import threading
+from collections import OrderedDict
 import tkinter as tk
 from functools import lru_cache
 
@@ -521,7 +522,7 @@ class CharacterCreatorPanel:
         self.naming_mode = "name"
         self._name_tick = 0
         self.hair_styles = list(character.available_hair_styles())
-        self._photos: dict = {}
+        self._photos: OrderedDict = OrderedDict()
         self._items = []
         self._closed = False
         self._after_ids = []
@@ -600,6 +601,8 @@ class CharacterCreatorPanel:
     def _photo(self, key, pil_img: Image.Image):
         ph = self._photos.get(key)
         if ph is not None:
+            # LRU：本次重绘/当前界面正在用的静态层永远排到最新，不会被后续新图挤掉
+            self._photos.move_to_end(key)
             return ph
         im = pil_img
         if abs(self.scale - 1.0) > 1e-6:
@@ -616,10 +619,11 @@ class CharacterCreatorPanel:
         elif im.mode != "RGB":
             im = im.convert("RGB")
         ph = ImageTk.PhotoImage(im, master=self.canvas)
-        if len(self._photos) > 800:
-            # 只淘汰前一半旧缓存，避免静态层（面板底图/按钮）反复重建
-            for k in list(self._photos)[:400]:
-                del self._photos[k]
+        if len(self._photos) > 600:
+            # 按 LRU 淘汰最久未用的一小批（随机/粘贴产生的旧帧），
+            # 不再一次性清掉前 400 个把面板底图、按钮等本帧还要用的静态层也带走
+            while len(self._photos) > 520:
+                self._photos.popitem(last=False)
         self._photos[key] = ph
         return ph
 

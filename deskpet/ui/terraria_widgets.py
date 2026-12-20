@@ -204,10 +204,6 @@ class SpawnPanel(_TerrariaPanel):
         sc = self.sc
         ui = self.ui
         W, H = self.W, self.H
-        try:
-            canvas.delete("all")
-        except Exception:
-            return
         bg = theme.make_panel(W, H, bg_rgb=theme.PANEL_BG_RGB,
                               bg_alpha=theme.PANEL_BG_ALPHA, border=True,
                               border_rgb=theme.BORDER_RGB, s=ui).copy()
@@ -236,8 +232,13 @@ class SpawnPanel(_TerrariaPanel):
                                    self._hover == ("btn", kind), ui)
             _paste(bg, bimg, sc(x), top)
 
-        self._photo = theme.photo(self, bg)
-        canvas.create_image(0, 0, anchor="nw", image=self._photo)
+        ph = theme.photo(self, bg)
+        try:
+            canvas.delete("all")
+        except Exception:
+            return
+        self._photo = ph
+        canvas.create_image(0, 0, anchor="nw", image=ph)
 
         title_font = self._font(15, True)
         row_font = self._font(14)
@@ -422,10 +423,6 @@ class ScalePanel(_TerrariaPanel):
         sc = self.sc
         ui = self.ui
         W, H = self.W, self.H
-        try:
-            canvas.delete("all")
-        except Exception:
-            return
         self._sync_value()
         bg = theme.make_panel(W, H, bg_rgb=theme.PANEL_BG_RGB,
                               bg_alpha=theme.PANEL_BG_ALPHA, border=True,
@@ -456,8 +453,13 @@ class ScalePanel(_TerrariaPanel):
             _paste(bg, bimg, sc(x), sc(y))
         _paste(bg, sep, sc(10), sc(self.SEP2_Y) - sep.height // 2)
 
-        self._photo = theme.photo(self, bg)
-        canvas.create_image(0, 0, anchor="nw", image=self._photo)
+        ph = theme.photo(self, bg)
+        try:
+            canvas.delete("all")
+        except Exception:
+            return
+        self._photo = ph
+        canvas.create_image(0, 0, anchor="nw", image=ph)
 
         title_font = self._font(15, True)
         val_font = self._font(16, True)
@@ -577,10 +579,6 @@ class HotkeyPanel(_TerrariaPanel):
         sc = self.sc
         ui = self.ui
         W, H = self.W, self.H
-        try:
-            canvas.delete("all")
-        except Exception:
-            return
         key_text = str(self._key_lab.cget("text"))
         hint_text = str(self._hint_lab.cget("text"))
         bg = theme.make_panel(W, H, bg_rgb=theme.PANEL_BG_RGB,
@@ -603,8 +601,13 @@ class HotkeyPanel(_TerrariaPanel):
                                    self._hover == (kind,), ui)
             _paste(bg, bimg, sc(x), sc(self.BTN_Y))
 
-        self._photo = theme.photo(self, bg)
-        canvas.create_image(0, 0, anchor="nw", image=self._photo)
+        ph = theme.photo(self, bg)
+        try:
+            canvas.delete("all")
+        except Exception:
+            return
+        self._photo = ph
+        canvas.create_image(0, 0, anchor="nw", image=ph)
 
         title_font = self._font(15, True)
         key_font = self._font(14, True)

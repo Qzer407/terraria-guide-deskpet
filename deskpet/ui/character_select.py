@@ -25,6 +25,7 @@ from __future__ import annotations
 import os
 import time
 import tkinter as tk
+from collections import OrderedDict
 
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 
@@ -241,12 +242,23 @@ def draw_text(draw: ImageDraw.ImageDraw, x, y, text, px=16,
             cur += len(s) * px
 
 
+_ALPHA_LUT_CACHE: dict = {}
+
+
 def _with_alpha(img: Image.Image, factor: float) -> Image.Image:
     factor = max(0.0, min(1.0, float(factor)))
     if factor >= 0.999:
         return img
+    # 缓存 alpha 乘法查表，避免每次 split/getchannel + point(lambda) 逐像素回调
+    key = factor
+    lut = _ALPHA_LUT_CACHE.get(key)
+    if lut is None:
+        lut = tuple(int(v * factor) for v in range(256))
+        if len(_ALPHA_LUT_CACHE) > 64:
+            _ALPHA_LUT_CACHE.clear()
+        _ALPHA_LUT_CACHE[key] = lut
     out = img.copy()
-    a = out.getchannel("A").point(lambda v: int(v * factor))
+    a = out.getchannel("A").point(lut)
     out.putalpha(a)
     return out
 
@@ -407,7 +419,7 @@ class CharacterSelectPanel:
         self._photo = None
         self._canvas_item = None
         # 分层快速绘制状态（悬停行走动画只换一行小图，不再整窗 PIL + PhotoImage）
-        self._layer_cache: dict = {}       # key -> PhotoImage（上限清理）
+        self._layer_cache = OrderedDict()  # key -> PhotoImage（LRU 上限）
         self._fast_active: dict = {}       # slot -> PhotoImage（保持 Tk 图存活）
         self._fast_items: dict = {}        # slot -> canvas item id
         self._fast_item_state: dict = {}   # slot -> (photo, x, y)
@@ -1365,11 +1377,13 @@ class CharacterSelectPanel:
         """按 key 复用 PhotoImage；builder 返回逻辑/物理尺寸已定的 RGB 图。"""
         ph = self._layer_cache.get(key)
         if ph is not None:
+            self._layer_cache.move_to_end(key)
             return ph
         rgb = builder()
         ph = ImageTk.PhotoImage(rgb, master=self.canvas)
-        if len(self._layer_cache) > 120:
-            self._layer_cache.clear()
+        if len(self._layer_cache) > 160:
+            while len(self._layer_cache) > 128:
+                self._layer_cache.popitem(last=False)
         self._layer_cache[key] = ph
         return ph
 
@@ -1495,24 +1509,13 @@ class CharacterSelectPanel:
         return iid, False
 
     def _redraw_layered(self):
-        if not self._fast_mode:
-            self.canvas.delete("all")
-            self._fast_items.clear()
-            self._fast_item_state.clear()
-            self._fast_row_items.clear()
-            self._fast_row_state.clear()
-            self._fast_active.clear()
-            self._canvas_item = None
-            self._fast_mode = True
         profiles = self.sorted_profiles()
         count = len(profiles)
         self._clamp_scroll()
         has_scroll = has_scrollbar_for(count)
         list_w = list_width_for(count)
+        # 先算好底图与可见行贴图，再切换图元；从整窗模式切回时不会先清屏再阻塞生成
         bgph = self._ensure_fast_bg()
-        self._fast_set_item("bg", bgph, 0, 0)
-
-        # 列表行：只更新可见行；悬停动画帧变化只替换该行的小贴图。
         needed = {}
         for idx, prof in enumerate(profiles):
             top = row_top(idx) - int(round(self.scroll_pos))
@@ -1524,6 +1527,16 @@ class CharacterSelectPanel:
             ph, px, py = self._row_photo_for(prof, list_w, top,
                                              vis_y0, vis_y1)
             needed[pid] = (ph, px, py)
+        if not self._fast_mode:
+            self.canvas.delete("all")
+            self._fast_items.clear()
+            self._fast_item_state.clear()
+            self._fast_row_items.clear()
+            self._fast_row_state.clear()
+            self._fast_active.clear()
+            self._canvas_item = None
+            self._fast_mode = True
+        self._fast_set_item("bg", bgph, 0, 0)
         for pid in list(self._fast_row_items):
             if pid not in needed:
                 try:
@@ -1588,8 +1601,11 @@ class CharacterSelectPanel:
             self._fast_need_raise = False
 
     def _redraw_full(self):
+        # 先把整窗图与 PhotoImage 建好，再切换图元；中途异常时保留旧画面，
+        # 不会出现先清屏、阻塞渲染期间露黑块的情况。
+        pil = self.render_image()
+        ph = self._photo_for(pil)
         if self._fast_mode:
-            self.canvas.delete("all")
             self._fast_items.clear()
             self._fast_item_state.clear()
             self._fast_row_items.clear()
@@ -1597,8 +1613,6 @@ class CharacterSelectPanel:
             self._fast_active.clear()
             self._fast_mode = False
             self._fast_need_raise = True
-        pil = self.render_image()
-        ph = self._photo_for(pil)
         self._photo = ph
         self.canvas.delete("all")
         self._canvas_item = self.canvas.create_image(

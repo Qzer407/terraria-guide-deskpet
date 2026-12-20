@@ -204,30 +204,35 @@ def show_dialog(pet=None, title: str = "", text: str = "", *,
     state = {"hover": False, "closed": False, "photo": None, "registered": False}
     api = getattr(pet, "boss_api", None)
 
+    # 静态底图（面板 + 图标 + 分隔线 + 条目图标）只构建一次；
+    # 悬停重绘只复制底图并叠按钮，且先出新图再清 Canvas，避免闪黑。
+    base_bg = theme.make_panel(W, H, bg_rgb=theme.PANEL_BG_RGB,
+                               bg_alpha=242, border=True,
+                               border_rgb=theme.BORDER_RGB, s=ui).copy()
+    icon = _icon_image(icon_name, ui)
+    if icon is None:
+        icon = Image.new("RGBA", (1, 1), (0, 0, 0, 0))
+    ix, iy = pad, (header_h - icon.height) // 2
+    _paste(base_bg, icon, ix, iy)
+    sep = theme.make_separator(W - pad * 2, s=ui)
+    _paste(base_bg, sep, pad, header_h - sep.height // 2)
+    for _row, _row_top, icon_positions in item_positions:
+        for ic, px, py in icon_positions:
+            _paste(base_bg, ic, px, py)
+
     def redraw():
         if state["closed"]:
             return
+        bg = base_bg.copy()
+        btn_bg = theme.button_bg(btn_w, btn_h, state["hover"], ui)
+        _paste(bg, btn_bg, btn_x, btn_y)
+        ph = theme.photo(win, bg)
+        state["photo"] = ph
         try:
             canvas.delete("all")
         except Exception:
             return
-        bg = theme.make_panel(W, H, bg_rgb=theme.PANEL_BG_RGB,
-                              bg_alpha=242, border=True,
-                              border_rgb=theme.BORDER_RGB, s=ui).copy()
-        icon = _icon_image(icon_name, ui)
-        if icon is None:
-            icon = Image.new("RGBA", (1, 1), (0, 0, 0, 0))
-        ix, iy = pad, (header_h - icon.height) // 2
-        _paste(bg, icon, ix, iy)
-        sep = theme.make_separator(W - pad * 2, s=ui)
-        _paste(bg, sep, pad, header_h - sep.height // 2)
-        btn_bg = theme.button_bg(btn_w, btn_h, state["hover"], ui)
-        _paste(bg, btn_bg, btn_x, btn_y)
-        for _row, _row_top, icon_positions in item_positions:
-            for ic, px, py in icon_positions:
-                _paste(bg, ic, px, py)
-        state["photo"] = theme.photo(win, bg)
-        canvas.create_image(0, 0, anchor="nw", image=state["photo"])
+        canvas.create_image(0, 0, anchor="nw", image=ph)
 
         title_x = ix + icon.width + sc(8)
         theme.canvas_text(canvas, title_x, header_h // 2, str(title), title_font,

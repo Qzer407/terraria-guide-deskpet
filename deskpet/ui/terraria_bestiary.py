@@ -126,14 +126,24 @@ def _base_tex(name: str) -> Image.Image:
         return im
 
 
+_ALPHA_LUT_CACHE: dict = {}
+
+
 def _solid_color(im: Image.Image, rgb, alpha: int = 255) -> Image.Image:
-    r, g, b, a = im.split()
+    r, g, b = int(rgb[0]), int(rgb[1]), int(rgb[2])
+    alpha = int(alpha)
+    a = im.getchannel("A")
     if alpha != 255:
-        a = a.point(lambda v: int(v * alpha / 255))
-    rr = Image.new("L", im.size, int(rgb[0]))
-    gg = Image.new("L", im.size, int(rgb[1]))
-    bb = Image.new("L", im.size, int(rgb[2]))
-    return Image.merge("RGBA", (rr, gg, bb, a))
+        lut = _ALPHA_LUT_CACHE.get(alpha)
+        if lut is None:
+            lut = tuple(int(v * alpha / 255) for v in range(256))
+            if len(_ALPHA_LUT_CACHE) > 64:
+                _ALPHA_LUT_CACHE.clear()
+            _ALPHA_LUT_CACHE[alpha] = lut
+        a = a.point(lut)
+    out = Image.new("RGBA", im.size, (r, g, b, 0))
+    out.putalpha(a)
+    return out
 
 
 @lru_cache(maxsize=256)
