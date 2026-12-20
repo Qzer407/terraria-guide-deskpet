@@ -197,11 +197,9 @@ class FinchMinion:
         self._sheet_failed = False
         self._canvas = None
         self._item = None
-        self._canvas_kind = None
-        self._main_photos: dict = {}
+        self._canvas_kind = None       # "overlay"（常驻全屏层）/ "stage"（战斗、事件舞台）
         self._last_photo_key = None
-        self._under_cache = None       # 主画布立绘快照 (photo, sx, sy, (rgb, l, t, sig))
-        self._transit = None           # 窗外过场层（懒建、隐藏复用）
+        self._overlay = None           # 雀宝宝自己的常驻全屏透明层（懒建）
 
     # ---------------- 生命周期 ---------------- #
     def spawn(self) -> bool:
@@ -222,8 +220,11 @@ class FinchMinion:
     def despawn(self):
         self.active = False
         self.vx = self.vy = 0.0
-        self._hidden_item()
-        self._transit_destroy()
+        self._remove_item()
+        self._canvas = None
+        self._canvas_kind = None
+        self._last_photo_key = None
+        self._overlay_destroy()
 
     def auto_finch_staff(self) -> bool:
         """原版 Player.AutoFinchStaff：有雀杖就给 3600 tick Buff 并召出。"""
@@ -658,117 +659,49 @@ class FinchMinion:
         fr, _ax, _ay = self.render_frame_anchor()
         return fr
 
-    def _pick_canvas(self):
-        """返回 `(canvas, stage, kind)`；战斗 / 事件优先，否则主画布。"""
+    # ---------------- 全屏透明层绘制 ---------------- #
+    def _active_stage(self):
+        """战斗 / 事件进行中时返回它们的全屏舞台；否则返回 (None, None)。"""
         pet = self.pet
         try:
             if getattr(pet.battle, "active", False):
                 st = pet.battle.stage
                 if getattr(st, "canvas", None) is not None:
-                    return st.canvas, st, "stage"
+                    return st, "stage"
             ev = getattr(pet, "event", None)
             if ev is not None and getattr(ev, "active", False):
                 st = getattr(ev, "stage", None)
                 if st is not None and getattr(st, "canvas", None) is not None:
-                    return st.canvas, st, "stage"
+                    return st, "stage"
         except Exception:
             pass
-        return getattr(pet, "canvas", None), None, "main"
+        return None, None
 
-    def _main_photo(self, pil_img, key):
-        got = self._main_photos.get(key)
-        if got is not None:
-            return got
-        got = ImageTk.PhotoImage(pil_img)
-        if len(self._main_photos) >= 96:
-            self._main_photos.clear()
-        self._main_photos[key] = got
-        return got
-
-    def _sprite_snapshot(self, canvas):
-        """主画布立绘当前的像素快照，返回 `(rgb, left, top, sig)` 或 None。
-
-        快照就是 SpriteView.photo（to_photo 压到 KEY_RGB 的 RGB 图）反读回来的，
-        每次换帧只读一次（PhotoImage -> PIL ~0.5ms），之后同帧同位置直接命中缓存。
-        """
-        pet = self.pet
-        sp = getattr(pet, "sprite", None)
-        if sp is None or getattr(sp, "item", None) is None:
-            return None
-        photo = getattr(sp, "photo", None)
-        if photo is None:
-            return None
-        try:
-            if canvas.itemcget(sp.item, "state") == "hidden":
-                return None
-            coords = canvas.coords(sp.item)
-            if len(coords) < 2:
-                return None
-            sx, sy = float(coords[0]), float(coords[1])
-        except Exception:
-            return None
-        cache = self._under_cache
-        if cache is not None and cache[0] is photo and cache[1] == sx and cache[2] == sy:
-            return cache[3]
-        try:
-            pil = ImageTk.getimage(photo)
-            rgb = pil if pil.mode == "RGB" else pil.convert("RGB")
-        except Exception:
-            return None
-        left = int(round(sx - photo.width() / 2.0))
-        top = int(round(sy - photo.height()))
-        got = (rgb, left, top, (str(photo), round(sx, 2), round(sy, 2)))
-        self._under_cache = (photo, sx, sy, got)
-        return got
-
-    # ---------------- 窗外过场层 ---------------- #
-    def _transit_destroy(self):
-        st = self._transit
+    def _overlay_destroy(self):
+        st = self._overlay
         if st is None:
             return
-        self._transit = None
+        self._overlay = None
         if self._canvas is getattr(st, "canvas", None):
             self._canvas = None
             self._item = None
             self._canvas_kind = None
+            self._last_photo_key = None
         try:
             st.destroy()
         except Exception:
             pass
 
-    def _transit_hide(self):
-        st = self._transit
-        if st is None:
-            return
-        # 已经收起就别每帧再 withdraw 一次（会反复走 Tk/Win32 显隐流程）
-        vis = getattr(st, "_shown", None)
-        if vis is None:
-            vis = getattr(st, "visible", None)
-        if vis is False:
-            return
-        try:
-            # 关键：先清空整块画布再 withdraw，但不要在可见状态下强制重绘：
-            # 1) 只删图元直接隐藏，旧后备缓冲会残留旧鸟，下次显示闪出旧位置；
-            # 2) 清空后在可见状态 update_idletasks 会把「空白鸟框」先刷到屏幕，
-            #    接上主画布之前就会空一两帧 → 正常鸟闪没了。
-            # 清空 Tk 显示列表后直接 withdraw，等下次 show 时整窗重绘新图元。
-            canvas = getattr(st, "canvas", None)
-            if canvas is not None:
-                canvas.delete("all")
-            st.hide()
-        except Exception:
-            pass
-
-    def _transit_ready(self):
-        """准备过场层窗口（只 ensure，不立刻 show），返回 stage 或 None。"""
-        st = self._transit
+    def _overlay_ready(self):
+        """准备雀宝宝自己的全屏透明层（只 ensure，不立刻 show）。"""
+        st = self._overlay
         if st is None:
             try:
                 from deskpet.render.arena import Stage
                 st = Stage(self.pet)
             except Exception:
                 return None
-            self._transit = st
+            self._overlay = st
         try:
             if not st.ensure():
                 return None
@@ -776,34 +709,20 @@ class FinchMinion:
             return None
         return st
 
-    def _transit_activate(self, st) -> bool:
+    def _overlay_hide(self):
+        st = self._overlay
+        if st is None:
+            return
         try:
-            # 不在这里强制 update_idletasks：让 Tk 在下一次 idle 把
-            # 「主画布擦掉 / 过场层显示+画新鸟」一起提交，避免中间空帧。
+            st.hide()
+        except Exception:
+            pass
+
+    def _overlay_show(self, st) -> bool:
+        try:
             return bool(st.show())
         except Exception:
             return False
-
-    def _flush_redraw(self):
-        """切层时把旧画布的删除/隐藏立刻画到屏幕上，避免旧鸟残留一帧。"""
-        root = getattr(self.pet, "root", None)
-        if root is not None:
-            try:
-                root.update_idletasks()
-            except Exception:
-                pass
-
-    def _fits_main(self, ix, iy, w, h, margin: float = 0.0) -> bool:
-        """鸟身包围盒（画布左上角 ix,iy，宽高 w,h）是否完整落在桌宠窗口内。"""
-        try:
-            mw = float(self.pet._win_size()[0])
-            mh = float(self.pet._win_h()) if hasattr(self.pet, "_win_h") \
-                else float(self.pet._win_size()[1])
-        except Exception:
-            return True
-        m = max(0.0, min(float(margin), max(0.0, (min(mw, mh) - min(w, h)) * 0.5)))
-        return (ix >= m and iy >= m
-                and ix + w <= mw - m and iy + h <= mh - m)
 
     def _item_alive(self) -> bool:
         if self._canvas is None or self._item is None:
@@ -813,152 +732,109 @@ class FinchMinion:
         except Exception:
             return False
 
-    def _hidden_item(self):
+    def _remove_item(self):
+        """从当前画布删掉雀宝宝图元（不隐藏战斗舞台本身）。"""
         canvas = self._canvas
         item = self._item
         self._item = None
         if canvas is not None and item is not None:
             try:
-                canvas.itemconfig(item, state="hidden")
+                canvas.delete(item)
             except Exception:
                 pass
 
+    # 旧名字保留：有些调用方只知道 _hidden_item
+    def _hidden_item(self):
+        self._remove_item()
+
     def draw(self):
         if not self.active:
-            self._hidden_item()
-            self._transit_hide()
-            return
-        canvas, stage, kind = self._pick_canvas()
-        if canvas is None:
-            self._transit_hide()
+            self._remove_item()
+            self._canvas = None
+            self._canvas_kind = None
+            self._last_photo_key = None
+            self._overlay_hide()
             return
         img, ax, ay = self.render_frame_anchor()
         if img is None:
             return
         bb = img.getbbox()
         if bb is None:
-            self._hidden_item()
-            self._transit_hide()
+            self._remove_item()
+            self._overlay_hide()
             return
         crop = img.crop(bb)
-        cw, ch = crop.size
-        using_transit = False
-        if stage is not None:
-            # 战斗 / 事件舞台优先，收掉窗外过场层避免同时画两只鸟
-            self._transit_hide()
-            x = self.x - stage.vl - ax
-            y = self.y - stage.vt - ay
-            # 舞台同样靠色键抠洞：只贴鸟身包围盒，不再拿整帧透明边去盖怪
-            tag = ("minion", self.frame, crop.size, self.sprite_direction,
-                   round(self.rotation, 2), round(ax, 1), round(ay, 1), bb)
-            photo = stage.photo(crop, tag)
-            ix = int(round(x - img.width * 0.5)) + bb[0]
-            iy = int(round(y - img.height * 0.5)) + bb[1]
-        else:
-            pet = self.pet
-            x = self.x - float(pet.x) - ax
-            y = self.y - float(pet.y) - ay
-            left = x - img.width * 0.5
-            top = y - img.height * 0.5
-            ix = int(round(left)) + bb[0]
-            iy = int(round(top)) + bb[1]
-            # 已经在过场层上时多留 4px 回差；且下落/被拖/跳跃期间不急着切
-            # 回主画布（窗口在动，鸟追人时很容易在顶边一进一出反复切层）。
-            # 稳定落地且贴近 home 后再一次性交回主画布。
-            on_transit = (self._transit is not None
-                          and self._canvas is getattr(self._transit, "canvas", None)
-                          and self._item is not None and self._item_alive())
-            accepts = True
-            if on_transit:
-                mode = str(getattr(pet, "mode", "") or "")
-                k = self._k()
-                hx, hy = self.home_location(0)
-                near_home = math.hypot(self.x - hx, self.y - hy) <= 16.0 * k
-                accepts = mode not in ("drag", "fall", "jump", "land") and near_home
-            transit = None
-            if (not accepts) or not self._fits_main(
-                    ix, iy, cw, ch, 4.0 if on_transit else 0.0):
-                # 主窗口只是桌宠那小方块：鸟飞在外面（战斗刚收场回家、
-                # 光标处召唤、事件结束、拖拽跟随）时画主画布会被窗口边界切掉。
-                # 过场层这里只 ensure 不 show：先把主画布旧图元删掉、新图元建好，
-                # 最后才把过场层亮出来（见下方切换顺序），否则切层瞬间两处同时
-                # 显示鸟 → 旁边闪出另一只鸟。
-                transit = self._transit_ready()
-            if transit is not None:
-                stage = transit
-                canvas = transit.canvas
-                kind = "stage"
-                using_transit = True
-                x = self.x - stage.vl - ax
-                y = self.y - stage.vt - ay
-                tag = ("minion-transit", self.frame, crop.size,
-                       self.sprite_direction, round(self.rotation, 2),
-                       round(ax, 1), round(ay, 1), bb)
-                photo = stage.photo(crop, tag)
-                ix = int(round(x - img.width * 0.5)) + bb[0]
-                iy = int(round(y - img.height * 0.5)) + bb[1]
-            else:
-                snap = self._sprite_snapshot(canvas)
-                if snap is not None:
-                    under, ul, ut, usig = snap
-                else:
-                    under, ul, ut, usig = None, 0, 0, None
-                tag = ("minion-main", self.frame, img.size, self.sprite_direction,
-                       round(self.rotation, 2), round(ax, 1), round(ay, 1),
-                       round(left, 2), round(top, 2), usig)
-                photo = self._main_photos.get(tag)
-                if photo is None:
-                    # 立绘底下透明像素补成立绘自己的像素：局部合成，不打穿玩家
-                    pil = compose_main_overlay(img, left, top, under, ul, ut)[0]
-                    if pil is None:
-                        self._hidden_item()
-                        return
-                    photo = self._main_photo(pil, tag)
+
+        # 战斗 / 事件舞台优先；其余时间一律画在自己的常驻全屏透明层上。
+        # 全屏层坐标直接就是屏幕坐标，没有「窗口边界内 / 外」的概念，
+        # 所以拖拽、跳跃、飞回、光标召唤从头到尾都只在同一块画布上移动图元，
+        # 不再发生主画布 ↔ 过场层切层，也就没有切层空帧 / 双鸟闪烁。
+        stage, kind = self._active_stage()
+        if stage is None:
+            stage = self._overlay_ready()
+            if stage is None:
+                return
+            kind = "overlay"
+        canvas = stage.canvas
+
+        x = self.x - stage.vl - ax
+        y = self.y - stage.vt - ay
+        tag = ("minion-" + kind, self.frame, crop.size, self.sprite_direction,
+               round(self.rotation, 2), round(ax, 1), round(ay, 1), bb)
+        photo = stage.photo(crop, tag)
+        ix = int(round(x - img.width * 0.5)) + bb[0]
+        iy = int(round(y - img.height * 0.5)) + bb[1]
 
         same_canvas = self._canvas is canvas and self._item_alive()
         if not same_canvas:
-            # 切层统一顺序：先删/收旧层 → 再在新层建图元 → 最后亮过场层。
-            # 主画布 ↔ 过场层切换时两处绝不同时可见同一只鸟。
-            if self._canvas is not None and self._item is not None:
+            old_canvas = self._canvas
+            old_item = self._item
+            old_kind = self._canvas_kind
+            self._item = None
+            if old_canvas is not None and old_item is not None:
                 try:
-                    self._canvas.delete(self._item)
+                    old_canvas.delete(old_item)
                 except Exception:
                     pass
-            if not using_transit:
-                self._transit_hide()
-            self._item = None
+            # 自己的全屏层要切去战斗舞台：先删旧图元再收起；战斗舞台本身不动
+            if old_kind == "overlay" and kind != "overlay":
+                self._overlay_hide()
             try:
+                # 目标层若还没显示（常驻层初次创建 / 从战斗切回），
+                # 新图元在隐藏状态先建好，随后再 show，Tk 一次映射就带完整画面。
                 self._item = canvas.create_image(ix, iy, image=photo, anchor="nw")
-                if kind == "main":
-                    try:
-                        canvas.tag_raise(self._item)
-                    except Exception:
-                        pass
             except Exception:
                 self._item = None
+                self._canvas = None
+                self._canvas_kind = None
+                self._last_photo_key = None
                 return
             self._canvas = canvas
             self._canvas_kind = kind
             self._last_photo_key = tag
-            if using_transit:
-                # 过场层新图元已在隐藏状态画好，show 之后由一次 idle 统一提交
-                self._transit_activate(stage)
-                self._flush_redraw()
+            if kind == "overlay":
+                self._overlay_show(stage)
             else:
-                # 过场层先清空 withdraw，主画布新图元建好后一次 idle 提交
-                self._flush_redraw()
+                try:
+                    stage.show()
+                except Exception:
+                    pass
             return
+
         try:
             if tag != self._last_photo_key:
                 canvas.itemconfig(self._item, image=photo)
                 self._last_photo_key = tag
             canvas.coords(self._item, ix, iy)
-            if kind == "main":
-                canvas.tag_raise(self._item)
-            if using_transit:
-                self._transit_activate(stage)
+            if kind == "overlay":
+                self._overlay_show(stage)
             else:
-                self._transit_hide()
+                try:
+                    stage.show()
+                except Exception:
+                    pass
         except Exception:
             self._item = None
             self._canvas = None
+            self._canvas_kind = None
+            self._last_photo_key = None

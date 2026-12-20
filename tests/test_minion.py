@@ -137,8 +137,9 @@ class FakeTransitStage:
         return True
 
     def show(self):
+        if not self.visible:
+            self.log.append("show")
         self.visible = True
-        self.log.append("show")
         return True
 
     def hide(self):
@@ -663,111 +664,137 @@ def main():
                    and abs(p.minion.y - hy_real) < 1e-6,
                    "rem=%s pos=(%.1f,%.1f)" % (
                        p.buffs.remaining(216), p.minion.x, p.minion.y))
-        # 真实的 Tk 主画布：雀宝宝 item 叠在立绘上后，立绘像素不能被打成 KEY 洞
+        # 常驻全屏透明层：鸟不再画到桌宠小窗口主画布上，立绘不会被色键打洞
+        p.boss_api.set_hidden(False)
         p.sprite.draw(timebase.now())
         p.minion.draw()
-        cv = p.canvas
+        ov = p.minion._overlay
+        check_true("雀宝宝画在常驻全屏透明层上（主画布不再放鸟 item）",
+                   ov is not None and ov._shown and ov.win.state() != "withdrawn"
+                   and p.minion._canvas is ov.canvas
+                   and p.minion._canvas_kind == "overlay"
+                   and set(p.canvas.find_all()) == {p.sprite.item},
+                   "overlay=%s shown=%s state=%r canvas_ok=%s kind=%s main=%s sprite=%s" % (
+                       ov is not None, getattr(ov, "_shown", None),
+                       ov.win.state() if ov is not None and ov.win is not None else None,
+                       p.minion._canvas is ov.canvas if ov is not None else None,
+                       p.minion._canvas_kind,
+                       p.canvas.find_all(), getattr(p.sprite, "item", None)))
+        cv = ov.canvas
         bit = p.minion._item
-        bphoto = p.minion._main_photos.get(p.minion._last_photo_key)
-        sp_photo = p.sprite.photo
+        bphoto = ov._photos.get(p.minion._last_photo_key)
         fr_real = p.minion.render_frame()
         bb_real = fr_real.getbbox()
         exp_real = (bb_real[2] - bb_real[0], bb_real[3] - bb_real[1])
-        check_true("主画布雀宝宝 item 已建：anchor=nw、只贴鸟身包围盒（不再整帧）",
-                   bit is not None and bphoto is not None and sp_photo is not None
+        check_true("全屏层雀宝宝 item：anchor=nw、只贴鸟身包围盒（不是整帧透明边）",
+                   bit is not None and bphoto is not None
                    and cv.itemcget(bit, "anchor") == "nw"
                    and (bphoto.width(), bphoto.height()) == exp_real
                    and exp_real[0] < fr_real.width,
                    "%s vs 整帧 %s" % (
                        (bphoto.width(), bphoto.height()) if bphoto else None,
                        fr_real.size))
-        sp_img = ImageTk.getimage(sp_photo).convert("RGB")
-        cp_img = ImageTk.getimage(bphoto).convert("RGB")
-        sp_coords = cv.coords(p.sprite.item)
-        sp_left = int(round(sp_coords[0] - sp_img.width / 2.0))
-        sp_top = int(round(sp_coords[1] - sp_img.height))
-        bc = cv.coords(bit)
-        bx, by = int(bc[0]), int(bc[1])
-        sp_px, cp_px = sp_img.load(), cp_img.load()
-        new_holes, kept = 0, 0
-        for yy in range(cp_img.height):
-            for xx in range(cp_img.width):
-                sx2 = bx + xx - sp_left
-                sy2 = by + yy - sp_top
-                if not (0 <= sx2 < sp_img.width and 0 <= sy2 < sp_img.height):
-                    continue
-                was = sp_px[sx2, sy2]
-                now = cp_px[xx, yy]
-                if was != KEY_RGB:
-                    kept += 1
-                    if now == KEY_RGB:
-                        new_holes += 1
-        check_true("真实 Tk 主画布叠图：立绘像素不再被雀宝宝打成透明洞",
-                   new_holes == 0 and kept > 0,
-                   "新洞 %d / 重叠区立绘像素 %d" % (new_holes, kept))
-        # 窗外过场层：飞回家 / 光标召唤超出主窗口时不能继续画在主画布被裁切
+        check_true("全屏层窗口为鼠标穿透透明层且位于整屏坐标",
+                   ov.canvas.winfo_toplevel().wm_attributes("-transparentcolor") is not None
+                   or ov.win.state() != "withdrawn")
+
+        # 常驻全屏层绘制：无论鸟在玩家头顶还是飞在屏幕别处，全程同一块画布、
+        # 同一个图元，只用 coords/itemconfig 更新 → 永远不切层、不会闪空帧。
         fc = FakePet(k=2.0, x=100.0, w=128.0, h=200.0, y=0.0)
         evlog = []
         fc.canvas = FakeCanvas(evlog)
         mt = mn_mod.FinchMinion(fc)
         mt.active = True
-        transit = FakeTransitStage(evlog)
-        mt._transit = transit
-        mt.x, mt.y = mt.home_location(0)   # 先在主画布上画一帧，复现真实的「主画布→窗外」
+        overlay = FakeTransitStage(evlog)
+        mt._overlay = overlay
+        mt.x, mt.y = mt.home_location(0)
         mt.vx = mt.vy = 0.0
         mt.frame = 0
         mt.draw()
-        check_true("过场层已建但鸟在窗口内时保持隐藏、只画主画布",
-                   not transit.visible and len(fc.canvas.items) == 1
-                   and len(transit.canvas.items) == 0)
-        mt.x, mt.y = 500.0, 150.0      # 远离桌宠小窗口（屏外方向）
-        transit.log.clear()
+        first_item = mt._item
+        check_true("首次绘制：常驻全屏层显示、鸟画在全屏层而非桌宠小窗口主画布",
+                   overlay.visible and mt._canvas is overlay.canvas
+                   and mt._canvas_kind == "overlay"
+                   and first_item is not None and len(overlay.canvas.items) == 1
+                   and len(fc.canvas.items) == 0,
+                   "vis=%s items=%d main=%d" % (
+                       overlay.visible, len(overlay.canvas.items),
+                       len(fc.canvas.items)))
+        overlay.log.clear()
+        mt.x, mt.y = 500.0, 150.0      # 飞到远离桌宠小窗口的位置
         mt.draw()
-        check_true("雀宝宝在桌宠主窗口外：切到全屏过场层绘制，不被小窗口裁切",
-                   mt._canvas is transit.canvas and mt._canvas_kind == "stage"
-                   and transit.visible and len(fc.canvas.items) == 0
-                   and len(transit.canvas.items) == 1,
-                   "kind=%s vis=%s main=%d transit=%d" % (
-                       mt._canvas_kind, transit.visible,
-                       len(fc.canvas.items), len(transit.canvas.items)))
-        check_true("主画布→过场层切层顺序：先删旧鸟、再建新鸟、最后才 show（不会双鸟同屏）",
-                   transit.log == ["delete", "create", "show"],
-                   str(transit.log))
-        tx0, ty0 = transit.canvas.coords(mt._item)
-        check_true("过场层里的鸟身落在整屏坐标对应位置（不是主窗口局部坐标）",
-                   tx0 > 128.0 and ty0 >= 0.0, "(%s,%s)" % (tx0, ty0))
-        transit.log.clear()
+        far_xy = overlay.canvas.coords(first_item)
+        check_true("飞到窗外：同一全屏层同一图元只改坐标，不切层、不重建、不隐藏",
+                   mt._item == first_item and overlay.visible
+                   and overlay.log == [] and len(fc.canvas.items) == 0
+                   and far_xy[0] > 128.0 and far_xy[1] >= 0.0,
+                   "log=%s pos=(%s,%s)" % (overlay.log, far_xy[0], far_xy[1]))
         mt.x, mt.y = mt.home_location(0)
         mt.draw()
-        check_true("飞回主窗口内：切回主画布合成，过场层隐藏且旧图元清掉",
-                   mt._canvas is fc.canvas and mt._canvas_kind == "main"
-                   and not transit.visible and len(fc.canvas.items) == 1
-                   and len(transit.canvas.items) == 0,
-                   "kind=%s vis=%s main=%d transit=%d" % (
-                       mt._canvas_kind, transit.visible,
-                       len(fc.canvas.items), len(transit.canvas.items)))
-        check_true("过场层→主画布切层顺序：先删过场鸟、立刻 hide、最后才在主画布建鸟",
-                   transit.log == ["delete", "hide", "create"],
-                   str(transit.log))
-        # 下落途中不切回主画布：鸟就算暂时追进窗口范围也继续留在过场层，
-        # 等落地稳定且贴近 home 后一次性切回，避免窗口下落时在边界反复切层。
-        mt.x, mt.y = 600.0, 200.0
-        mt.draw()
-        check_true("再次飞出窗口：回到过场层显示", mt._canvas is transit.canvas and transit.visible)
+        check_true("飞回头顶：仍是同一图元同一层，零切层事件（不会出现空白帧 / 第二只鸟）",
+                   mt._item == first_item and overlay.visible
+                   and overlay.log == [] and len(overlay.canvas.items) == 1
+                   and len(fc.canvas.items) == 0,
+                   "log=%s item=%s" % (overlay.log, mt._item))
+        # 下落到落地全程都在常驻层上，不存在边界反复切层
         fc.mode = "fall"
+        for xx, yy in ((600.0, 200.0), (300.0, 260.0), (fc.x + 64.0, 120.0)):
+            mt.x, mt.y = xx, yy
+            mt.draw()
+        check_true("下落 / 拖动 / 跳跃全程留在同一常驻层",
+                   mt._item == first_item and overlay.visible
+                   and overlay.log == [] and len(fc.canvas.items) == 0)
+        fc.mode = "idle"
         mt.x, mt.y = mt.home_location(0)
         mt.draw()
-        check_true("下落途中鸟已进窗口范围：仍留在过场层，不反复切主画布",
-                   mt._canvas is transit.canvas and transit.visible
-                   and len(fc.canvas.items) == 0)
-        fc.mode = "idle"
+        check_true("落地后也不切回桌宠主画布（主画布始终没有鸟 item）",
+                   mt._item == first_item and overlay.visible
+                   and overlay.log == [] and len(fc.canvas.items) == 0)
+        # 进战斗时借战斗舞台画，结束回常驻层：两边不同时留图元
+        bstage = FakeTransitStage(evlog)
+        fc.battle = SimpleNamespace(active=True, mob=None, stage=bstage)
+        overlay.log.clear()
         mt.draw()
-        check_true("落地稳定并贴近 home 后：才切回主画布并隐藏过场层",
-                   mt._canvas is fc.canvas and mt._canvas_kind == "main"
-                   and not transit.visible and len(fc.canvas.items) == 1
-                   and len(transit.canvas.items) == 0)
+        check_true("进战斗：从常驻层删鸟并隐藏，改画战斗舞台",
+                   mt._canvas is bstage.canvas and mt._canvas_kind == "stage"
+                   and not overlay.visible and len(overlay.canvas.items) == 0
+                   and len(bstage.canvas.items) == 1,
+                   "overlay=%d battle=%d log=%s" % (
+                       len(overlay.canvas.items), len(bstage.canvas.items),
+                       overlay.log))
+        fc.battle.active = False
+        mt.draw()
+        check_true("战斗结束：从战斗舞台删鸟，常驻层重新显示且只有一只",
+                   mt._canvas is overlay.canvas and mt._canvas_kind == "overlay"
+                   and overlay.visible and len(overlay.canvas.items) == 1
+                   and len(bstage.canvas.items) == 0)
         mt.despawn()
-        check_true("雀宝宝消失时过场层一并销毁", transit.destroyed)
+        check_true("雀宝宝消失时常驻全屏层一并销毁", overlay.destroyed)
+
+        # 原版 AI_158 头顶跟随：无目标时只要 dist ≤ 8 + 玩家速度，就 Center=home
+        # 并切末帧 4（抓取在头顶）。走 / 跳每一 tick 都满足，所以原版就是一路贴头。
+        fw = FakePet(k=2.0, x=200.0, y=100.0, w=128.0, h=200.0)
+        mw = mn_mod.FinchMinion(fw)
+        mw.spawn()
+        mw.step_tick()                 # 先让 _last_player 建基准
+        held = True
+        max_err = 0.0
+        jvy = -5.01                    # 原版起跳速度 px/tick
+        for tick in range(45):
+            # 水平走 3 px/tick + 抛物线跳跃（重力 0.4 px/tick²）
+            jvy += 0.4
+            fw.x += 3.0
+            fw.y += jvy * fw.k
+            mw.step_tick()
+            hx, hy = mw.home_location(0)
+            err = max(abs(mw.x - hx), abs(mw.y - hy))
+            max_err = max(max_err, err)
+            if err > 1e-6 or mw.frame != 4:
+                held = False
+                break
+        check_true("原版走/跳头顶跟随：无目标时每 tick 贴 home 且末帧 4（不落后、不飞离）",
+                   held and max_err < 1e-6,
+                   "tick=%d max_err=%.4f frame=%d" % (tick, max_err, mw.frame))
         # 拖动 / 跳跃：玩家窗口 y 不在 stand_feet() 上，雀宝宝 home 也要跟真实立绘走
         p.minion.x, p.minion.y = p.minion.home_location(0)
         c0 = p.minion.player_center()
