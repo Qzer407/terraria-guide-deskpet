@@ -137,7 +137,7 @@ def dash(pet):
 
 
 def chop_tree(pet):
-    """砍树：树长在手边，三斧子放倒，掉三个苹果（细节全在 scenes/tree.py）。"""
+    """砍树：铜斧每击 8 伤、13 斧放倒，掉原版木材（每格 1~2）和橡实（细节在 scenes/tree.py）。"""
     if not _awake(pet):
         return
     if pet.chop.active:
@@ -158,7 +158,7 @@ def go_fishing(pet):
 
 
 def mine(pet):
-    """挖矿：抡三镐，崩石头和铜矿（细节在 scenes/mining.py）。"""
+    """挖矿：原版铜镐 3 镐一块，敲石头和铜矿各掉 1 件（细节在 scenes/mining.py）。"""
     if not _awake(pet):
         return
     if pet.mining.active:

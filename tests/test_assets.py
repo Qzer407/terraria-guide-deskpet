@@ -76,6 +76,7 @@ def main():
 
     # ---------- 5. 战利品表能用 ----------
     expected_loot = {"coin", "coin_silver", "coin_gold", "apple",
+               "wood", "acorn",
                "fish", "crate", "stone", "copper_ore",
                "tombstone"} | {"tombstone_%d" % i for i in range(1, 11)}
     check_true("战利品图标表齐全",

@@ -32,8 +32,13 @@ from deskpet import fx, sfx
 FISH_PAD_X = 44
 FISH_PAD_TOP = 12       # 竿梢比手高出小半个人，得往头顶借一点
 
-# 下面四个节拍 / 落点为桌面观感值：原版钓鱼动画未公开固定帧秒数，WAIT 时长按
-# 水体+渔力掷骰，CAST/BITE/REEL 只用于把动作分段演出来，REACH 是浮标离身位。
+# 鱼线得压在主立绘上面：以前只 raise 了浮标、没 raise 线，线又是暗灰 1px，
+# 被立绘整条盖在后面看起来就是「没有鱼线」。现在用原版浅色鱼线观感 +
+# 每帧 sprite.draw 之后 front() 重提「线 → 浮标」。
+# 等待时长：原版木钓竿渔力 5 时浮标计时约 660/(1~2 + 5/30 + 1~2) ≈ 4.4 秒，
+# 有 1/60 概率 +60 提前咬钩；桌宠取 2.6~5.4 秒覆盖这个分布。
+# 木匣 10%（原版无宝匣药水时独立 10% 掷骰）；其余为森林基础鱼种鲈鱼。
+# 出处：Terraria 1.4.5.8 Projectile.cs FishingCheck / AI_061_FishingBobber（L71902-71918）。
 CAST = 0.45             # 甩出去
 WAIT = (2.6, 5.4)       # 浮标在水面等鱼咬钩
 BITE = 0.55             # 咬钩到收线之间（浮标下沉 + 水花）
@@ -103,7 +108,8 @@ class Fishing:
         """鱼线 + 浮标。只在开竿时建一次，之后每帧只改坐标。"""
         pet = self.pet
         k = pet.k
-        self.line = pet.canvas.create_line(0, 0, 0, 0, fill="#8a8578", width=1)
+        self.line = pet.canvas.create_line(0, 0, 0, 0, fill="#ece8d8",
+                                           width=max(1, int(round(k))))
         # 原版浮标是上红下白的小圆头，这里用两个矩形拼（画布只有色键，不糊边）
         w = max(2, int(round(3 * k)))
         self.bob_top = pet.canvas.create_rectangle(0, 0, w, w, fill="#e23a2e", width=0)
@@ -198,6 +204,21 @@ class Fishing:
             # 浮标得压在立绘上面（立绘每换一帧都会重贴一张图）
             pet.canvas.tag_raise(self.bob_top)
             pet.canvas.tag_raise(self.bob_bot)
+        except Exception:
+            pass
+
+    def front(self):
+        """主循环在 sprite.draw 之后调：把鱼线和浮标重新提到最上层。
+
+        Tk 的 z 序按创建先后排；立绘每换一帧 / _set_pad 重建都会盖到
+        早先建好的 line 上，所以每帧画完立绘后都要按「线→浮标」重提一次。
+        """
+        if not self.active or self.line is None:
+            return
+        try:
+            for item in (self.line, self.bob_top, self.bob_bot):
+                if item is not None:
+                    self.pet.canvas.tag_raise(item)
         except Exception:
             pass
 

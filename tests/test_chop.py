@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""砍树：树出场 → 三斧子 → 倒 → 掉三个苹果 → 苹果能捡、能喂。
+"""砍树：树出场 → 13 斧（铜斧每击 8 伤，树 HP100）→ 当场消失 → 掉原版木材 + 橡实。
 
 跑：python tests\test_chop.py
 """
@@ -17,9 +17,19 @@ from deskpet.scenes import tree as chop
 def main():
     p = pet()
     print("[info] 开始                       画布 %s，苹果 %d 个" % (p._win_size(), p.apples))
+    drops = []
+    _orig_drop_loot = p.drop_loot
+
+    def _spy_drop_loot(sx, sy, kind="coin", *, stack=1):
+        drops.append((kind, int(stack)))
+        return _orig_drop_loot(sx, sy, kind, stack=stack)
+
+    p.drop_loot = _spy_drop_loot
 
     # ---- 1 点一下 ----
-    a_before = p.apples          # 脚边掉的苹果可能当场就被捡走，下面按「地上 + 已捡」合计
+    a_before = p.apples          # 砍树不再掉苹果，下面验证苹果数不变
+    w_before = p.inventory.count_main("wood")
+    ac_before = p.inventory.count_main("acorn")
     p.chop_tree()
     pump(p, 0.12)
     check("点了就进砍树动作", p.mode == "chop")
@@ -60,19 +70,24 @@ def main():
           bool(xs) and (max(xs) - min(xs)) >= 30,
           "底行宽 %s" % ((max(xs) - min(xs)) if xs else 0))
 
-    # 被砍裂纹走原版现成 TileCracks 帧叠加：三斧分别叠第 0/1/2 行，
-    # 帧随斧数变密；树干本身保持完整，不挖像素、不画裂痕线。
-    check("三档裂纹帧取自裂纹表不同行",
-          art._crack_frame(1).tobytes() != art._crack_frame(3).tobytes(),
-          "1 斧和 3 斧裂纹帧相同")
+    # 铜斧每击 8 伤、树 HP100 → 13 斧；裂纹表 4 行（0/1/2/3 行），按斧数推进
+    check("铜斧每击 8 伤，13 斧砍倒",
+          chop.AXE_HIT == 8 and chop.CHOP_HP == 100 and chop.CHOPS == 13
+          and chop.crack_stage(13) == 4 and chop.crack_stage(1) == 1,
+          "hit=%d hp=%d chops=%d stage=%d/%d" % (
+              chop.AXE_HIT, chop.CHOP_HP, chop.CHOPS,
+              chop.crack_stage(1), chop.crack_stage(13)))
+    check("四档裂纹帧取自裂纹表不同行",
+          len({art._crack_frame(d).tobytes() for d in (1, 2, 3, 4)}) == 4,
+          "裂纹档数不足 4")
     base = art.tree_art(chop.TREE_GAME_H, 1.0, 0)
-    for d in (1, 2, 3):
+    for d in (1, 2, 3, 4):
         im = art.tree_art(chop.TREE_GAME_H, 1.0, d)
         diff = sum(1 for y in range(im.height - art.TREE_HIT_UP - art.CRACK_FRAME,
                                     im.height - art.TREE_HIT_UP + art.CRACK_FRAME // 2)
                    for x in range(*art.TREE_TRUNK_X)
                    if im.getpixel((x, y)) != base.getpixel((x, y)))
-        check("第 %d 斧在树干上叠了裂纹" % d, diff > 0, "差异 %d 像素" % diff)
+        check("第 %d 档在树干上叠了裂纹" % d, diff > 0, "差异 %d 像素" % diff)
 
     # ---- 1.5 第一斧咬进树干：崩木屑 ----
     pump(p, chop.HIT_AT + 0.06)
@@ -105,17 +120,17 @@ def main():
           list(co0) == [0.0, 0.0] and list(co1) == [0.0, 0.0],
           "%s / %s" % (co0, co1))
 
-    # ---- 2 三斧子后崩开（原版：树当场消失 + 木屑尘，不是整棵倒下）----
+    # ---- 2 十三斧后崩开（原版：树当场消失 + 木屑尘，不是整棵倒下）----
     # pump 是按真实时间推进的，一把全跑到「崩开之后」就抓不到那一瞬了，
-    # 所以先跑到第三斧附近，再用 20ms 的小步逼近 burst 那一帧。
-    pump(p, chop.CHOPS * chop.SWING - 0.6)
-    t_end = timebase.now() + 2.0
+    # 所以先跑到最后一斧附近，再用 20ms 的小步逼近 burst 那一帧。
+    pump(p, chop.CHOPS * chop.SWING - 0.6 - 0.52)
+    t_end = timebase.now() + 2.5
     best = list(p.chop.chips)
     while timebase.now() < t_end and not (p.chop.phase == "burst" and p.chop.chips):
         pump(p, 0.02)
         if len(p.chop.chips) > len(best):
             best = list(p.chop.chips)
-    check("砍够三下就进崩开", p.chop.hits >= chop.CHOPS, "hits=%d" % p.chop.hits)
+    check("砍够 13 下就进崩开", p.chop.hits >= chop.CHOPS, "hits=%d" % p.chop.hits)
     check("阶段是 burst 不是 fall", p.chop.phase == "burst",
           "phase=%s" % p.chop.phase)
     check("树当场消失了", p.chop.item is None)
@@ -131,20 +146,40 @@ def main():
     pump(p, chop.BURST_TIME + 0.12)
     check("树收场了", not p.chop.active and p.chop.win is None)
     check("木屑也收干净了", not p.chop.chips)
-    dropped = len(p.loot_sys.dots) + (p.apples - a_before)   # 当场被捡走的那颗也算
-    check("掉了三个苹果", dropped == chop.APPLES,
-          "地上 %d 件，已经捡 %d 个" % (len(p.loot_sys.dots), p.apples - a_before))
+    # 原版 KillTile_GetTreeDrops：16 格每格 1~2 木材（总计 16~32），
+    # 3 处叶丛各 50% 掉 1 橡实（0~3），没有固定苹果掉落
+    wood_piles = [n for k, n in drops if k == "wood"]
+    acorn_drops = [n for k, n in drops if k == "acorn"]
+    wood_total = sum(wood_piles)
+    check("木材总量按 16 格 × 每格 1~2（16~32）",
+          16 <= wood_total <= 32, "木材=%d（%s）" % (wood_total, wood_piles))
+    check("木材分成 3 堆掉落", len(wood_piles) == 3, str(wood_piles))
+    check("橡实按 3 处叶丛 50% 掷骰（0~3 颗）",
+          0 <= len(acorn_drops) <= 3 and all(n == 1 for n in acorn_drops),
+          str(acorn_drops))
+    check("砍树不再固定掉苹果", not any(k == "apple" for k, _ in drops),
+          str(drops))
     kinds = {d.kind for d in p.loot_sys.dots}
-    check("掉的是苹果（可能已按原版直接进兜）", (not kinds) or kinds == {"apple"}, str(kinds))
+    check("地上只可能是木材或橡实",
+          (not kinds) or kinds <= {"wood", "acorn"}, str(kinds))
 
     # ---- 3 自己走过去捡 ----
-    pump(p, 4.0)
-    check("苹果进了苹果仓", p.apples == a_before + chop.APPLES,
+    pump(p, 6.0)
+    check("木材全部进背包",
+          p.inventory.count_main("wood") == w_before + wood_total,
+          "%d -> %d（应 +%d）" % (w_before, p.inventory.count_main("wood"), wood_total))
+    check("橡实全部进背包",
+          p.inventory.count_main("acorn") == ac_before + len(acorn_drops),
+          "%d -> %d（应 +%d）" % (ac_before, p.inventory.count_main("acorn"),
+                                 len(acorn_drops)))
+    check("苹果数不变（砍树不掉苹果）", p.apples == a_before,
           "%d -> %d" % (a_before, p.apples))
     check("地上收干净了", not p.loot_sys.dots)
 
     # ---- 4 喂食吃存货 ----
     # 原版 ItemCheck：起手同一 tick 扣物品 + AddBuff(Well Fed)，动画再播 17 tick
+    # 砍树不再掉苹果（原版砍树主掉落是木材/橡实），这里先补库存再验投喂消费
+    p.apples = max(p.apples, 3)
     before = p.apples
     p.feed()
     check("喂食起手立刻扣苹果并进入吃动画",
@@ -160,18 +195,18 @@ def main():
           "mode=%s %d -> %d" % (p.mode, before, p.apples))
     pump(p, 1.6)
 
-    # ---- 5 中途被打断：树跟着收，苹果一颗都不掉 ----
+    # ---- 5 中途被打断：树跟着收，木材/橡实一件都不掉 ----
     p.set_mode("idle")
     p.chop_tree()
     pump(p, 0.3)
     check("又种了一棵", p.chop.active)
-    n_before = len(p.loot_sys.dots)
+    n_before = len(drops)
     p.set_mode("idle")          # 模拟接管 / 别的动作抢走 mode
     pump(p, 0.15)
     check("被打断时树收掉", not p.chop.active and p.chop.win is None)
     pump(p, 2.2)
-    check("被打断就不掉苹果", len(p.loot_sys.dots) == n_before,
-          "地上 %d 件" % len(p.loot_sys.dots))
+    check("被打断就不掉任何东西", len(drops) == n_before,
+          "掉落调用 %d -> %d" % (n_before, len(drops)))
 
     # ---- 6 存档 ----
     class Fake:

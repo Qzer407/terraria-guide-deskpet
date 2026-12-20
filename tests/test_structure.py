@@ -98,9 +98,15 @@ def main():
     long_names = [n for n in labels if len(n) > 2]
     check_true("动作菜单名不超过两个字", bool(labels) and not long_names,
                "共 %d 项，超标：%s" % (len(labels), long_names or "无"))
-    check_true("动作菜单里是「招手」不是「摸头」",
-               "招手" in labels and "摸头" not in labels,
+    # 动作菜单只保留原版玩家确有的动作；招手/蜷缩/打滚/上窗已移除
+    original_actions = {"投喂", "砍树", "钓鱼", "挖矿", "散步", "奔跑", "跳跃", "睡觉"}
+    check_true("动作菜单里全是原版有依据的动作",
+               set(labels) == original_actions,
                "动作菜单：%s" % "、".join(labels))
+    removed = {"招手", "蜷缩", "打滚", "上窗"}
+    check_true("非原版菜单项已移除",
+               not (set(labels) & removed),
+               "还在：%s" % "、".join(sorted(set(labels) & removed)))
     top_labels = [p.menu.entrycget(i, "label")
                   for i in range(p.menu.index("end") + 1)
                   if p.menu.type(i) != "separator"]

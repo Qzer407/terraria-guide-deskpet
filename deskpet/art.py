@@ -563,9 +563,10 @@ TREE_BRANCH_YS = (104, 166)
 # 图格上会摧毁整棵树」，攻略也让人「left-click on the BASE of a tree」。
 TREE_HIT_UP = 32
 # 裂纹表 TileCracks.png：4 行 x 6 列、每帧 18x18，行号越大裂纹越密；
-# 砍 1/2/3 斧分别叠加到第 0/1/2 行的现成裂纹帧上（不挖树干像素、不画裂痕线）。
+# 砍树 13 击按 1/4/7/10 斧推进到第 0/1/2/3 行的现成裂纹帧上
+# （不挖树干像素、不画裂痕线）。挖矿 3 镐同样直接用这 4 档。
 CRACK_FRAME = 18
-CRACK_ROW = (0, 1, 2)
+CRACK_ROW = (0, 1, 2, 3)
 
 
 def _tall_tree(game_h: int) -> Image.Image:
@@ -602,6 +603,37 @@ def _tall_tree(game_h: int) -> Image.Image:
     # 4. 树冠压在最上面（居中 1px）
     out.alpha_composite(top, ((TREE_W - top.width) // 2, 0))
     return out
+
+
+_MINE_TILES: dict[tuple, Image.Image] = {}
+
+
+def mine_tile(kind: str, k: float = 1.0, crack: int = 0) -> Image.Image:
+    """原版矿块图块（16x16 游戏像素）+ 原版 TileCracks 裂纹，按 k 最近邻放大。
+
+    kind: "stone" 对应 Tiles_1 左上角 16x16 实心石块；
+          "copper_ore" 对应 Tiles_7 左上角 16x16 铜矿块。
+    crack: 0 无裂纹，1~4 取 TileCracks 对应行。两行都是原版现成贴图，
+    不画任何程序图形。
+    """
+    kind = "copper_ore" if kind == "copper_ore" else "stone"
+    crack = max(0, min(int(crack), len(CRACK_ROW)))
+    key = (kind, crack)
+    im = _MINE_TILES.get(key)
+    if im is None:
+        path = paths.COPPER_ORE_TILE if kind == "copper_ore" else paths.STONE_TILE
+        im = Image.open(path).convert("RGBA")
+        if im.size != (16, 16):
+            im = im.crop((0, 0, 16, 16))
+        if crack > 0:
+            frame = _crack_frame(crack).crop((1, 1, 17, 17))
+            im = im.copy()
+            im.alpha_composite(frame)
+        _MINE_TILES[key] = im
+    if abs(k - 1.0) < 1e-6:
+        return im
+    edge = max(6, int(round(16 * k)))
+    return im.resize((edge, edge), Image.NEAREST)
 
 
 _CRACK_FRAMES: dict[int, Image.Image] = {}

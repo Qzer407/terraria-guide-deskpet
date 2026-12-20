@@ -87,6 +87,8 @@ ITEMS: dict[str, ItemDef] = {
     "copper_ore": ItemDef("copper_ore", "铜矿", paths.COPPER_ORE,
                           category="material"),
     "wood": ItemDef("wood", "木材", paths.WOOD_ITEM, category="material"),
+    # 原版 ItemID 27 / Lang「橡实」，森林树底部 50% 掉落
+    "acorn": ItemDef("acorn", "橡实", paths.ACORN, category="material"),
     "tombstone": ItemDef("tombstone", "墓碑", paths.TOMBSTONE_ITEM,
                          category="misc"),
     "wooden_arrow": ItemDef("wooden_arrow", "木箭", paths.WOODEN_ARROW,
@@ -123,6 +125,8 @@ LOOT_ITEM = {
     "coin_silver": ("silver_coin", 1),
     "coin_gold": ("gold_coin", 1),
     "apple": ("apple", 1),
+    "wood": ("wood", 1),
+    "acorn": ("acorn", 1),
     "fish": ("bass", 1),
     "crate": ("crate", 1),
     "stone": ("stone", 1),

@@ -145,6 +145,12 @@ MATERIALS = os.path.join(ITEMS, "materials")
 WOODEN_CRATE = os.path.join(MATERIALS, "wooden_crate", "wooden_crate.png")
 STONE_BLOCK = os.path.join(MATERIALS, "stone_block", "stone_block.png")
 COPPER_ORE = os.path.join(MATERIALS, "copper_ore", "copper_ore.png")
+# 橡实：原版 ItemID 27 / Item_27.png（20x20），砍倒树掉落的种子
+ACORN = os.path.join(MATERIALS, "acorn", "acorn.png")
+# 世界图块（不是物品图标）：Tiles_1 / Tiles_7 图集左上角 16x16 实心格，
+# 挖矿时直接贴在被敲的矿块上，配原版 TileCracks 裂纹
+STONE_TILE = os.path.join(ASSETS, "effects", "mining", "stone_tile.png")
+COPPER_ORE_TILE = os.path.join(ASSETS, "effects", "mining", "copper_ore_tile.png")
 
 # ---------------- 场景 ---------------- #
 # 森林树：原版 1.4 的树是**三段拼**的，不是一整张图 ——
@@ -202,7 +208,9 @@ LOOT = {
     "coin": COPPER_COIN,
     "coin_silver": SILVER_COIN,
     "coin_gold": GOLD_COIN,
-    "apple": APPLE,          # 砍树掉的苹果，捡到进苹果仓
+    "apple": APPLE,          # 苹果（摇树/旧存档保留），捡到进苹果仓
+    "wood": WOOD_ITEM,       # 砍树每格掉的木材
+    "acorn": ACORN,          # 砍倒树底部掉的原版橡实
     "fish": BASS,            # 钓鱼钓上来的鲈鱼，进鱼仓
     "crate": WOODEN_CRATE,   # 钓鱼偶尔钓上木匣
     "stone": STONE_BLOCK,    # 挖矿崩出来的石头

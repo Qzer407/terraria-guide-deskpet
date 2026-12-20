@@ -47,8 +47,10 @@ def build_menu(pet):
 
     # ---------- 动作 ----------
     # 名字一律两个字：菜单窄，长了容易顶到屏幕边上，扫一眼也快
+    # 只保留泰拉瑞亚原版玩家确有的动作：投喂（吃东西）、砍树、钓鱼、
+    # 挖矿、散步/奔跑/跳跃（移动）、睡觉。招手/蜷缩/打滚/上窗不是原版
+    # 玩家动作，从菜单移除（旧方法留接口兼容测试/旧调用）。
     act = _sub(pet, "动作")
-    act.add_command(label="招手", command=pet.pet_head)
     act.add_command(label="投喂", command=pet.feed)
     act.add_separator()
     act.add_command(label="砍树", command=pet.chop_tree)
@@ -57,10 +59,7 @@ def build_menu(pet):
     act.add_separator()
     act.add_command(label="散步", command=pet.wander)
     act.add_command(label="奔跑", command=pet.dash)
-    act.add_command(label="蜷缩", command=pet.curl_up)
-    act.add_command(label="打滚", command=pet.roll)
     act.add_command(label="跳跃", command=pet.jump)
-    act.add_command(label="上窗", command=pet.menu_perch)
     act.add_separator()
     act.add_command(label="睡觉", command=pet.sleep)
 

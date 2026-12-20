@@ -85,8 +85,10 @@ class LootDot:
     不影响碰撞/拾取判定。
     """
 
-    def __init__(self, root, kind, x, y, size, photo, visibility_api=None):
+    def __init__(self, root, kind, x, y, size, photo, visibility_api=None,
+                 stack=1):
         self.kind = kind
+        self.stack = max(1, int(stack))   # 这一堆物品件数（原版可堆叠掉落）
         self.size = size
         self.photo = photo          # 必须留引用，不然 PhotoImage 会被回收
         self.x = float(x)
@@ -202,6 +204,8 @@ class LootSystem:
             "coin_silver": self.take_silver,
             "coin_gold": self.take_gold,
             "apple": self.take_apple,
+            "wood": self.take_wood,
+            "acorn": self.take_acorn,
             "fish": self.take_fish,
             "crate": self.take_crate,
             "stone": self.take_stone,
@@ -477,7 +481,7 @@ class LootSystem:
 
     # ---------------- 掉在地上 ---------------- #
     def drop(self, sx, sy, kind="coin", *, vx=0.0, vy=0.0,
-             platform_rect=None, floor_bottom=None):
+             platform_rect=None, floor_bottom=None, stack=1):
         """在 (sx, sy) 掉一件原版掉落物，等向导自己走过去捡。
 
         kind 就是 pet_art.LOOT_PATHS 里的键：coin / coin_silver / coin_gold。
@@ -526,7 +530,7 @@ class LootSystem:
         if sy < floor:
             y_top = sy - size
         dot = LootDot(pet.root, kind, x, y_top, size, photo,
-                      visibility_api=self._vis)
+                      visibility_api=self._vis, stack=stack)
         dot.floor_bottom = floor
         dot.base_y = floor - size
         dot.platform_rect = platform_rect
@@ -777,7 +781,7 @@ class LootSystem:
 
     def _finish(self, dot):
         """PickupItem：背包收得下才消失并播原版拾取音；满包时留在原地。"""
-        if not self.can_collect(dot.kind):
+        if not self.can_collect(dot.kind, getattr(dot, "stack", 1)):
             return False
         sfx.play("pickup")
         if dot in self.dots:
@@ -792,7 +796,7 @@ class LootSystem:
         """兼容旧接口名。"""
         return self._finish(dot)
 
-    def can_collect(self, kind: str) -> bool:
+    def can_collect(self, kind: str, n: int = 1) -> bool:
         """背包是否还有位置收下这件掉落物（满包不销毁、不吞物品）。"""
         entry = inv_mod.LOOT_ITEM.get(kind)
         if entry is None:
@@ -800,8 +804,8 @@ class LootSystem:
         inv = getattr(self.pet, "inventory", None)
         if inv is None:
             return True
-        item_id, n = entry
-        return inv.can_add(item_id, n)
+        item_id, unit = entry
+        return inv.can_add(item_id, unit * max(1, int(n)))
 
     def collect(self, dot):
         take = self.take.get(dot.kind)
@@ -839,6 +843,14 @@ class LootSystem:
             pet.mood = min(100.0, pet.mood + 1.2)
             pet.hunger = min(100.0, pet.hunger + 4.0)
 
+    def take_wood(self, dot):
+        """砍树掉的木材：按这一堆的件数进主背包（原版 ItemID 9）。"""
+        self._add_item("wood", getattr(dot, "stack", 1))
+
+    def take_acorn(self, dot):
+        """砍倒树底部掉的原版橡实：进主背包（ItemID 27）。"""
+        self._add_item("acorn", getattr(dot, "stack", 1))
+
     def take_fish(self, dot):
         """钓上来的鲈鱼：进主背包。"""
         pet = self.pet
@@ -853,7 +865,7 @@ class LootSystem:
             pet.mood = min(100.0, pet.mood + 3.0)
 
     def take_stone(self, dot):
-        self._add_item("stone")
+        self._add_item("stone", getattr(dot, "stack", 1))
 
     def take_tombstone(self, dot):
         """挖掉的墓碑掉对应样式的墓碑物品（WorldGen 掉物表 style 0~10）。"""
@@ -862,7 +874,7 @@ class LootSystem:
     def take_ore(self, dot):
         """铜矿：进主背包。"""
         pet = self.pet
-        if self._add_item("copper_ore"):
+        if self._add_item("copper_ore", getattr(dot, "stack", 1)):
             pet.mood = min(100.0, pet.mood + 0.6)
 
     # ---------------- 去哪捡（桌宠 AI 寻路） ---------------- #

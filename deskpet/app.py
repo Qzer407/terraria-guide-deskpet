@@ -1207,9 +1207,9 @@ class DeskPet:
     def _flying(self):
         return self.loot_sys.flying
 
-    def drop_loot(self, sx, sy, kind="coin"):
+    def drop_loot(self, sx, sy, kind="coin", *, stack=1):
         """在 (sx, sy) 掉一件掉落物（怪死时由 mobs/abilities.py 调）。"""
-        return self.loot_sys.drop(sx, sy, kind)
+        return self.loot_sys.drop(sx, sy, kind, stack=stack)
 
     def _same_level(self, dot, tol=None) -> bool:
         return self.loot_sys.same_level(dot, tol)
@@ -2604,6 +2604,18 @@ class DeskPet:
         else:
             self._set_pad(0, 0)
         self.sprite.draw(t)
+        # 鱼线/浮标、被挖的矿块：立绘（以及 _set_pad 重建后的立绘）画完后
+        # 重新提到上层，否则先建的它们会被后贴的立绘盖住（钓竿看起来没鱼线）。
+        if self.mode == "fish":
+            try:
+                self.fishing.front()
+            except Exception as exc:
+                crash.log_error("钓鱼绘制", exc)
+        elif self.mode == "mine":
+            try:
+                self.mining.front()
+            except Exception as exc:
+                crash.log_error("矿块绘制", exc)
         # 雀宝宝画在当前最上层的画布（战斗舞台 / 事件舞台 / 主画布）
         try:
             self.minion.draw()

@@ -35,9 +35,13 @@ from deskpet import scaling, sfx, visibility
 from deskpet.win32 import (KEY, make_click_through, place_at_bottom,
                            place_below, virtual_screen)
 
-# 一棵树砍几下倒。原版按斧力敲击破块，铜斧 35% 斧力；桌宠简化固定 3 斧，
-# 属桌面观感值，未照搬原版每块耐久敲击次数。
-CHOPS = 3
+# 原版 1.4.5.8 Player.cs L51134：斧砍树每击伤害 = int(axe * 1.2f)。
+# 铜斧 3506 axe=7 → 每击 int(7*1.2)=8；树图格 HP 上限 100（HitTile.cs）
+# → 13 击（13*8=104 ≥ 100）砍倒。出处：terraria-guide-deskpet 对齐记录。
+AXE_POWER = 7
+AXE_HIT = int(AXE_POWER * 1.2)      # 8
+CHOP_HP = 100
+CHOPS = 13                          # ceil(100 / 8) = 13 斧
 # 铜斧出处：斧力 35%、伤 3、击退 4.5、暴击 4%；useTime 21 tick(0.35s)、
 # Use animation 30 tick(0.5s)（zenith）。桌宠 SWING 对齐挥砍动画 30 tick=0.5s；
 # 挥砍帧 21→24→22 以 8fps 铺在这 0.5s 内。
@@ -59,9 +63,39 @@ BURST_N = 80               # 崩开时整棵树（每一格各一蓬）喷多少
 # （wiki：多数树 9-20 格、长成要 16 格净空）。原生贴图只有 8.9 格（76x142），
 # 所以树干按原版那 8 行「纯树干」一节一节往上接，树冠大小不动 —— 原版高树就是这么长的。
 TREE_GAME_H = 256
-# 砍完掉几颗苹果。原版树砍倒掉橡实(acorn)，不掉苹果；苹果是桌宠素材替换的掉落，
-# 数量 3 为自造观感值，待木材/橡实收集闭环拍板。
-APPLES = 3
+# 原版砍树掉落（WorldGen.KillTile_GetTreeDrops，1.4.5.8）：
+#   · 每格树图格基础掉 1 木材；若 rand.Next(35) <= axe(7) 或 rand.Next(3)==0
+#     再额外掉 1 木材 → 每格 1~2 木材，没有固定苹果；
+#   · 底部树干（frameY>=198）50% 掉 1 橡实；森林树有 3 处叶丛，
+#     对应原版每片叶子 50% 掉 1 橡实。
+# 桌宠树高 16 格 = 16 个树图格；木材按 3 堆放地上（避免桌上同时开 20 多扇
+# 掉落物小窗），每堆带件数，全部捡完总数和逐格掉一致。
+TREE_TILES = 16
+WOOD_PILE_COUNT = 3
+LEAF_PATCHES = 3
+ACORN_CHANCE = 0.5
+# 裂纹表 TileCracks 共 4 档；13 击按 1/4/7/10 斧推进到第 0/1/2/3 行。
+CRACK_STAGES = 4
+
+
+def crack_stage(hits: int) -> int:
+    """把 0~13 击映射到原版裂纹表的 1~4 档（0 击不叠裂纹）。"""
+    if hits <= 0:
+        return 0
+    return min(CRACK_STAGES, 1 + (hits - 1) * CRACK_STAGES // CHOPS)
+
+
+def roll_tree_drops(rand=None):
+    """按原版 KillTile_GetTreeDrops 掷一棵 16 格树的（木材数, 橡实数）。"""
+    rnd = rand or random
+    wood = 0
+    for _ in range(TREE_TILES):
+        wood += 1
+        # 原版 genRand.Next(35) <= axe || Main.rand.Next(3) == 0
+        if rnd.randint(0, 34) <= AXE_POWER or rnd.randint(0, 2) == 0:
+            wood += 1
+    acorns = sum(1 for _ in range(LEAF_PATCHES) if rnd.random() < ACORN_CHANCE)
+    return wood, acorns
 
 
 class ChopTree:
@@ -84,7 +118,7 @@ class ChopTree:
         self.cw = self.ch = 0
         self._sig = None
         self.chips = []             # 崩出来的木屑 / 叶子
-        self.dmg = 0                # 已经砍中几斧（0~3），决定树上裂纹多重
+        self.dmg = 0                # 已经砍中几斧（0~13），裂纹按 crack_stage 折算
         self._last_step = 0.0
         self._top = None            # 树窗上一次的置顶状态（跟人走，别每帧重设）
         self._stack_at = 0.0        # 下一次重排 Z 序的时刻
@@ -97,7 +131,7 @@ class ChopTree:
             return
         pet = self.pet
         k = pet.k
-        img = pet_art.tree_art(TREE_GAME_H, k, self.dmg)
+        img = pet_art.tree_art(TREE_GAME_H, k, crack_stage(self.hits))
         self.img = img
         self.w, self.h = img.size
         wpet = pet._win_size()[0]
@@ -140,10 +174,13 @@ class ChopTree:
         pet.set_mode("chop")
         return True
 
-    def stop(self, drop_apples=True):
+    def stop(self, drop_apples=True, drop_loot=None):
         pet = self.pet
-        if drop_apples and self.active and self.hits >= CHOPS:
-            self._drop_apples()
+        # drop_apples 是旧参数名（states/tests 传 False 收场不掉东西）；
+        # drop_loot 是语义更清楚的新别名，二者任一为 False 都不掉。
+        should_drop = drop_apples if drop_loot is None else drop_loot
+        if should_drop and self.active and self.hits >= CHOPS:
+            self._drop_tree_loot()
         self._close_window()
         if self.active and pet.mode == "chop":
             pet.set_mode("idle")
@@ -152,13 +189,26 @@ class ChopTree:
         self.img = None
         self.chips = []
 
-    def _drop_apples(self):
+    def _drop_tree_loot(self):
+        """按原版 KillTile_GetTreeDrops 掉木材（3 堆，每堆带件数）和橡实。"""
         pet = self.pet
         bx, by = self.base_screen
         k = pet.k
-        for i in range(APPLES):
-            off = (i - (APPLES - 1) / 2.0) * 9.0 * k
-            pet.drop_loot(bx + off, by, "apple")
+        wood, acorns = roll_tree_drops()
+        # 木材分成 3 堆，左右错开落在树根附近
+        piles = []
+        base, rem = divmod(wood, WOOD_PILE_COUNT)
+        for i in range(WOOD_PILE_COUNT):
+            n = base + (1 if i < rem else 0)
+            if n > 0:
+                piles.append(n)
+        for i, n in enumerate(piles):
+            off = (i - (len(piles) - 1) / 2.0) * 12.0 * k
+            pet.drop_loot(bx + off, by, "wood", stack=n)
+        # 橡实逐颗掉（原版每片叶子 50% 掉 1 颗）；苹果不是砍树主掉落
+        for i in range(acorns):
+            off = random.uniform(-14.0, 14.0) * k
+            pet.drop_loot(bx + off, by, "acorn")
 
     # ---------------- 窗口 ---------------- #
     def _open_window(self):
@@ -427,7 +477,7 @@ class ChopTree:
                 self.hits = done + 1
                 self.dmg = self.hits
                 # 树上叠一层裂纹：每砍一斧都换一张「受伤」的树
-                self.img = pet_art.tree_art(TREE_GAME_H, pet.k, self.dmg)
+                self.img = pet_art.tree_art(TREE_GAME_H, pet.k, crack_stage(self.dmg))
                 self._paint(self.img, 0.0)
                 self._chips(self.hits >= CHOPS)
         else:

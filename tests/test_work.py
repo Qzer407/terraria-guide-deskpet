@@ -186,21 +186,35 @@ check_true("点了挖矿就进 mine 状态", p.mode == "mine", p.mode)
 pump(p, 0.2)
 check("窗口按 MINE_PAD_X 撑开", mining.MINE_PAD_X * p.k, p.pad, 2.0, "px")
 check_true("挖矿不另开窗口", p.mining.active and getattr(p, "loot", None) is not None)
-
+# 原版矿块 UI：脚前摆两块 16x16 原版图块（石头 + 铜矿），素材尺寸按原版
+check("脚前两块原版矿块", 2.0, float(len([x for x in p.mining._items if x is not None])), 0.0, "块")
+check_true("石块/铜矿图块素材 16x16",
+           _png_size(paths.STONE_TILE) == (16, 16)
+           and _png_size(paths.COPPER_ORE_TILE) == (16, 16),
+           "%s / %s" % (_png_size(paths.STONE_TILE), _png_size(paths.COPPER_ORE_TILE)))
+tile0 = p.mining._items[0]
+img_before = p.canvas.itemcget(tile0, "image")
 before = len(p.particles)
-pump(p, 1.6)                       # 3 镐 = 3*0.5 = 1.5 秒
-check("三镐见矿", 3.0, float(p.mining.hits), 0.0, "镐")
+pump(p, mining.SWING + 0.05)      # 第 1 镐命中（HIT_AT=0.40 已在 0.2 + 0.45 内）
+check_true("第一镐后矿块叠上原版裂纹帧",
+           p.canvas.itemcget(tile0, "image") != img_before,
+           "%s -> %s" % (img_before, p.canvas.itemcget(tile0, "image")))
 check_true("每镐都崩石头", len(p.particles) > before)
+check_true("铜镐按原版 3 镐破一块（共 6 镐）",
+           float(mining.HITS) == 6.0 and float(mining.HITS_PER_TILE) == 3.0,
+           "HITS=%s" % mining.HITS)
+# 每块图格 HP100、铜镐 pick=35 → 3 镐破；石/铜各掉 1 件
+pump(p, mining.HITS * mining.SWING + 0.4)
+check("6 镐全部挖完", 6.0, float(p.mining.hits), 0.0, "镐")
 check_true("挖完不再抡镐", p.mode in ("idle", "walk", "run"), p.mode)
-# 原版拾取每 tick 都生效：矿掉在脚边会被立即吸走，所以用 drop 记录验证掉落
-check("挖完掉三件", 3.0, float(len(dropped)), 0.0, "件")
+check("挖完掉两件（每块图格 1 件）", 2.0, float(len(dropped)), 0.0, "件")
 kinds = sorted(k for k, _ in dropped)
-check_true("掉的是石块和铜矿", kinds == ["copper_ore", "stone", "stone"], str(kinds))
+check_true("掉的是石块×1 和铜矿×1", kinds == ["copper_ore", "stone"], str(kinds))
 check("石块图标 16 格像素", 16.0 * p.k, dropped[0][1], 2.0, "px")
 
-# 结算：原版 GrabItems 在挖矿过程中就已经把三件吸进兜（不需要收镐再捡）
+# 结算：原版 GrabItems 在挖矿过程中就已经把两件吸进兜（不需要收镐再捡）
 pump(p, 2.0)
-check("石头进账两块", 2.0, float(p.stones), 0.0, "块")
+check("石头进账一块", 1.0, float(p.stones), 0.0, "块")
 check("铜矿进账一块", 1.0, float(p.ores), 0.0, "块")
 close(p)
 
