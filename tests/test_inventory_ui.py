@@ -92,6 +92,17 @@ def main():
         api["motion"](SimpleNamespace(x=adx, y=ady, state=0))
         check_true("物品悬停显示原版格式「苹果 (3)」并使用带框 tooltip",
                    st["tip_text"] == "苹果 (3)" and st["tip_kind"] == "item")
+        tip_x, tip_y = [int(v) for v in canvas.coords(st["tip_item"])]
+        tip_patch = st["tip_patch"]
+        base_tip_crop = st["base_rgb"].crop(
+            (tip_x, tip_y, tip_x + tip_patch.width, tip_y + tip_patch.height))
+        check_true("tooltip 补丁保留底图圆角外区域，不把背包 UI 挖成透明",
+                   tip_patch.getpixel((0, 0)) == base_tip_crop.getpixel((0, 0))
+                   and tip_patch.getpixel((tip_patch.width - 1,
+                                           tip_patch.height - 1))
+                   == base_tip_crop.getpixel((tip_patch.width - 1,
+                                              tip_patch.height - 1)),
+                   "xy=%s" % ((tip_x, tip_y),))
 
         # ---- 快捷栏 1/2/3 键切换（原版 main[0..9]）----
         prev_img = st["display_img"]
@@ -117,11 +128,49 @@ def main():
                    and 0.98 <= float(st["held_scale"] or 0) <= 1.10
                    and list(canvas.coords(st["held_item"])) == [float(bx0), float(by0)],
                    "%s %s %s" % (st.get("held_scale"), canvas.coords(st["held_item"]) if st.get("held_item") else None, (bx0, by0)))
+        # 叠加层不能直接压透明键色单独显示（会挖穿底下背包 UI），必须是底图局部 + 图标合成补丁
+        hx = str(theme.BG_KEY).lstrip("#")
+        key_rgb = tuple(int(hx[i:i + 2], 16) for i in (0, 2, 4))
+        hpatch = st["held_patch"]
+        base_rgb = st["base_rgb"]
+        h_origin = [int(v) for v in canvas.coords(st["held_item"])]
+        base_crop = base_rgb.crop((h_origin[0], h_origin[1],
+                                   h_origin[0] + hpatch.width,
+                                   h_origin[1] + hpatch.height))
+        hb, bb = hpatch.tobytes(), base_crop.tobytes()
+        changed_px = sum(1 for i in range(0, len(hb), 3)
+                         if hb[i:i + 3] != bb[i:i + 3])
+        check_true("手持物品叠加层与底图合成：空白处保留背包 UI、不露窗口透明键，图标可见",
+                   hpatch.getpixel((0, 0)) == base_crop.getpixel((0, 0))
+                   and hpatch.getpixel((hpatch.width - 1, 0))
+                   == base_crop.getpixel((hpatch.width - 1, 0))
+                   and base_crop.getpixel((0, 0)) != key_rgb
+                   and changed_px > 20,
+                   "origin=%s corner=%s/%s key=%s changed=%d" % (
+                       h_origin, hpatch.getpixel((0, 0)),
+                       base_crop.getpixel((0, 0)), key_rgb, changed_px))
         api["motion"](SimpleNamespace(x=bx0 + 40, y=by0 + 30, state=0))
         check_true("移动鼠标时物品仍被拿着（拖到鼠标效果）",
                    p.inventory.held == {"id": "apple", "count": 3}
                    and st["mouse"] == (bx0 + 40, by0 + 30)
                    and st["held_photo"] is not None)
+        # 呼吸缩放周期内：PhotoImage 不重建、canvas 坐标始终停在鼠标处，不闪到左上角
+        held_ph_before = st["held_photo"]
+        seen_scales = {st["held_scale"]}
+        coords_ok = True
+        for _ in range(11):
+            pump(p, 0.1)
+            seen_scales.add(st["held_scale"])
+            if tuple(canvas.coords(st["held_item"])) != (float(bx0 + 40),
+                                                         float(by0 + 30)):
+                coords_ok = False
+        check_true("手持物品呼吸动画期间原地刷新，不重建图、不跳到左上角",
+                   st["held_photo"] is held_ph_before
+                   and coords_ok and len(seen_scales) >= 2
+                   and st["held_item"] is not None
+                   and st["held_scale"] in seen_scales,
+                   "scales=%s coords=%s" % (
+                       sorted(seen_scales), canvas.coords(st["held_item"])))
         click_slot(("main", 1))
         check_true("拿着苹果点石块：原版交换（石块到鼠标、苹果放进该格）",
                    p.inventory.main[1] == {"id": "apple", "count": 3}

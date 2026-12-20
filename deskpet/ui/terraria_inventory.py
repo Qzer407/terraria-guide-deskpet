@@ -1295,6 +1295,8 @@ def show_inventory(pet=None, items=None, coin_items=None, ammo_items=None,
         "tip_item": None, "held_item": None,
         "tip_cache": {}, "held_cache": {}, "btn_hover_cache": {},
         "btn_hover_photo": None, "held_scale": None,
+        "base_rgb": None, "held_patch": None, "tip_patch": None,
+        "btn_hover_patch": None,
         "tip_text": "", "tip_kind": "",
         "held_timer": None, "mouse_text_color": 245,
         "slot_rects": [], "btn_rect": (0, 0, 0, 0), "geom": None,
@@ -1306,6 +1308,9 @@ def show_inventory(pet=None, items=None, coin_items=None, ammo_items=None,
 
     api = getattr(pet, "boss_api", None)
     footer_cache = {}
+    # 原版 cursorScale 最大 1.10（alpha=1.0），固定补丁要容纳最大尺寸的图标。
+    held_max_side = max(1, int(math.ceil(
+        52.0 * (CURSOR_ALPHA_MAX * 0.3 + 0.8) * ui)))
 
     def _footer_overlay(hover):
         fkey = (ui, str(stats or ""), str(footer or ""),
@@ -1419,13 +1424,162 @@ def show_inventory(pet=None, items=None, coin_items=None, ammo_items=None,
             "emotes": "表情",
         }.get(btn, ""), ("plain" if btn else "")
 
+    def _schedule_held_tick():
+        if state["held_timer"] is None and not state["closed"]:
+            try:
+                state["held_timer"] = win.after(40, _held_tick)
+            except Exception:
+                state["held_timer"] = None
+
     def _held_tick():
         state["held_timer"] = None
         if state["closed"]:
             return
         held = inv.held if inv is not None else None
         if held and int(held.get("count", 0)) > 0:
-            redraw()
+            # 光标缩放每 ~64ms 才换一档；档位没变时不用重绘，避免无意义闪烁。
+            if state.get("inside") and held_cursor_scale() != state.get("held_scale"):
+                redraw()
+            else:
+                _schedule_held_tick()
+
+    def _hide_patch(item_key, photo_key, patch_key):
+        state[photo_key] = None
+        if patch_key is not None:
+            state[patch_key] = None
+        item = state.get(item_key)
+        if item is not None:
+            try:
+                canvas.delete(item)
+            except Exception:
+                pass
+            state[item_key] = None
+
+    def _compose_patch(overlay, px, py):
+        """把透明 overlay 叠到 base 的局部 RGB 切块上，返回 (patch, x, y)。
+
+        窗口开启了 -transparentcolor：若把 RGBA overlay 单独压平后作为 canvas
+        image 叠在背包上，它的透明底色会变成窗口透明键，把底下的背包 UI 挖穿。
+        因此叠加层必须先和底图对应区域合成，再作为一块不透明补丁显示。
+        """
+        base_rgb = state.get("base_rgb")
+        if overlay is None or base_rgb is None:
+            return None, 0, 0
+        px, py = int(px), int(py)
+        sw, sh = overlay.size
+        x0, y0 = max(0, px), max(0, py)
+        x1, y1 = min(W, px + sw), min(H, py + sh)
+        if x1 <= x0 or y1 <= y0:
+            return None, 0, 0
+        if (x0, y0, x1 - x0, y1 - y0) != (px, py, sw, sh):
+            overlay = overlay.crop((x0 - px, y0 - py, x1 - px, y1 - py))
+        if overlay.mode != "RGBA":
+            overlay = overlay.convert("RGBA")
+        patch = base_rgb.crop((x0, y0, x1, y1))
+        patch.paste(overlay, (0, 0), overlay)
+        return patch, x0, y0
+
+    def _draw_patch(item_key, photo_key, patch_key, overlay, px, py):
+        """显示/原地更新一块叠加补丁；尺寸不变时复用同一张 PhotoImage。"""
+        patch, x0, y0 = _compose_patch(overlay, px, py)
+        if patch is None:
+            _hide_patch(item_key, photo_key, patch_key)
+            return False
+        ph = state.get(photo_key)
+        item = state.get(item_key)
+        if (ph is None or ph.width() != patch.width
+                or ph.height() != patch.height):
+            try:
+                ph = ImageTk.PhotoImage(patch, master=win)
+            except Exception:
+                return False
+            state[photo_key] = ph
+            if item is None:
+                item = canvas.create_image(
+                    x0, y0, anchor="nw", image=ph, tags=("overlay",))
+                state[item_key] = item
+                item = None
+            else:
+                canvas.itemconfig(item, image=ph)
+        else:
+            try:
+                ph.paste(patch)
+            except Exception:
+                try:
+                    ph = ImageTk.PhotoImage(patch, master=win)
+                    state[photo_key] = ph
+                    if item is None:
+                        item = canvas.create_image(
+                            x0, y0, anchor="nw", image=ph, tags=("overlay",))
+                        state[item_key] = item
+                        item = None
+                    else:
+                        canvas.itemconfig(item, image=ph)
+                except Exception:
+                    return False
+            if item is None and state.get(item_key) is None:
+                item = canvas.create_image(
+                    x0, y0, anchor="nw", image=ph, tags=("overlay",))
+                state[item_key] = item
+                item = None
+        if item is not None:
+            canvas.coords(item, x0, y0)
+            canvas.itemconfig(item, state="normal")
+        if patch_key is not None:
+            state[patch_key] = patch
+        return True
+
+    def _draw_held_patch(overlay, mx, my):
+        """光标拿着的物品：固定尺寸补丁里按鼠标位置合成，PhotoImage 不重建。"""
+        base_rgb = state.get("base_rgb")
+        side = held_max_side
+        if overlay is None or base_rgb is None or not side:
+            _hide_patch("held_item", "held_photo", "held_patch")
+            return False
+        mx = max(0, min(int(mx), W - 1))
+        my = max(0, min(int(my), H - 1))
+        side = min(int(side), W, H)
+        px = max(0, min(mx, W - side))
+        py = max(0, min(my, H - side))
+        patch = base_rgb.crop((px, py, px + side, py + side))
+        ox, oy = mx - px, my - py
+        ow, oh = overlay.size
+        vw, vh = min(ow, side - ox), min(oh, side - oy)
+        if vw <= 0 or vh <= 0:
+            _hide_patch("held_item", "held_photo", "held_patch")
+            return False
+        ov = overlay if (vw == ow and vh == oh) else overlay.crop((0, 0, vw, vh))
+        patch.paste(ov, (ox, oy), ov)
+        ph = state.get("held_photo")
+        item = state.get("held_item")
+        if ph is None or ph.width() != patch.width or ph.height() != patch.height:
+            try:
+                ph = ImageTk.PhotoImage(patch, master=win)
+            except Exception:
+                return False
+            state["held_photo"] = ph
+            if item is None:
+                item = canvas.create_image(
+                    px, py, anchor="nw", image=ph, tags=("overlay",))
+                state["held_item"] = item
+                item = None
+            else:
+                canvas.itemconfig(item, image=ph)
+        else:
+            try:
+                ph.paste(patch)
+            except Exception:
+                return False
+            if item is None:
+                item = canvas.create_image(
+                    px, py, anchor="nw", image=ph, tags=("overlay",))
+                state["held_item"] = item
+                item = None
+        if item is not None:
+            canvas.coords(item, px, py)
+            canvas.itemconfig(item, state="normal")
+        state["held_patch"] = patch
+        return True
 
     def redraw():
         if state["closed"] or state["normal"] is None:
@@ -1448,13 +1602,16 @@ def show_inventory(pet=None, items=None, coin_items=None, ammo_items=None,
             img = base
             state["display_key"] = key
             state["display_img"] = img
-        if state.get("base_key") != key or state.get("photo") is None:
+        if (state.get("base_key") != key or state.get("photo") is None
+                or state.get("base_rgb") is None):
             # 只在底图真的变了才重建大图 PhotoImage；鼠标移动复用同一张。
             try:
-                ph = ImageTk.PhotoImage(_flatten_rgb(img), master=win)
+                flat = _flatten_rgb(img)
+                ph = ImageTk.PhotoImage(flat, master=win)
             except Exception:
                 return
             state["photo"] = ph
+            state["base_rgb"] = flat
             state["base_key"] = key
             win._theme_photo = ph
             if state["base_item"] is None:
@@ -1471,29 +1628,16 @@ def show_inventory(pet=None, items=None, coin_items=None, ammo_items=None,
                 bkey = (hb, ui)
                 bcached = state["btn_hover_cache"].get(bkey)
                 if bcached is None:
-                    bhover_img = _small_button_image(hb, True, ui)
-                    bhover_ph = ImageTk.PhotoImage(
-                        _flatten_rgb(bhover_img), master=win)
-                    bcached = (bhover_img.width, bhover_img.height, bhover_ph)
+                    bcached = _small_button_image(hb, True, ui)
                     if len(state["btn_hover_cache"]) > 16:
                         state["btn_hover_cache"].clear()
                     state["btn_hover_cache"][bkey] = bcached
-                _bw, _bh, bhover_ph = bcached
                 rx, ry = geom["small_buttons"][hb][0], geom["small_buttons"][hb][1]
-                state["btn_hover_photo"] = bhover_ph
-                if state["hover_rect_item"] is None:
-                    state["hover_rect_item"] = canvas.create_image(
-                        rx, ry, anchor="nw", image=bhover_ph,
-                        tags=("overlay",))
-                else:
-                    canvas.itemconfig(state["hover_rect_item"],
-                                      image=bhover_ph, state="normal")
-                    canvas.coords(state["hover_rect_item"], rx, ry)
+                _draw_patch("hover_rect_item", "btn_hover_photo",
+                            "btn_hover_patch", bcached, rx, ry)
             else:
-                state["btn_hover_photo"] = None
-                if state["hover_rect_item"] is not None:
-                    canvas.delete(state["hover_rect_item"])
-                    state["hover_rect_item"] = None
+                _hide_patch("hover_rect_item", "btn_hover_photo",
+                            "btn_hover_patch")
 
             # 悬停提示：槽位物品=原版深蓝底框 tooltip；按钮/空垃圾桶=无框单行。
             mx, my = state["mouse"]
@@ -1507,12 +1651,11 @@ def show_inventory(pet=None, items=None, coin_items=None, ammo_items=None,
                 cached = state["tip_cache"].get(tkey)
                 if cached is None:
                     tip_img = _make_tooltip(tip, ui, boxed=boxed)
-                    tip_ph = ImageTk.PhotoImage(_flatten_rgb(tip_img), master=win)
-                    cached = (tip_img.width, tip_img.height, tip_ph)
+                    cached = (tip_img.width, tip_img.height, tip_img)
                     if len(state["tip_cache"]) > 48:
                         state["tip_cache"].clear()
                     state["tip_cache"][tkey] = cached
-                tw, th, tip_ph = cached
+                tw, th, tip_img = cached
                 if boxed:
                     # Main.MouseText: (mouseX+16, mouseY+16) → 不透明框 +8,+2 →
                     # 文本 (mouse+24,mouse+18)，底框 = 文本 -(14,9) = mouse +(10,9)
@@ -1529,20 +1672,10 @@ def show_inventory(pet=None, items=None, coin_items=None, ammo_items=None,
                     ty = my - th - theme.sc(ui, 8)
                 tx = max(0, min(tx, W - tw))
                 ty = max(0, min(ty, H - th))
-                state["tip_photo"] = tip_ph
-                if state["tip_item"] is None:
-                    state["tip_item"] = canvas.create_image(
-                        tx, ty, anchor="nw", image=tip_ph,
-                        tags=("overlay",))
-                else:
-                    canvas.itemconfig(state["tip_item"], image=tip_ph,
-                                      state="normal")
-                    canvas.coords(state["tip_item"], tx, ty)
+                _draw_patch("tip_item", "tip_photo", "tip_patch",
+                            tip_img, tx, ty)
             else:
-                state["tip_photo"] = None
-                if state["tip_item"] is not None:
-                    canvas.delete(state["tip_item"])
-                    state["tip_item"] = None
+                _hide_patch("tip_item", "tip_photo", "tip_patch")
 
             # 鼠标上拿着的物品（原版 Main.mouseItem / DrawInterface_38）：
             # 不画槽底；图标按 cursorScale 缩放并居中在光标右下 26*scale 处，
@@ -1553,45 +1686,24 @@ def show_inventory(pet=None, items=None, coin_items=None, ammo_items=None,
                 hcnt = int(held.get("count", 1))
                 hs = held_cursor_scale()
                 state["held_scale"] = hs
-                hkey = (held.get("id"), hcnt, hs, ui)
-                hcached = state["held_cache"].get(hkey)
-                if hd is None:
-                    hcached = None
-                elif hcached is None:
-                    himg = _held_image_cached(hd.texture, hcnt, hs, ui)
-                    if himg is not None:
-                        hph = ImageTk.PhotoImage(_flatten_rgb(himg), master=win)
-                        hcached = (himg.width, himg.height, hph)
-                        if len(state["held_cache"]) > 256:
-                            state["held_cache"].clear()
-                        state["held_cache"][hkey] = hcached
-                if hcached is not None:
-                    hw, hh, hph = hcached
-                    state["held_photo"] = hph
-                    if state["held_item"] is None:
-                        state["held_item"] = canvas.create_image(
-                            mx, my, anchor="nw", image=hph,
-                            tags=("overlay",))
-                    else:
-                        canvas.itemconfig(state["held_item"], image=hph,
-                                          state="normal")
-                        canvas.coords(state["held_item"], mx, my)
-                    if state["held_timer"] is None and not state["closed"]:
-                        try:
-                            state["held_timer"] = win.after(40, _held_tick)
-                        except Exception:
-                            state["held_timer"] = None
-                else:
-                    state["held_photo"] = None
-                    if state["held_item"] is not None:
-                        canvas.delete(state["held_item"])
-                        state["held_item"] = None
+                himg = (_held_image_cached(hd.texture, hcnt, hs, ui)
+                        if hd is not None else None)
+                if _draw_held_patch(himg, mx, my):
+                    _schedule_held_tick()
+                elif state["held_item"] is not None:
+                    _hide_patch("held_item", "held_photo", "held_patch")
             else:
-                state["held_photo"] = None
                 state["held_scale"] = None
-                if state["held_item"] is not None:
-                    canvas.delete(state["held_item"])
-                    state["held_item"] = None
+                _hide_patch("held_item", "held_photo", "held_patch")
+
+            # 补丁从纯底图切出，若多个叠加层重叠，按 按钮 < 提示 < 手持 的顺序置顶。
+            for item_key in ("hover_rect_item", "tip_item", "held_item"):
+                item = state.get(item_key)
+                if item is not None:
+                    try:
+                        canvas.tag_raise(item)
+                    except Exception:
+                        pass
         except Exception:
             return
 
