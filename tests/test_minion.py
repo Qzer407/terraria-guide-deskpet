@@ -77,6 +77,76 @@ class FakeTarget:
         self.hits.append((x, y, damage, knockback))
 
 
+class FakeCanvas:
+    """记录 create_image / coords / delete 的假主画布，用于验证过场层切换。"""
+
+    def __init__(self):
+        self.items = {}
+        self._next = 1
+
+    def create_image(self, x, y, image=None, anchor="nw"):
+        i = self._next
+        self._next += 1
+        self.items[i] = [float(x), float(y), image, anchor, "normal"]
+        return i
+
+    def coords(self, item, *args):
+        if args:
+            self.items[item][0] = float(args[0])
+            self.items[item][1] = float(args[1])
+        it = self.items[item]
+        return (it[0], it[1])
+
+    def itemconfig(self, item, **kw):
+        if "state" in kw:
+            self.items[item][4] = kw["state"]
+        if "image" in kw:
+            self.items[item][2] = kw["image"]
+
+    def itemcget(self, item, key):
+        it = self.items[item]
+        return it[4] if key == "state" else ""
+
+    def type(self, item):
+        return "image" if item in self.items else ""
+
+    def delete(self, item):
+        self.items.pop(item, None)
+
+    def tag_raise(self, item):
+        pass
+
+
+class FakeTransitStage:
+    """假过场透明层：记录显隐与绘制，不创建真实 Tk 窗口。"""
+
+    def __init__(self):
+        self.canvas = FakeCanvas()
+        self.vl = 0
+        self.vt = 0
+        self.visible = False
+        self.destroyed = False
+        self.photos = []
+
+    def ensure(self):
+        return True
+
+    def show(self):
+        self.visible = True
+        return True
+
+    def hide(self):
+        self.visible = False
+
+    def destroy(self):
+        self.destroyed = True
+        self.canvas = None
+
+    def photo(self, img, tag):
+        self.photos.append((img, tag))
+        return "transit-photo-%d" % len(self.photos)
+
+
 def main():
     # ---------------- 原版常量与素材 ---------------- #
     check_true("原版 ItemID 4281 / ProjectileID 759 / BuffID 216",
@@ -356,6 +426,46 @@ def main():
     m.step_tick()
     check_true("近距回家速度夹到 6", abs(math.hypot(m.vx, m.vy) - 6.0) < 1e-6)
 
+    # ---------------- 睡觉：原版 flag=false，位置仍按 velocity 推进 ----------------
+    fs = FakePet(k=2.0, x=100.0, w=128.0, h=200.0, y=0.0)
+    fs.mode = "sleep"
+    ms = mn_mod.FinchMinion(fs)
+    ms.active = True
+    hsx, hsy = ms.home_location(0)
+    fs.mode = "idle"
+    stx, sty = ms.home_location(0)
+    check_true("睡眠 home 与站立头顶不同：移到床中心上方（-1dir, 地板-41）",
+               abs((stx - hsx) - 1.0 * 2.0) < 1e-6
+               and abs((hsy - sty) - 3.0 * 2.0) < 1e-6,
+               "sleep=(%.1f,%.1f) stand=(%.1f,%.1f)" % (hsx, hsy, stx, sty))
+    fs.mode = "sleep"
+    ms.x, ms.y = hsx, hsy
+    ms.vx, ms.vy = 1.5, 0.0
+    ms.frame, ms.frame_counter, ms.rotation = 2, 0, 0.3
+    ms._last_player = None
+    ms.step_tick()
+    check_true("睡眠贴近 home：不再把位置冻住，仍按 velocity 推进一 tick",
+               abs(ms.x - (hsx + 1.5 * 2.0)) < 1e-6 and abs(ms.y - hsy) < 1e-6
+               and abs(ms.vx - 1.5) < 1e-9 and ms.frame == 2
+               and ms.frame_counter == 1 and abs(ms.rotation - 0.3) < 1e-9,
+               "pos=(%.2f,%.2f) frame=%s rot=%.3f" % (ms.x, ms.y, ms.frame, ms.rotation))
+    # 睡眠且速度为 0、原本停驻在末帧 4：6 tick 后也要重新开始 0..3 拍翅
+    ms.x, ms.y = hsx, hsy
+    ms.vx = ms.vy = 0.0
+    ms.frame, ms.frame_counter, ms.rotation = 4, 0, 0.0
+    for _ in range(5):
+        ms.step_tick()
+    still_4 = ms.frame == 4
+    ms.step_tick()
+    check_true("睡眠停驻不锁末帧 4：第 6 tick 切回飞行帧 0 继续拍翅",
+               still_4 and ms.frame == 0, "frame=%s" % ms.frame)
+    seen = set()
+    for _ in range(120):
+        ms.step_tick()
+        seen.add(ms.frame)
+    check_true("睡眠 120 tick 内只循环 0..3 飞行拍翅帧（原版不切停驻帧 4）",
+               seen == {0, 1, 2, 3}, str(sorted(seen)))
+
     # ---------------- 索敌与攻击 AI ----------------
     fp = FakePet()
     fp.inventory.add("finch_staff", 1)
@@ -588,6 +698,38 @@ def main():
         check_true("真实 Tk 主画布叠图：立绘像素不再被雀宝宝打成透明洞",
                    new_holes == 0 and kept > 0,
                    "新洞 %d / 重叠区立绘像素 %d" % (new_holes, kept))
+        # 窗外过场层：飞回家 / 光标召唤超出主窗口时不能继续画在主画布被裁切
+        fc = FakePet(k=2.0, x=100.0, w=128.0, h=200.0, y=0.0)
+        fc.canvas = FakeCanvas()
+        mt = mn_mod.FinchMinion(fc)
+        mt.active = True
+        transit = FakeTransitStage()
+        mt._transit = transit
+        mt.x, mt.y = 500.0, 150.0      # 远离桌宠小窗口（屏外方向）
+        mt.vx = mt.vy = 0.0
+        mt.frame = 0
+        mt.draw()
+        check_true("雀宝宝在桌宠主窗口外：切到全屏过场层绘制，不被小窗口裁切",
+                   mt._canvas is transit.canvas and mt._canvas_kind == "stage"
+                   and transit.visible and len(fc.canvas.items) == 0
+                   and len(transit.canvas.items) == 1,
+                   "kind=%s vis=%s main=%d transit=%d" % (
+                       mt._canvas_kind, transit.visible,
+                       len(fc.canvas.items), len(transit.canvas.items)))
+        tx0, ty0 = transit.canvas.coords(mt._item)
+        check_true("过场层里的鸟身落在整屏坐标对应位置（不是主窗口局部坐标）",
+                   tx0 > 128.0 and ty0 >= 0.0, "(%s,%s)" % (tx0, ty0))
+        mt.x, mt.y = mt.home_location(0)
+        mt.draw()
+        check_true("飞回主窗口内：切回主画布合成，过场层隐藏且旧图元清掉",
+                   mt._canvas is fc.canvas and mt._canvas_kind == "main"
+                   and not transit.visible and len(fc.canvas.items) == 1
+                   and len(transit.canvas.items) == 0,
+                   "kind=%s vis=%s main=%d transit=%d" % (
+                       mt._canvas_kind, transit.visible,
+                       len(fc.canvas.items), len(transit.canvas.items)))
+        mt.despawn()
+        check_true("雀宝宝消失时过场层一并销毁", transit.destroyed)
         # 死亡 → 消失 + Buff 移除；复活 → 自动补召
         p._die()
         check_true("死亡：雀宝宝消失、Buff 216 清掉",

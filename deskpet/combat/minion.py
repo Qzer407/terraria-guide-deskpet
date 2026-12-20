@@ -33,7 +33,11 @@
     头顶生成给自动补召 / 旧脚本用；
   * 睡觉时（`PlayerSleepingHelper` 设 fullRotation）AI_158 的 flag=false：
     home 改为床中心偏 1 像素、地板上方 41 游戏像素，且不瞬移归位、
-    不停在末帧 4，保持 0..3 扇翅帧在 home 附近悬停。
+    不停在末帧 4，保持 0..3 扇翅帧在 home 附近悬停；原版 Projectile.Update
+    每 tick 仍按 velocity 推进位置，所以带残余速度时会在 home 附近滑行/回摆。
+  * 不在战斗 / 事件且雀宝宝画到主画布时，如果鸟身包围盒超出桌宠小窗口，
+    会临时切到一块鼠标穿透的过场透明层绘制，避免飞回 / 光标召唤时被窗口
+    边界裁掉几帧。
 """
 from __future__ import annotations
 
@@ -197,6 +201,7 @@ class FinchMinion:
         self._main_photos: dict = {}
         self._last_photo_key = None
         self._under_cache = None       # 主画布立绘快照 (photo, sx, sy, (rgb, l, t, sig))
+        self._transit = None           # 窗外过场层（懒建、隐藏复用）
 
     # ---------------- 生命周期 ---------------- #
     def spawn(self) -> bool:
@@ -218,6 +223,7 @@ class FinchMinion:
         self.active = False
         self.vx = self.vy = 0.0
         self._hidden_item()
+        self._transit_destroy()
 
     def auto_finch_staff(self) -> bool:
         """原版 Player.AutoFinchStaff：有雀杖就给 3600 tick Buff 并召出。"""
@@ -562,7 +568,13 @@ class FinchMinion:
             self.vx = self.vy = 0.0
             self.direction = self.sprite_direction = pdir
             self.rotation = 0.0
-        # 睡眠且已贴近 home：原版不 snap、不清速度，让它在 home 附近自己悬停
+        else:
+            # 睡眠且已贴近 home：原版 AI 分支不再改速度/朝向/帧号，但
+            # Projectile.Update 仍在 AI 之后 position += velocity。之前这里
+            # 什么都不做会把带残余速度的鸟冻在半空；补上位置积分后才是原版
+            # 的贴床滑行 / 来回小幅悬停（拍翅帧由顶部 frameCounter 继续循环）。
+            self.x += self.vx * k
+            self.y += self.vy * k
 
     # ---------------- 绘制 ---------------- #
     def _load_sheet(self):
@@ -693,6 +705,57 @@ class FinchMinion:
         self._under_cache = (photo, sx, sy, got)
         return got
 
+    # ---------------- 窗外过场层 ---------------- #
+    def _transit_destroy(self):
+        st = self._transit
+        if st is None:
+            return
+        self._transit = None
+        if self._canvas is getattr(st, "canvas", None):
+            self._canvas = None
+            self._item = None
+            self._canvas_kind = None
+        try:
+            st.destroy()
+        except Exception:
+            pass
+
+    def _transit_hide(self):
+        st = self._transit
+        if st is None:
+            return
+        try:
+            st.hide()
+        except Exception:
+            pass
+
+    def _transit_show(self):
+        """鸟身超出桌宠主窗口时，用鼠标穿透的全屏过场层接管绘制。"""
+        st = self._transit
+        if st is None:
+            try:
+                from deskpet.render.arena import Stage
+                st = Stage(self.pet)
+            except Exception:
+                return None
+            self._transit = st
+        try:
+            if not st.ensure() or not st.show():
+                return None
+        except Exception:
+            return None
+        return st
+
+    def _fits_main(self, ix, iy, w, h) -> bool:
+        """鸟身包围盒（画布左上角 ix,iy，宽高 w,h）是否完整落在桌宠窗口内。"""
+        try:
+            mw = float(self.pet._win_size()[0])
+            mh = float(self.pet._win_h()) if hasattr(self.pet, "_win_h") \
+                else float(self.pet._win_size()[1])
+        except Exception:
+            return True
+        return ix >= 0 and iy >= 0 and ix + w <= mw and iy + h <= mh
+
     def _item_alive(self) -> bool:
         if self._canvas is None or self._item is None:
             return False
@@ -714,9 +777,11 @@ class FinchMinion:
     def draw(self):
         if not self.active:
             self._hidden_item()
+            self._transit_hide()
             return
         canvas, stage, kind = self._pick_canvas()
         if canvas is None:
+            self._transit_hide()
             return
         img, ax, ay = self.render_frame_anchor()
         if img is None:
@@ -724,12 +789,16 @@ class FinchMinion:
         bb = img.getbbox()
         if bb is None:
             self._hidden_item()
+            self._transit_hide()
             return
+        crop = img.crop(bb)
+        cw, ch = crop.size
         if stage is not None:
+            # 战斗 / 事件舞台优先，收掉窗外过场层避免同时画两只鸟
+            self._transit_hide()
             x = self.x - stage.vl - ax
             y = self.y - stage.vt - ay
             # 舞台同样靠色键抠洞：只贴鸟身包围盒，不再拿整帧透明边去盖怪
-            crop = img.crop(bb)
             tag = ("minion", self.frame, crop.size, self.sprite_direction,
                    round(self.rotation, 2), round(ax, 1), round(ay, 1), bb)
             photo = stage.photo(crop, tag)
@@ -741,24 +810,44 @@ class FinchMinion:
             y = self.y - float(pet.y) - ay
             left = x - img.width * 0.5
             top = y - img.height * 0.5
-            snap = self._sprite_snapshot(canvas)
-            if snap is not None:
-                under, ul, ut, usig = snap
-            else:
-                under, ul, ut, usig = None, 0, 0, None
             ix = int(round(left)) + bb[0]
             iy = int(round(top)) + bb[1]
-            tag = ("minion-main", self.frame, img.size, self.sprite_direction,
-                   round(self.rotation, 2), round(ax, 1), round(ay, 1),
-                   round(left, 2), round(top, 2), usig)
-            photo = self._main_photos.get(tag)
-            if photo is None:
-                # 立绘底下透明像素补成立绘自己的像素：局部合成，不打穿玩家
-                pil = compose_main_overlay(img, left, top, under, ul, ut)[0]
-                if pil is None:
-                    self._hidden_item()
-                    return
-                photo = self._main_photo(pil, tag)
+            transit = None
+            if not self._fits_main(ix, iy, cw, ch):
+                # 主窗口只是桌宠那小方块：鸟飞在外面（战斗刚收场回家、
+                # 光标处召唤、事件结束）时画主画布会被窗口边界切掉几帧。
+                # 临时切到过场透明层按整屏坐标画，回到窗口内再切回主画布。
+                transit = self._transit_show()
+            if transit is not None:
+                stage = transit
+                canvas = transit.canvas
+                kind = "stage"
+                x = self.x - stage.vl - ax
+                y = self.y - stage.vt - ay
+                tag = ("minion-transit", self.frame, crop.size,
+                       self.sprite_direction, round(self.rotation, 2),
+                       round(ax, 1), round(ay, 1), bb)
+                photo = stage.photo(crop, tag)
+                ix = int(round(x - img.width * 0.5)) + bb[0]
+                iy = int(round(y - img.height * 0.5)) + bb[1]
+            else:
+                snap = self._sprite_snapshot(canvas)
+                if snap is not None:
+                    under, ul, ut, usig = snap
+                else:
+                    under, ul, ut, usig = None, 0, 0, None
+                tag = ("minion-main", self.frame, img.size, self.sprite_direction,
+                       round(self.rotation, 2), round(ax, 1), round(ay, 1),
+                       round(left, 2), round(top, 2), usig)
+                photo = self._main_photos.get(tag)
+                if photo is None:
+                    # 立绘底下透明像素补成立绘自己的像素：局部合成，不打穿玩家
+                    pil = compose_main_overlay(img, left, top, under, ul, ut)[0]
+                    if pil is None:
+                        self._hidden_item()
+                        return
+                    photo = self._main_photo(pil, tag)
+        using_transit = stage is not None and stage is self._transit
 
         if self._canvas is not canvas or not self._item_alive():
             if self._canvas is not None and self._item is not None:
@@ -780,6 +869,8 @@ class FinchMinion:
             self._canvas = canvas
             self._canvas_kind = kind
             self._last_photo_key = tag
+            if not using_transit:
+                self._transit_hide()
             return
         try:
             if tag != self._last_photo_key:
@@ -788,6 +879,8 @@ class FinchMinion:
             canvas.coords(self._item, ix, iy)
             if kind == "main":
                 canvas.tag_raise(self._item)
+            if not using_transit:
+                self._transit_hide()
         except Exception:
             self._item = None
             self._canvas = None
