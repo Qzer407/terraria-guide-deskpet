@@ -749,6 +749,23 @@ def main():
         check_true("过场层→主画布切层顺序：先删过场鸟、立刻 hide、最后才在主画布建鸟",
                    transit.log == ["delete", "hide", "create"],
                    str(transit.log))
+        # 下落途中不切回主画布：鸟就算暂时追进窗口范围也继续留在过场层，
+        # 等落地稳定且贴近 home 后一次性切回，避免窗口下落时在边界反复切层。
+        mt.x, mt.y = 600.0, 200.0
+        mt.draw()
+        check_true("再次飞出窗口：回到过场层显示", mt._canvas is transit.canvas and transit.visible)
+        fc.mode = "fall"
+        mt.x, mt.y = mt.home_location(0)
+        mt.draw()
+        check_true("下落途中鸟已进窗口范围：仍留在过场层，不反复切主画布",
+                   mt._canvas is transit.canvas and transit.visible
+                   and len(fc.canvas.items) == 0)
+        fc.mode = "idle"
+        mt.draw()
+        check_true("落地稳定并贴近 home 后：才切回主画布并隐藏过场层",
+                   mt._canvas is fc.canvas and mt._canvas_kind == "main"
+                   and not transit.visible and len(fc.canvas.items) == 1
+                   and len(transit.canvas.items) == 0)
         mt.despawn()
         check_true("雀宝宝消失时过场层一并销毁", transit.destroyed)
         # 拖动 / 跳跃：玩家窗口 y 不在 stand_feet() 上，雀宝宝 home 也要跟真实立绘走

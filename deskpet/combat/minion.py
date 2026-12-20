@@ -747,6 +747,19 @@ class FinchMinion:
         if vis is False:
             return
         try:
+            # 关键：先清空整块画布并让窗口重绘，再 withdraw。
+            # 只删 item / 直接 withdraw 时，隐藏窗口的旧后备缓冲还留着上一帧
+            # 的鸟；下次 show 出来的最初几帧会先闪出旧位置那只鸟 → 看起来
+            # 同时有两只鸟。
+            canvas = getattr(st, "canvas", None)
+            if canvas is not None:
+                canvas.delete("all")
+                win = getattr(st, "win", None)
+                if win is not None:
+                    try:
+                        win.update_idletasks()
+                    except Exception:
+                        pass
             st.hide()
         except Exception:
             pass
@@ -770,9 +783,18 @@ class FinchMinion:
 
     def _transit_activate(self, st) -> bool:
         try:
-            return bool(st.show())
+            ok = bool(st.show())
         except Exception:
             return False
+        if ok:
+            # deiconify 后立刻把新图元画进窗口，别让旧内容或空窗停留一帧
+            win = getattr(st, "win", None)
+            if win is not None:
+                try:
+                    win.update_idletasks()
+                except Exception:
+                    pass
+        return ok
 
     def _flush_redraw(self):
         """切层时把旧画布的删除/隐藏立刻画到屏幕上，避免旧鸟残留一帧。"""
@@ -852,12 +874,22 @@ class FinchMinion:
             top = y - img.height * 0.5
             ix = int(round(left)) + bb[0]
             iy = int(round(top)) + bb[1]
-            # 已经在过场层上时多留 4px 回差，避免贴着窗口边一进一出反复切层
+            # 已经在过场层上时多留 4px 回差；且下落/被拖/跳跃期间不急着切
+            # 回主画布（窗口在动，鸟追人时很容易在顶边一进一出反复切层）。
+            # 稳定落地且贴近 home 后再一次性交回主画布。
             on_transit = (self._transit is not None
                           and self._canvas is getattr(self._transit, "canvas", None)
                           and self._item is not None and self._item_alive())
+            accepts = True
+            if on_transit:
+                mode = str(getattr(pet, "mode", "") or "")
+                k = self._k()
+                hx, hy = self.home_location(0)
+                near_home = math.hypot(self.x - hx, self.y - hy) <= 16.0 * k
+                accepts = mode not in ("drag", "fall", "jump", "land") and near_home
             transit = None
-            if not self._fits_main(ix, iy, cw, ch, 4.0 if on_transit else 0.0):
+            if (not accepts) or not self._fits_main(
+                    ix, iy, cw, ch, 4.0 if on_transit else 0.0):
                 # 主窗口只是桌宠那小方块：鸟飞在外面（战斗刚收场回家、
                 # 光标处召唤、事件结束、拖拽跟随）时画主画布会被窗口边界切掉。
                 # 过场层这里只 ensure 不 show：先把主画布旧图元删掉、新图元建好，
