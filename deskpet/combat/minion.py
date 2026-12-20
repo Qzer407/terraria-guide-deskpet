@@ -740,13 +740,19 @@ class FinchMinion:
         st = self._transit
         if st is None:
             return
+        # 已经收起就别每帧再 withdraw 一次（会反复走 Tk/Win32 显隐流程）
+        vis = getattr(st, "_shown", None)
+        if vis is None:
+            vis = getattr(st, "visible", None)
+        if vis is False:
+            return
         try:
             st.hide()
         except Exception:
             pass
 
-    def _transit_show(self):
-        """鸟身超出桌宠主窗口时，用鼠标穿透的全屏过场层接管绘制。"""
+    def _transit_ready(self):
+        """准备过场层窗口（只 ensure，不立刻 show），返回 stage 或 None。"""
         st = self._transit
         if st is None:
             try:
@@ -756,13 +762,28 @@ class FinchMinion:
                 return None
             self._transit = st
         try:
-            if not st.ensure() or not st.show():
+            if not st.ensure():
                 return None
         except Exception:
             return None
         return st
 
-    def _fits_main(self, ix, iy, w, h) -> bool:
+    def _transit_activate(self, st) -> bool:
+        try:
+            return bool(st.show())
+        except Exception:
+            return False
+
+    def _flush_redraw(self):
+        """切层时把旧画布的删除/隐藏立刻画到屏幕上，避免旧鸟残留一帧。"""
+        root = getattr(self.pet, "root", None)
+        if root is not None:
+            try:
+                root.update_idletasks()
+            except Exception:
+                pass
+
+    def _fits_main(self, ix, iy, w, h, margin: float = 0.0) -> bool:
         """鸟身包围盒（画布左上角 ix,iy，宽高 w,h）是否完整落在桌宠窗口内。"""
         try:
             mw = float(self.pet._win_size()[0])
@@ -770,7 +791,9 @@ class FinchMinion:
                 else float(self.pet._win_size()[1])
         except Exception:
             return True
-        return ix >= 0 and iy >= 0 and ix + w <= mw and iy + h <= mh
+        m = max(0.0, min(float(margin), max(0.0, (min(mw, mh) - min(w, h)) * 0.5)))
+        return (ix >= m and iy >= m
+                and ix + w <= mw - m and iy + h <= mh - m)
 
     def _item_alive(self) -> bool:
         if self._canvas is None or self._item is None:
@@ -809,6 +832,7 @@ class FinchMinion:
             return
         crop = img.crop(bb)
         cw, ch = crop.size
+        using_transit = False
         if stage is not None:
             # 战斗 / 事件舞台优先，收掉窗外过场层避免同时画两只鸟
             self._transit_hide()
@@ -828,16 +852,23 @@ class FinchMinion:
             top = y - img.height * 0.5
             ix = int(round(left)) + bb[0]
             iy = int(round(top)) + bb[1]
+            # 已经在过场层上时多留 4px 回差，避免贴着窗口边一进一出反复切层
+            on_transit = (self._transit is not None
+                          and self._canvas is getattr(self._transit, "canvas", None)
+                          and self._item is not None and self._item_alive())
             transit = None
-            if not self._fits_main(ix, iy, cw, ch):
+            if not self._fits_main(ix, iy, cw, ch, 4.0 if on_transit else 0.0):
                 # 主窗口只是桌宠那小方块：鸟飞在外面（战斗刚收场回家、
-                # 光标处召唤、事件结束）时画主画布会被窗口边界切掉几帧。
-                # 临时切到过场透明层按整屏坐标画，回到窗口内再切回主画布。
-                transit = self._transit_show()
+                # 光标处召唤、事件结束、拖拽跟随）时画主画布会被窗口边界切掉。
+                # 过场层这里只 ensure 不 show：先把主画布旧图元删掉、新图元建好，
+                # 最后才把过场层亮出来（见下方切换顺序），否则切层瞬间两处同时
+                # 显示鸟 → 旁边闪出另一只鸟。
+                transit = self._transit_ready()
             if transit is not None:
                 stage = transit
                 canvas = transit.canvas
                 kind = "stage"
+                using_transit = True
                 x = self.x - stage.vl - ax
                 y = self.y - stage.vt - ay
                 tag = ("minion-transit", self.frame, crop.size,
@@ -863,14 +894,18 @@ class FinchMinion:
                         self._hidden_item()
                         return
                     photo = self._main_photo(pil, tag)
-        using_transit = stage is not None and stage is self._transit
 
-        if self._canvas is not canvas or not self._item_alive():
+        same_canvas = self._canvas is canvas and self._item_alive()
+        if not same_canvas:
+            # 切层统一顺序：先删/收旧层 → 再在新层建图元 → 最后亮过场层。
+            # 主画布 ↔ 过场层切换时两处绝不同时可见同一只鸟。
             if self._canvas is not None and self._item is not None:
                 try:
                     self._canvas.delete(self._item)
                 except Exception:
                     pass
+            if not using_transit:
+                self._transit_hide()
             self._item = None
             try:
                 self._item = canvas.create_image(ix, iy, image=photo, anchor="nw")
@@ -885,8 +920,13 @@ class FinchMinion:
             self._canvas = canvas
             self._canvas_kind = kind
             self._last_photo_key = tag
-            if not using_transit:
-                self._transit_hide()
+            if using_transit:
+                # 主画布先重绘（擦掉旧鸟）再亮过场层；过场层内部新图元已就位
+                self._flush_redraw()
+                self._transit_activate(stage)
+            else:
+                # 过场层已先 withdraw；把主画布新图元立刻刷出来，不留空帧
+                self._flush_redraw()
             return
         try:
             if tag != self._last_photo_key:
@@ -895,7 +935,9 @@ class FinchMinion:
             canvas.coords(self._item, ix, iy)
             if kind == "main":
                 canvas.tag_raise(self._item)
-            if not using_transit:
+            if using_transit:
+                self._transit_activate(stage)
+            else:
                 self._transit_hide()
         except Exception:
             self._item = None

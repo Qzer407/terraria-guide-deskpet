@@ -80,14 +80,16 @@ class FakeTarget:
 class FakeCanvas:
     """记录 create_image / coords / delete 的假主画布，用于验证过场层切换。"""
 
-    def __init__(self):
+    def __init__(self, log=None):
         self.items = {}
         self._next = 1
+        self.log = log if log is not None else []
 
     def create_image(self, x, y, image=None, anchor="nw"):
         i = self._next
         self._next += 1
         self.items[i] = [float(x), float(y), image, anchor, "normal"]
+        self.log.append("create")
         return i
 
     def coords(self, item, *args):
@@ -111,7 +113,9 @@ class FakeCanvas:
         return "image" if item in self.items else ""
 
     def delete(self, item):
-        self.items.pop(item, None)
+        if item in self.items:
+            self.items.pop(item, None)
+            self.log.append("delete")
 
     def tag_raise(self, item):
         pass
@@ -120,8 +124,9 @@ class FakeCanvas:
 class FakeTransitStage:
     """假过场透明层：记录显隐与绘制，不创建真实 Tk 窗口。"""
 
-    def __init__(self):
-        self.canvas = FakeCanvas()
+    def __init__(self, log=None):
+        self.log = log if log is not None else []
+        self.canvas = FakeCanvas(self.log)
         self.vl = 0
         self.vt = 0
         self.visible = False
@@ -133,10 +138,12 @@ class FakeTransitStage:
 
     def show(self):
         self.visible = True
+        self.log.append("show")
         return True
 
     def hide(self):
         self.visible = False
+        self.log.append("hide")
 
     def destroy(self):
         self.destroyed = True
@@ -700,14 +707,21 @@ def main():
                    "新洞 %d / 重叠区立绘像素 %d" % (new_holes, kept))
         # 窗外过场层：飞回家 / 光标召唤超出主窗口时不能继续画在主画布被裁切
         fc = FakePet(k=2.0, x=100.0, w=128.0, h=200.0, y=0.0)
-        fc.canvas = FakeCanvas()
+        evlog = []
+        fc.canvas = FakeCanvas(evlog)
         mt = mn_mod.FinchMinion(fc)
         mt.active = True
-        transit = FakeTransitStage()
+        transit = FakeTransitStage(evlog)
         mt._transit = transit
-        mt.x, mt.y = 500.0, 150.0      # 远离桌宠小窗口（屏外方向）
+        mt.x, mt.y = mt.home_location(0)   # 先在主画布上画一帧，复现真实的「主画布→窗外」
         mt.vx = mt.vy = 0.0
         mt.frame = 0
+        mt.draw()
+        check_true("过场层已建但鸟在窗口内时保持隐藏、只画主画布",
+                   not transit.visible and len(fc.canvas.items) == 1
+                   and len(transit.canvas.items) == 0)
+        mt.x, mt.y = 500.0, 150.0      # 远离桌宠小窗口（屏外方向）
+        transit.log.clear()
         mt.draw()
         check_true("雀宝宝在桌宠主窗口外：切到全屏过场层绘制，不被小窗口裁切",
                    mt._canvas is transit.canvas and mt._canvas_kind == "stage"
@@ -716,9 +730,13 @@ def main():
                    "kind=%s vis=%s main=%d transit=%d" % (
                        mt._canvas_kind, transit.visible,
                        len(fc.canvas.items), len(transit.canvas.items)))
+        check_true("主画布→过场层切层顺序：先删旧鸟、再建新鸟、最后才 show（不会双鸟同屏）",
+                   transit.log == ["delete", "create", "show"],
+                   str(transit.log))
         tx0, ty0 = transit.canvas.coords(mt._item)
         check_true("过场层里的鸟身落在整屏坐标对应位置（不是主窗口局部坐标）",
                    tx0 > 128.0 and ty0 >= 0.0, "(%s,%s)" % (tx0, ty0))
+        transit.log.clear()
         mt.x, mt.y = mt.home_location(0)
         mt.draw()
         check_true("飞回主窗口内：切回主画布合成，过场层隐藏且旧图元清掉",
@@ -728,6 +746,9 @@ def main():
                    "kind=%s vis=%s main=%d transit=%d" % (
                        mt._canvas_kind, transit.visible,
                        len(fc.canvas.items), len(transit.canvas.items)))
+        check_true("过场层→主画布切层顺序：先删过场鸟、立刻 hide、最后才在主画布建鸟",
+                   transit.log == ["delete", "hide", "create"],
+                   str(transit.log))
         mt.despawn()
         check_true("雀宝宝消失时过场层一并销毁", transit.destroyed)
         # 拖动 / 跳跃：玩家窗口 y 不在 stand_feet() 上，雀宝宝 home 也要跟真实立绘走
