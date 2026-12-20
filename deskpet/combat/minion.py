@@ -747,19 +747,14 @@ class FinchMinion:
         if vis is False:
             return
         try:
-            # 关键：先清空整块画布并让窗口重绘，再 withdraw。
-            # 只删 item / 直接 withdraw 时，隐藏窗口的旧后备缓冲还留着上一帧
-            # 的鸟；下次 show 出来的最初几帧会先闪出旧位置那只鸟 → 看起来
-            # 同时有两只鸟。
+            # 关键：先清空整块画布再 withdraw，但不要在可见状态下强制重绘：
+            # 1) 只删图元直接隐藏，旧后备缓冲会残留旧鸟，下次显示闪出旧位置；
+            # 2) 清空后在可见状态 update_idletasks 会把「空白鸟框」先刷到屏幕，
+            #    接上主画布之前就会空一两帧 → 正常鸟闪没了。
+            # 清空 Tk 显示列表后直接 withdraw，等下次 show 时整窗重绘新图元。
             canvas = getattr(st, "canvas", None)
             if canvas is not None:
                 canvas.delete("all")
-                win = getattr(st, "win", None)
-                if win is not None:
-                    try:
-                        win.update_idletasks()
-                    except Exception:
-                        pass
             st.hide()
         except Exception:
             pass
@@ -783,18 +778,11 @@ class FinchMinion:
 
     def _transit_activate(self, st) -> bool:
         try:
-            ok = bool(st.show())
+            # 不在这里强制 update_idletasks：让 Tk 在下一次 idle 把
+            # 「主画布擦掉 / 过场层显示+画新鸟」一起提交，避免中间空帧。
+            return bool(st.show())
         except Exception:
             return False
-        if ok:
-            # deiconify 后立刻把新图元画进窗口，别让旧内容或空窗停留一帧
-            win = getattr(st, "win", None)
-            if win is not None:
-                try:
-                    win.update_idletasks()
-                except Exception:
-                    pass
-        return ok
 
     def _flush_redraw(self):
         """切层时把旧画布的删除/隐藏立刻画到屏幕上，避免旧鸟残留一帧。"""
@@ -953,11 +941,11 @@ class FinchMinion:
             self._canvas_kind = kind
             self._last_photo_key = tag
             if using_transit:
-                # 主画布先重绘（擦掉旧鸟）再亮过场层；过场层内部新图元已就位
-                self._flush_redraw()
+                # 过场层新图元已在隐藏状态画好，show 之后由一次 idle 统一提交
                 self._transit_activate(stage)
+                self._flush_redraw()
             else:
-                # 过场层已先 withdraw；把主画布新图元立刻刷出来，不留空帧
+                # 过场层先清空 withdraw，主画布新图元建好后一次 idle 提交
                 self._flush_redraw()
             return
         try:
