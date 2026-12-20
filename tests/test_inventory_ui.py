@@ -259,6 +259,54 @@ def main():
                    btns["emotes"][2:] == (theme.sc(ui, 30), theme.sc(ui, 30))
                    and btns["bestiary"][2:] == (theme.sc(ui, 30), theme.sc(ui, 30)))
 
+        # ---- 交互回归：左键松开触发、右键按住连拿、离开窗口清提示 ----
+        check_true("Canvas 左键按下只做聚焦记录、松开才触发点击，双击绑定已移除，右键按下/松开已绑定",
+                   "on_focus_press" in canvas.bind("<Button-1>")
+                   and "on_left_release" in canvas.bind("<ButtonRelease-1>")
+                   and not bool(canvas.bind("<Double-Button-1>"))
+                   and "on_right_press" in canvas.bind("<ButtonPress-3>")
+                   and "on_right_release" in canvas.bind("<ButtonRelease-3>")
+                   and bool(canvas.bind("<KeyPress>")),
+                   str([canvas.bind("<Button-1>"), canvas.bind("<ButtonRelease-1>")]))
+        # 窗口外松开（没有在本窗口按下过左键）不能误拿物品
+        p.inventory.main[10] = {"id": "stone", "count": 5}
+        p.inventory._changed()
+        pump(p, 0.02)
+        tx, ty = center(rects[10])
+        api["motion"](SimpleNamespace(x=tx, y=ty, state=0))
+        check_true("悬停槽位时出现 tooltip",
+                   st["tip_photo"] is not None and st["tip_text"].startswith("石块"))
+        api["leave"](SimpleNamespace(x=0, y=0, state=0))
+        check_true("鼠标离开窗口：tooltip/悬停图清空、坐标复位、不显示手持物",
+                   st["inside"] is False and st["mouse"] == (-1, -1)
+                   and st["tip_photo"] is None and st["hover_ref"] is None
+                   and st["tip_text"] == "" and st["hover_btn"] is None)
+        # 右键按住连拿（500ms 后每 100ms 拿 1 个），松开停止
+        p.inventory.main[10] = {"id": "stone", "count": 8}
+        p.inventory.held = None
+        p.inventory._changed()
+        pump(p, 0.02)
+        tx, ty = center(rects[10])
+        api["right_press"](SimpleNamespace(x=tx, y=ty, state=0))
+        first = dict(p.inventory.held) if p.inventory.held else None
+        pump(p, 0.68)
+        held_mid = dict(p.inventory.held) if p.inventory.held else None
+        api["right_release"](SimpleNamespace(x=tx, y=ty, state=0))
+        after_release = dict(p.inventory.held) if p.inventory.held else None
+        pump(p, 0.30)
+        held_end = dict(p.inventory.held) if p.inventory.held else None
+        check_true("右键按下立即拿 1 个，按住继续连拿，松开后停止",
+                   first == {"id": "stone", "count": 1}
+                   and held_mid is not None and held_mid["count"] >= 3
+                   and p.inventory.main[10]["count"] == 8 - held_mid["count"]
+                   and held_end == after_release and st["right_timer"] is None,
+                   "%s -> %s -> %s" % (first, held_mid, held_end))
+        # 把连拿的石块放回并清干净，避免影响后续断言
+        click_slot(("main", 10))
+        p.inventory.main[10] = None
+        p.inventory._changed()
+        pump(p, 0.02)
+
         # ---- 关闭时：手里拿着的物品放回背包 + 清空垃圾桶并写档 ----
         p.inventory.main[1] = {"id": "stone", "count": 5}
         p.inventory._changed()
