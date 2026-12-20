@@ -730,6 +730,33 @@ def main():
                        len(fc.canvas.items), len(transit.canvas.items)))
         mt.despawn()
         check_true("雀宝宝消失时过场层一并销毁", transit.destroyed)
+        # 拖动 / 跳跃：玩家窗口 y 不在 stand_feet() 上，雀宝宝 home 也要跟真实立绘走
+        p.minion.x, p.minion.y = p.minion.home_location(0)
+        c0 = p.minion.player_center()
+        h0 = p.minion.home_location(0)
+        dxs, dys = 40.0 * p.k, -30.0 * p.k
+        p.x += dxs
+        p.y += dys
+        p._place()
+        c1 = p.minion.player_center()
+        h1 = p.minion.home_location(0)
+        check_true("拖动/跳跃：雀宝宝 home 与 MountedCenter 跟随玩家窗口真实位置",
+                   abs((c1[0] - c0[0]) - dxs) < 1e-6
+                   and abs((c1[1] - c0[1]) - dys) < 1e-6
+                   and abs((h1[0] - h0[0]) - dxs) < 1e-6
+                   and abs((h1[1] - h0[1]) - dys) < 1e-6,
+                   "center Δ=(%.1f,%.1f) home Δ=(%.1f,%.1f) expect=(%.1f,%.1f)" % (
+                       c1[0] - c0[0], c1[1] - c0[1],
+                       h1[0] - h0[0], h1[1] - h0[1], dxs, dys))
+        d0 = math.hypot(h1[0] - p.minion.x, h1[1] - p.minion.y)
+        for _ in range(20):
+            p.minion.step_tick()
+        d1 = math.hypot(h1[0] - p.minion.x, h1[1] - p.minion.y)
+        check_true("玩家被拖 / 跳起后，雀宝宝按 AI_158 追飞过去（距离变近）",
+                   d1 < d0, "d0=%.1f d1=%.1f" % (d0, d1))
+        p.x -= dxs
+        p.y -= dys
+        p._place()
         # 死亡 → 消失 + Buff 移除；复活 → 自动补召
         p._die()
         check_true("死亡：雀宝宝消失、Buff 216 清掉",

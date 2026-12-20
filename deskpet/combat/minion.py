@@ -306,6 +306,23 @@ class FinchMinion:
     def _k(self) -> float:
         return max(1e-6, float(getattr(self.pet, "k", 1.0)))
 
+    def _feet_y(self) -> float:
+        """玩家立绘脚底的真实屏幕 y。
+
+        立绘画布锚点是窗口底边（SpriteView.draw: anchor='s', y=窗口高），
+        所以脚底 = pet.y + 窗口真实高度。以前用 pet.stand_feet()，它只有在
+        站地面 / 站窗口时才对：被拖着走、跳起、下落时 stand_feet 还停在原
+        地面线，雀宝宝的 home 会留在原地不跟人走。原版 MountedCenter 跟的是
+        玩家实体位置，这里改成直接读窗口的实际位置。
+        """
+        pet = self.pet
+        try:
+            h = (float(pet._win_h()) if hasattr(pet, "_win_h")
+                 else float(pet._win_size()[1]))
+        except Exception:
+            h = float(pet._win_size()[1])
+        return float(pet.y) + h
+
     def player_center(self):
         """玩家 MountedCenter 的屏幕坐标（碰撞盒中心：脚底上方 23*k）。
 
@@ -315,8 +332,7 @@ class FinchMinion:
         pet = self.pet
         w, _ = pet._win_size()
         k = self._k()
-        return (float(pet.x) + w / 2.0,
-                float(pet.stand_feet()) - 23.0 * k)
+        return (float(pet.x) + w / 2.0, self._feet_y() - 23.0 * k)
 
     def is_sleeping(self) -> bool:
         """桌宠是否正躺在床上睡觉（对应原版 Player.sleeping.isSleeping）。"""
@@ -341,8 +357,8 @@ class FinchMinion:
         cx, cy = self.player_center()
         direction = 1 if int(getattr(pet, "dir", 1) or 1) >= 0 else -1
         if self.is_sleeping():
-            # 床锚点 = 地板；脚底 stand_feet() 与床底对齐
-            floor_y = float(pet.stand_feet())
+            # 床锚点 = 脚底当前所在那条线（被拖动 / 站在平台上时也跟人走）
+            floor_y = self._feet_y()
             return (cx - 1.0 * direction * k, floor_y - 41.0 * k)
         ox, oy = 0.0, 0.0
         slot = int(stacked_index) % 6
