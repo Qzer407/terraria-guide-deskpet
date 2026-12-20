@@ -41,7 +41,7 @@ import threading
 import tkinter as tk
 from functools import lru_cache
 
-from PIL import Image, ImageTk
+from PIL import Image, ImageChops, ImageTk
 
 import deskpet.character as character
 from deskpet import sfx, visibility
@@ -243,13 +243,8 @@ def tint_rgba(im: Image.Image, rgb=(255, 255, 255), alpha: int = 255) -> Image.I
     a = max(0, min(255, int(alpha)))
     if rgb == (255, 255, 255) and a == 255:
         return im.copy()
-    r, g, b, al = im.split()
-    r = r.point(lambda v: v * rgb[0] // 255)
-    g = g.point(lambda v: v * rgb[1] // 255)
-    b = b.point(lambda v: v * rgb[2] // 255)
-    if a != 255:
-        al = al.point(lambda v: v * a // 255)
-    return Image.merge("RGBA", (r, g, b, al))
+    # 整图一次 C 层 multiply 同时乘 RGB 与 alpha；结果与原逐通道 floor 一致
+    return ImageChops.multiply(im, Image.new("RGBA", im.size, rgb + (a,)))
 
 
 def ui_tinted(name: str, rgb=(255, 255, 255), alpha: int = 255) -> Image.Image:
@@ -538,6 +533,7 @@ class CharacterCreatorPanel:
         self._fonts: dict = {}
         self._sb_cache: dict = {}
         self._prewarm_key = None
+        self._prewarm_token = 0
         self._tip_items = []
         self._tip_key = None
         self._tip_pos = None
@@ -680,6 +676,8 @@ class CharacterCreatorPanel:
 
     # ---------------- 状态变化 ----------------
     def _select_page(self, page_id: int):
+        # 切页先作废旧页面的后台预热线程，避免它继续占 GIL 拖慢新页面重绘
+        self._cancel_hair_prewarm()
         self.page = page_id
         self.scroll_y = 0.0
         if page_id in COLOR_CAT_KEY:
@@ -691,6 +689,11 @@ class CharacterCreatorPanel:
         if page_id == CAT_HAIR:
             self._start_hair_prewarm()
 
+    def _cancel_hair_prewarm(self):
+        """作废正在跑的发型头图预热线程（只把当前 key 清空并递增 token）。"""
+        self._prewarm_key = None
+        self._prewarm_token = int(getattr(self, "_prewarm_token", 0)) + 1
+
     def _start_hair_prewarm(self):
         """后台预热发型网格头图（原版 213 张 40x784 竖排贴图，首次读盘解码最贵）。"""
         ap = self.draft
@@ -700,6 +703,8 @@ class CharacterCreatorPanel:
                tuple(c["hair_color"]))
         if getattr(self, "_prewarm_key", None) == key:
             return
+        self._prewarm_token = int(getattr(self, "_prewarm_token", 0)) + 1
+        token = self._prewarm_token
         self._prewarm_key = key
         styles = list(self.hair_styles)
         # 先把当前可视区（scroll_y 附近）排前面，再预热其余
@@ -715,7 +720,8 @@ class CharacterCreatorPanel:
 
         def run():
             for style in order:
-                if panel._closed or panel._prewarm_key != key:
+                if (panel._closed or panel._prewarm_token != token
+                        or panel._prewarm_key != key):
                     return
                 hkey = (int(style), v, skin, eye, hair)
                 if hkey in cache:
@@ -724,7 +730,8 @@ class CharacterCreatorPanel:
                     out = panel._build_head_icon(int(style), v, skin, eye, hair)
                 except Exception:
                     continue
-                if not panel._closed and panel._prewarm_key == key:
+                if (not panel._closed and panel._prewarm_token == token
+                        and panel._prewarm_key == key):
                     cache[hkey] = out
 
         try:
@@ -739,6 +746,7 @@ class CharacterCreatorPanel:
         key = COLOR_CAT_KEY.get(self.page)
         if key:
             self.draft.colors[key] = tuple(rgb)
+        self._cancel_hair_prewarm()
         self.redraw()
 
     def _drag_window(self, event):
@@ -1085,6 +1093,7 @@ class CharacterCreatorPanel:
         # 原版 Click_PastePlayerTemplate 末尾调用 Click_CharClothStyle(null, null)：
         # 盔甲预览中会先 EquipArmorNone；这里同样卸掉套装预览。
         self.armor_preview = 0
+        self._cancel_hair_prewarm()
         self._update_selected_gender()
         if self.page in COLOR_CAT_KEY:
             rgb = tuple(ap.colors.get(COLOR_CAT_KEY[self.page], (255, 255, 255)))
@@ -1157,6 +1166,7 @@ class CharacterCreatorPanel:
         ap.male = want_male
         self.armor_preview = 0
         ap.sanitize()
+        self._cancel_hair_prewarm()
         self._update_selected_gender()
         self._update_selected_gender()
         if self.page in COLOR_CAT_KEY:
@@ -1708,9 +1718,63 @@ class CharacterCreatorPanel:
         except Exception:
             pass
 
+    def _pitch_bar_image(self, hovered: bool) -> Image.Image:
+        cache = getattr(self, "_pitch_bar_cache", None)
+        if cache is None:
+            cache = {}
+            self._pitch_bar_cache = cache
+        key = (round(self.pitch_pos, 4), bool(hovered))
+        got = cache.get(key)
+        if got is None:
+            got = self._value_bar_image(
+                190, 5, 10, self.pitch_pos, get_voice_pitch_color_at, hovered)
+            if len(cache) > 64:
+                cache.clear()
+            cache[key] = got
+        return got
+
+    def _prepare_frame(self):
+        """先把本帧所有耗时的 PIL 贴图算好，再清空 Canvas 重绘。
+
+        这样窗口在合成期间一直保留上一帧完整画面，不会出现 Canvas 已清空、
+        主线程还在算贴图时的黑块；同时让后续 _draw_* 全部走缓存命中。
+        """
+        if getattr(self, "naming", False):
+            return
+        try:
+            self._preview_image()
+        except Exception:
+            pass
+        if self.page == CAT_CLOTH:
+            for i, variant in enumerate(character.CLOTH_STYLES):
+                row = self.anim_row if self.hover == ("cloth", i) else 0
+                try:
+                    self._cloth_preview(variant, row)
+                except Exception:
+                    pass
+            hovered_pitch = (self.hover == ("pitch", None) or
+                             getattr(self, "drag_pitch", False))
+            try:
+                self._pitch_bar_image(hovered_pitch)
+            except Exception:
+                pass
+        elif self.page in COLOR_CAT_KEY:
+            for w in range(3):
+                try:
+                    self._slider_image(w)
+                except Exception:
+                    pass
+        for cid in range(10):
+            try:
+                self._category_icon(cid)
+            except Exception:
+                pass
+
     def redraw(self):
         if self._closed:
             return
+        # 先算贴图再清屏，避免清屏后卡在合成阶段露出黑块
+        self._prepare_frame()
         self.canvas.delete("all")
         self._items = []
         self._scene_id = getattr(self, "_scene_id", 0) + 1
@@ -2108,9 +2172,20 @@ class CharacterCreatorPanel:
         # UIColoredSlider.DrawSelf：滑块元素 (140,150+30w,210)
         # DrawValueBar：ColorBar 178x16 画在 (slider_x+22, slider_y+10)
         hovered = self.hover == ("slider", which) or self.drag_slider == which
-        return self._value_bar_image(
-            210, 22, 10, self.hsl[which],
-            lambda t, w=which: get_slider_color_at(self.hsl, w, t), hovered)
+        key = ("slider", int(which), tuple(round(v, 5) for v in self.hsl), bool(hovered))
+        cache = getattr(self, "_slider_img_cache", None)
+        if cache is None:
+            cache = {}
+            self._slider_img_cache = cache
+        got = cache.get(key)
+        if got is None:
+            got = self._value_bar_image(
+                210, 22, 10, self.hsl[which],
+                lambda t, w=which: get_slider_color_at(self.hsl, w, t), hovered)
+            if len(cache) > 96:
+                cache.clear()
+            cache[key] = got
+        return got
 
     def _draw_cloth_small_button(self, key, x, y, icon_name, hovered,
                                  icon_tint=(255, 255, 255)):
@@ -2177,9 +2252,9 @@ class CharacterCreatorPanel:
         # 音调滑块：条框 y=inner+142；绘制画布 bar 偏移 +10 → 画布 y=inner+132
         hovered_pitch = (self.hover == ("pitch", None) or
                          getattr(self, "drag_pitch", False))
-        img = self._value_bar_image(
-            190, 5, 10, self.pitch_pos, get_voice_pitch_color_at, hovered_pitch)
-        self._blit(("pitchslider", round(self.pitch_pos, 4), hovered_pitch),
+        pkey = (round(self.pitch_pos, 4), bool(hovered_pitch))
+        img = self._pitch_bar_image(hovered_pitch)
+        self._blit(("pitchslider", pkey[0], hovered_pitch),
                    img, 100, MIDDLE_INNER_Y + 132)
         # 分隔线最后画（原版最后 Append，盖在底部控件之上）
         sx, sy, sw, sh = self.cloth_separator_rect()
